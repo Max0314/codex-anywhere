@@ -2623,8 +2623,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   <SidebarIcon name="edit" />
                 </button>
               )}
-              {account ? <button type="button" className="owner-pc-trigger" onClick={() => setDeviceChooser(true)} aria-label="切换电脑">
-                {environmentShortName(environmentId, environmentLabels)}{!online && ' · 离线'}
+              {account ? <button type="button" className="owner-pc-trigger" onClick={() => setDeviceChooser(true)}
+                aria-label="切换电脑" aria-haspopup="dialog" aria-expanded={deviceChooser}
+                title={environmentDisplayName(environmentId, environmentLabels)}>
+                <span className="owner-pc-badge">
+                  <span className="owner-pc-name">{environmentShortName(environmentId, environmentLabels)}</span>
+                  {!online && <span className="owner-pc-offline">离线</span>}
+                </span>
               </button> : <span>{environmentShortName(environmentId, environmentLabels)}</span>}
               {threadId && connectorStatus?.capabilities.sessionArchive && (
                 <button type="button" className="session-rename-button" disabled={!online || (executionActive && !(approval?.actionable === false && connectorStatus.capabilities.sessionArchivePendingApproval))}

@@ -702,7 +702,46 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 
 .owner-app-content:not([hidden]) { display: contents; }
 .owner-account-check { align-items: center; justify-content: center; }
-.owner-pc-trigger { min-height: 44px; cursor: pointer; color: inherit; padding: 0 .55rem; }
+.owner-pc-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: min(45%, 12rem);
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.owner-pc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.owner-pc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.owner-pc-offline { flex: 0 0 auto; font-size: 10px; }
+.owner-pc-trigger:focus-visible .owner-pc-badge { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+@media (hover: hover) {
+  .owner-pc-trigger:hover .owner-pc-badge { background: var(--ui-panel); color: var(--ui-text); }
+}
+@media (pointer: coarse) {
+  .owner-pc-trigger { min-height: 44px; }
+}
 .owner-pc-sheet { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 .owner-pc-choice {
   display: flex;
