@@ -32,11 +32,14 @@ VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 !define MUI_FINISHPAGE_RUN_TEXT "打开 Fribench Codex Connector"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenConnector
 !insertmacro MUI_PAGE_FINISH
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载将移除 Connector 和登录时自启动。你的设备身份、项目和编程工具会话会保留。"
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 Var StageDirectory
 Var InstallerMutex
 
-Function .onInit
+!macro OwnInstallerMutex
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\Fribench-Codex-Installer-Package") p .r0 ?e'
   Pop $1
   StrCpy $InstallerMutex $0
@@ -46,6 +49,13 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+!macroend
+Function .onInit
+  !insertmacro OwnInstallerMutex
+FunctionEnd
+Function un.onInit
+  !insertmacro OwnInstallerMutex
+  StrCpy $INSTDIR "$LOCALAPPDATA\Fribench\CodexConnector"
 FunctionEnd
 
 Function OpenConnector
@@ -86,4 +96,33 @@ Section
   ${EndIf}
   RMDir /r "$StageDirectory"
   StrCpy $StageDirectory ""
+  SetRegView 64
+  WriteUninstaller "$LOCALAPPDATA\Fribench\CodexConnector\uninstall.exe"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FribenchCodexConnector"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Fribench Codex Connector"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Fribench"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\connector.ico"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$LOCALAPPDATA\Fribench\CodexConnector\uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "package\scripts\uninstall-owner-connector.ps1"
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall-owner-connector.ps1"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONINFORMATION "$1"
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+  SetRegView 64
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
 SectionEnd

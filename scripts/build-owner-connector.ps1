@@ -22,7 +22,7 @@ try { & node scripts/bundle-owner-connector.mjs $package; if($LASTEXITCODE -ne 0
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $package
 New-Item -ItemType Directory -Path (Join-Path $package 'runtime'),(Join-Path $package 'scripts') -Force | Out-Null
 Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $package 'runtime/node.exe')
-foreach($name in @('connector-settings.ps1','connector-supervisor.ps1','install-owner-connector.ps1','connector-install-files.ps1','connector-start.ps1','connector-vault.ps1')){
+foreach($name in @('connector-settings.ps1','connector-supervisor.ps1','install-owner-connector.ps1','uninstall-owner-connector.ps1','connector-install-files.ps1','connector-start.ps1','connector-vault.ps1')){
     $text=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
     [IO.File]::WriteAllText((Join-Path $package ('scripts/'+$name)),$text,[Text.UTF8Encoding]::new($true))
 }

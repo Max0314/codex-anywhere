@@ -125,6 +125,31 @@ jobs:
             }
             Get-Content -LiteralPath $log -Tail 4
           }
+      - name: Install and remove through Windows Installed apps
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BRIDGE_URL: ws://127.0.0.1:39001/ws/connector
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'Fribench/CodexConnector'
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FribenchCodexConnector'
+          if (Test-Path -LiteralPath $base) { throw 'Expected a fresh runner profile' }
+          $installer = Join-Path $env:RUNNER_TEMP 'package-test/Fribench-Codex-Connector-x64.exe'
+          $executable = Join-Path $base 'versions/0.6.0-fribench.1/runtime/node.exe'
+          New-NetFirewallRule -DisplayName 'Fribench installer fixture' -Direction Outbound -Program $executable -Action Block | Out-Null
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Installation failed' }
+          $record = Get-ItemProperty -LiteralPath $registry
+          if ($record.DisplayVersion -ne '0.6.0-fribench.1') { throw 'Missing Windows uninstall registration' }
+          $identity = Join-Path $env:USERPROFILE '.codex-anywhere/connector-device-key.dpapi'
+          $fingerprint = (Get-FileHash -LiteralPath $identity).Hash
+          $process = Start-Process -FilePath $record.UninstallString.Trim('"') -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Uninstall failed' }
+          foreach ($item in @($registry, (Join-Path $base 'versions'), (Join-Path $base 'startup.vbs'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Fribench Codex Connector.lnk'), (Join-Path ([Environment]::GetFolderPath('Startup')) 'Fribench Codex Connector.lnk'))) {
+            if (Test-Path -LiteralPath $item) { throw "Uninstall left $item" }
+          }
+          if (Get-ScheduledTask -TaskName 'Codex Anywhere Connector' -ErrorAction SilentlyContinue) { throw 'Startup task survived removal' }
+          if ($fingerprint -ne (Get-FileHash -LiteralPath $identity).Hash) { throw 'Device identity changed' }
       - name: Exercise native tool sessions on an isolated local provider
         timeout-minutes: 5
         shell: bash

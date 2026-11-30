@@ -51,11 +51,31 @@ function renderPlatform() {
     const title = document.createElement('h2');
     title.textContent = (row.channel === 'pilot' ? '试用版 ' : '稳定版 ') + row.version;
     const detail = document.createElement('p');
-    detail.textContent = [Math.ceil(row.bytes / 1048576) + ' MB', target.startsWith('linux') ? 'Ubuntu 22.04 或 24.04 · systemd 用户服务' : target.startsWith('darwin') ? 'macOS 14 或更高版本' : 'Windows 11',row.publishedAt?.slice(0,10)].filter(Boolean).join(' · ');
+    detail.textContent = [Math.ceil(row.bytes / 1048576) + ' MB', target.startsWith('linux') ? 'Ubuntu 22.04 或 24.04 · systemd 用户服务' : target.startsWith('darwin') ? 'macOS 14 或更高版本' : 'Windows 11', row.publishedAt?.slice(0,10), 'Fribench 签名清单'].filter(Boolean).join(' · ');
     const link = document.createElement('a');
     link.href = row.path;
     link.textContent = '下载安装包 ↓';
     text.append(title, detail); card.append(text, link); results.append(card);
+  }
+  if (rows.length) {
+    const help = document.createElement('details');
+    help.className = 'requirements';
+    const summary = document.createElement('summary');
+    summary.textContent = '安装与卸载';
+    const install = document.createElement('p');
+    const remove = document.createElement('p');
+    if (target.startsWith('darwin')) {
+      install.textContent = '在「关于本机」查看芯片型号。打开 DMG，把 Connector 拖到个人应用程序目录（~/Applications），再打开并登录。';
+      remove.textContent = '卸载时，打开 Connector，在屏幕顶部的应用菜单选「卸载 Fribench Connector…」。';
+    } else if (target.startsWith('linux')) {
+      install.textContent = '解压安装包，在 fribench-connector 目录运行 sh install.sh，再运行 ~/.local/bin/fribench-connector login。';
+      remove.textContent = '卸载只需运行 ~/.local/bin/fribench-connector uninstall。';
+    } else {
+      install.textContent = '打开安装包，按提示安装。首次使用请点击「登录 Fribench」。';
+      remove.textContent = '从 Windows 设置 → 应用 → 已安装的应用，找到 Fribench Codex Connector，选择「卸载」。';
+    }
+    help.append(summary, install, remove);
+    results.append(help);
   }
   if (!windows && !rows.length) {
     const note = document.createElement('p');

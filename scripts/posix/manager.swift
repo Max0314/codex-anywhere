@@ -43,6 +43,13 @@ final class Settings:NSObject,NSApplicationDelegate {
         }
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:450,height:200),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
         window.title="Fribench Connector"; window.center()
+        let bar=NSMenu(), application=NSMenuItem(), menu=NSMenu()
+        bar.addItem(application); application.submenu=menu
+        let remove=menu.addItem(withTitle:"卸载 Fribench Connector…",action:#selector(uninstall),keyEquivalent:"")
+        remove.target=self
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"退出设置",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        app.mainMenu=bar
         let title=NSTextField(labelWithString:Host.current().localizedName ?? "我的 Mac");title.font = .boldSystemFont(ofSize:20)
         login.target=self;login.action=#selector(connectFribench);update.target=self;update.action=#selector(check)
         let buttons=NSStackView(views:[login,update]);buttons.spacing=12
@@ -51,6 +58,22 @@ final class Settings:NSObject,NSApplicationDelegate {
         do {try register();invoke(["status"])}catch {status.stringValue=error.localizedDescription}
     }
     @objc func connectFribench(){invoke(["login"])}
+    @objc func uninstall() {
+        let alert=NSAlert()
+        alert.messageText="从这台 Mac 卸载 Connector？"
+        alert.informativeText="将移除应用和登录时启动的后台。设备身份、项目和编程工具会话会保留。"
+        alert.addButton(withTitle:"取消");alert.addButton(withTitle:"卸载")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        login.isEnabled=false;update.isEnabled=false;status.stringValue="正在卸载…"
+        DispatchQueue.global().async {
+            let result=run("/bin/sh",[data.appendingPathComponent("uninstall.sh").path])
+            DispatchQueue.main.async {
+                if result.0 == 0 { app.terminate(nil); return }
+                self.status.stringValue=result.1.trimmingCharacters(in:.whitespacesAndNewlines)
+                self.login.isEnabled=true;self.update.isEnabled=true
+            }
+        }
+    }
     @objc func check(){invoke(install ? ["update","--install"] : ["update"])}
     func invoke(_ args:[String]) {
         login.isEnabled=false;update.isEnabled=false
