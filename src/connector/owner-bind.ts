@@ -114,12 +114,18 @@ try {
   intentId = intent.intentId;
   nonce = intent.nonce;
   console.log("请在系统浏览器中确认连接。");
-  const child = spawn(
-    "rundll32.exe",
-    ["url.dll,FileProtocolHandler", intent.url],
-    { windowsHide: true, stdio: "ignore" },
-  );
-  child.unref();
+  if(new URL(intent.url).origin!==origin)throw Error("登录网址来源不正确");
+  if(process.platform==='linux' && (process.argv.includes('--no-browser') || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY))){
+    console.log('请在有浏览器的电脑建立 SSH 端口转发，再于同一台电脑打开确认网址。');
+    console.log('ssh -N -L '+address.port+':127.0.0.1:'+address.port+' 用户@此Linux主机');
+    console.log(intent.url);
+  }else{
+    const windows=process.platform==='win32';
+    const child=spawn(windows?'rundll32.exe':process.platform==='darwin'?'/usr/bin/open':'xdg-open',
+      windows?['url.dll,FileProtocolHandler',intent.url]:[intent.url],{windowsHide:true,stdio:'ignore'});
+    child.once('error',()=>console.log('请在本机浏览器打开 '+intent.url));
+    child.unref();
+  }
 } catch {
   server.close();
   clearTimeout(timer);

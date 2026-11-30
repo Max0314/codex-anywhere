@@ -1,8 +1,10 @@
 import { createServer, connect } from "node:net";
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
+import { privateSocket } from './posix-control.js';
 
 export const controlPipe = () =>
+  process.platform !== 'win32' ? privateSocket('control') :
   "\\\\.\\pipe\\codex-anywhere-owner-" +
   createHash("sha256").update(userInfo().username).digest("hex").slice(0, 24);
 export function startOwnerControl(

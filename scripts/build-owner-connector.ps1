@@ -3,8 +3,9 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$ReleasePublicKey,
     [Parameter(Mandatory)][string]$MakeNsis,
-    [string]$Version='0.5.0-fribench.4',
-    [int]$ReleaseSequence=4,
+    [string]$Version='0.6.0-fribench.1',
+    [int]$ReleaseSequence=5,
+    [ValidateSet('pilot','stable')][string]$Channel='pilot',
     [string]$SignTool,
     [string]$SigningCertificateThumbprint,
     [string]$TimestampUrl='http://timestamp.digicert.com'
@@ -21,13 +22,13 @@ try { & node scripts/bundle-owner-connector.mjs $package; if($LASTEXITCODE -ne 0
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $package
 New-Item -ItemType Directory -Path (Join-Path $package 'runtime'),(Join-Path $package 'scripts') -Force | Out-Null
 Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $package 'runtime/node.exe')
-foreach($name in @('connector-settings.ps1','connector-supervisor.ps1','install-owner-connector.ps1','connector-install-files.ps1','connector-start.ps1')){
+foreach($name in @('connector-settings.ps1','connector-supervisor.ps1','install-owner-connector.ps1','connector-install-files.ps1','connector-start.ps1','connector-vault.ps1')){
     $text=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
     [IO.File]::WriteAllText((Join-Path $package ('scripts/'+$name)),$text,[Text.UTF8Encoding]::new($true))
 }
 Copy-Item -LiteralPath $ReleasePublicKey -Destination (Join-Path $package 'release.pub')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/connector.ico') -Destination $package
-$metadata=@{version=$Version;releaseSeq=$ReleaseSequence;sourceSha=$sha;protocol=5}|ConvertTo-Json
+$metadata=@{version=$Version;releaseSeq=$ReleaseSequence;sourceSha=$sha;protocol=5;channel=$Channel;platform='win32-x64'}|ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $package 'connector-release.json'),$metadata,[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $output 'connector.nsi'),[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'connector.nsi')),[Text.UTF8Encoding]::new($true))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $output -Recurse

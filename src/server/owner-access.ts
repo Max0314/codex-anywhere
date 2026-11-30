@@ -1,3 +1,4 @@
+import { availableReleases } from './release-catalog.js';
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -420,13 +421,14 @@ export class OwnerAccess {
     if (!this.valid(lease)) fail(403, "authorization_changed");
     lease.expires = Date.now() + (lease.sessionHash ? 5000 : 30000);
   }
-  releaseGrant(lease: OwnerLease) {
+  releaseGrant(lease: OwnerLease, target?: string, channel?: string) {
     if (!this.valid(lease) || lease.device.role !== "connector")
       fail(403, "device_revoked");
     const directory = process.env.RELEASE_DIRECTORY || "";
-    const release = JSON.parse(
+    const release = target ? availableReleases(directory,lease.device.sub,lease.device.id).find(row=>row.platform===target && row.channel===channel) : JSON.parse(
       readFileSync(resolve(directory, "stable.json"), "utf8"),
     );
+    if(!release) fail(404,'release_missing');
     const token = random();
     for (const [key, value] of this.downloadGrants)
       if (value.expires < Date.now()) this.downloadGrants.delete(key);
@@ -760,6 +762,10 @@ export class OwnerAccess {
           return true;
         }
       }
+      if (path === "/api/releases/catalog" && request.method==="GET") {
+        json(200,{items:availableReleases(process.env.RELEASE_DIRECTORY || '',session.sub).map(({manifest,signature,...description})=>description)});
+        return true;
+      }
       if (path === "/api/releases/stable") {
         const directory = process.env.RELEASE_DIRECTORY;
         if (!directory || !existsSync(resolve(directory, "stable.json")))
@@ -772,10 +778,9 @@ export class OwnerAccess {
       }
       if (path.startsWith("/downloads/")) {
         const directory = process.env.RELEASE_DIRECTORY || "";
-        const release = JSON.parse(
-          readFileSync(resolve(directory, "stable.json"), "utf8"),
-        );
-        if (path !== release.path) fail(404, "release_missing");
+        const stable = resolve(directory, "stable.json");
+        const release = directory && existsSync(stable) ? JSON.parse(readFileSync(stable, "utf8")) : null;
+        if (path !== release?.path && !availableReleases(directory,session.sub,grant?.keyId).some(row=>row.path===path)) fail(404, "release_missing");
         response.writeHead(200, {
           "X-Accel-Redirect":
             "/_connector_files/" + path.slice("/downloads/".length),
@@ -937,7 +942,7 @@ export class OwnerAccess {
     response.end(
       page(
         "下载客户端",
-        '<a class="back-link" href="/">← 返回会话</a><div class="app-mark" aria-hidden="true">&gt;_</div><p class="eyebrow">CODEX ANYWHERE</p><h1>在手机上继续 Codex 会话</h1><p class="intro">安装 Fribench Codex Connector，从手机继续电脑上的 Codex 会话。</p><div class="download-card"><div><h2>Windows 客户端</h2><p>Windows 11 · x64 · 通用安装包</p></div><button id="download">下载安装包 ↓</button><p id="status" role="status"></p></div><section class="requirements"><h2>开始之前</h2><p>在已安装并登录 Codex Desktop 的 Windows 用户下安装。安装包内置运行环境，无需另外安装 Node.js 或 Git。</p><p>首次打开客户端，点击「登录 Fribench」并在浏览器确认。以后登录 Windows 后会自动连接。每台电脑安装相同的客户端，在手机侧栏切换电脑。</p><p>远程使用时，电脑需保持开机、登录和联网。</p></section><p class="account-link"><a href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a> 后可下载和管理设备</p><script src="/owner-download.js"></script>',
+        '<a class="back-link" href="/">← 返回会话</a><div class="app-mark" aria-hidden="true">&gt;_</div><p class="eyebrow">CODEX ANYWHERE</p><h1>在手机上继续电脑里的会话</h1><p class="intro">在要连接的电脑上安装 Fribench Connector，再用同一账号从手机进入。</p><section id="platform-picker" class="requirements" hidden><label>选择电脑系统 <select id="platform"><option value="win32-x64">Windows 11 · x64</option><option value="darwin-arm64">macOS · Apple 芯片</option><option value="darwin-x64">macOS · Intel</option><option value="linux-x64">Ubuntu · x64</option><option value="linux-arm64">Ubuntu · ARM64</option></select></label><p id="phone-tip" hidden>在要连接的电脑上打开此页，安装后可从手机访问。 <button id="copy-url">复制链接</button></p></section><div id="windows-stable" class="download-card"><div><h2>Windows 客户端</h2><p>Windows 11 · x64 · 通用安装包</p></div><button id="download">下载安装包 ↓</button><p id="status" role="status"></p></div><section id="platform-results" aria-live="polite"></section><section id="windows-help" class="requirements"><h2>开始之前</h2><p>在已安装并登录 Codex Desktop 的 Windows 用户下安装。安装包内置运行环境，无需另外安装 Node.js 或 Git。</p><p>首次打开客户端，点击「登录 Fribench」并在浏览器确认。以后登录 Windows 后会自动连接。每台电脑安装相同的客户端，在手机侧栏切换电脑。</p><p>远程使用时，电脑需保持开机、登录和联网。</p></section><p class="account-link"><a href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a> 后可下载和管理设备</p><script src="/owner-download.js"></script>',
       ),
     );
   }

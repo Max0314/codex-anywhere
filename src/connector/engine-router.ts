@@ -1,0 +1,353 @@
+import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  engineNames,
+  engineWriteActions,
+  isEngine,
+  type Engine,
+  type EngineInfo,
+  type EnginePolicy,
+} from "../shared/engines.js";
+import { EngineStore, type OpReply } from "./engine-store.js";
+import {
+  engineConfigDirectory,
+  validCwd,
+  type Change,
+  type EngineAdapter,
+} from "./engine-adapter.js";
+import { OpenCodeEngine } from "./opencode-engine.js";
+import { ClaudeEngine } from "./claude-engine.js";
+import { CodexEngine } from "./codex-engine.js";
+import type { CodexAppServer } from "./codex-app-server.js";
+
+type Frame = Record<string, any>;
+type Subscription = { engine: Engine; id: string; epoch: number };
+type Clock = { seq: number; revision: number; epoch: string };
+export class EngineRouter {
+  private readonly store: EngineStore;
+  private adapters = new Map<Engine, EngineAdapter>();
+  private selections = new Map<string, Subscription>();
+  private clocks = new Map<string, Clock>();
+  private queues = new Map<string, Promise<unknown>>();
+  private revoked = false;
+  private inFlight = 0;
+  constructor(
+    private policy: EnginePolicy,
+    private device: string,
+    private codex: CodexAppServer,
+    private emit: (frame: Frame) => unknown,
+  ) {
+    this.store = new EngineStore(
+      join(engineConfigDirectory(), "sessions.sqlite"),
+      policy.binding,
+    );
+  }
+  setPolicy(policy: EnginePolicy) {
+    this.policy = policy;
+    for (const [engine, adapter] of this.adapters) {
+      if (policy.modes[engine] !== "off") continue;
+      adapter.revoke();
+      this.adapters.delete(engine);
+      for (const [key, selection] of this.selections)
+        if (selection.engine === engine) this.selections.delete(key);
+    }
+  }
+  get binding() {
+    return this.policy.binding;
+  }
+  get offered() {
+    return engineNames.some(
+      (e) =>
+        this.policy.modes[e] !== "off" &&
+        !(e === "codex" && process.platform === "win32"),
+    );
+  }
+  private clock(key: string) {
+    let c = this.clocks.get(key);
+    if (!c) {
+      c = { seq: 0, revision: 0, epoch: randomUUID() };
+      this.clocks.set(key, c);
+    }
+    return c;
+  }
+  private change(engine: Engine, id: string, kind: string, detail?: string) {
+    if (this.revoked) return;
+    if (id === "*") {
+      for (const target of new Set(
+        [...this.selections.values()]
+          .filter((s) => s.engine === engine)
+          .map((s) => s.id),
+      ))
+        this.change(engine, target, kind);
+      return;
+    }
+    const c = this.clock(engine + "/" + id);
+    c.seq++;
+    if (kind !== "message") c.revision++;
+    for (const [client, s] of this.selections)
+      if (s.engine === engine && s.id === id)
+        this.emit({
+          type: "event",
+          event: "engine.event",
+          clientId: client,
+          payload: {
+            engine,
+            instanceId: this.instance(engine),
+            sessionId: id,
+            selectionEpoch: s.epoch,
+            streamEpoch: c.epoch,
+            seq: c.seq,
+            kind,
+            detail,
+          },
+        });
+  }
+  private instance(e: Engine) {
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          this.device,
+          e,
+          homedir(),
+          process.env[
+            e === "codex"
+              ? "CODEX_HOME"
+              : e === "claude"
+                ? "CLAUDE_CONFIG_DIR"
+                : "XDG_STATE_HOME"
+          ] || "",
+        ]),
+      )
+      .digest("hex")
+      .slice(0, 32);
+  }
+  private adapter(e: Engine) {
+    if (
+      this.policy.modes[e] === "off" ||
+      (e === "codex" && process.platform === "win32")
+    )
+      throw Error("engine_unavailable");
+    let adapter = this.adapters.get(e);
+    if (!adapter) {
+      const change: Change = (id, kind, detail) =>
+        this.change(e, id, kind, detail);
+      adapter =
+        e === "opencode"
+          ? new OpenCodeEngine(change)
+          : e === "claude"
+            ? new ClaudeEngine(change)
+            : new CodexEngine(this.codex, change);
+      this.adapters.set(e, adapter);
+    }
+    return adapter;
+  }
+  disconnect(client?: string) {
+    if (client) this.selections.delete(client);
+    else this.selections.clear();
+  }
+  busy() {
+    return !!this.inFlight || [...this.adapters.values()].some((a) => a.busy());
+  }
+  close() {
+    this.revoked = true;
+    this.disconnect();
+    for (const a of this.adapters.values()) a.revoke();
+    if (!this.inFlight) this.store.close();
+  }
+  async handle(client: string, action: string, p: Frame) {
+    if (this.revoked) throw Error("authorization_changed");
+    if (action === "engine.list") {
+      const rows: EngineInfo[] = [];
+      for (const e of engineNames) {
+        if (
+          this.policy.modes[e] === "off" ||
+          (e === "codex" && process.platform === "win32")
+        )
+          continue;
+        let info;
+        try {
+          info = await this.adapter(e).info();
+        } catch {
+          info = {
+            installed: false,
+            writable: false,
+            reason: "电脑上的工具暂不可用",
+          };
+        }
+        rows.push({
+          engine: e,
+          instanceId: this.instance(e),
+          ...info,
+          writable: info.writable && this.policy.modes[e] === "enabled",
+        });
+      }
+      return { items: rows };
+    }
+    if (action === "engine.operation.read")
+      return this.store.operation(String(p.opId)) || { status: "expired" };
+    if (action === "engine.operation.resolve") {
+      if (p.decision !== "acknowledge") throw Error("invalid_decision");
+      return this.store.resolve(String(p.opId));
+    }
+    if (!isEngine(p.engine) || p.instanceId !== this.instance(p.engine))
+      throw Error("engine_target_changed");
+    const e: Engine = p.engine,
+      a = this.adapter(e),
+      instance = this.instance(e);
+    const id = String(p.sessionId || p.draftId || ""),
+      limit = Math.max(1, Math.min(100, Number(p.limit) || 30));
+    const cursor = p.cursor ? String(p.cursor) : undefined;
+    if (action === "engine.sessions" || action === "engine.projects") {
+      const page = await a.sessions(
+        p.projectId ? validCwd(p.projectId) : undefined,
+        cursor,
+        limit,
+      );
+      if (action === "engine.projects")
+        return {
+          items: [...new Set(page.items.map((s) => s.cwd).filter(Boolean))],
+          nextCursor: page.nextCursor,
+        };
+      return page;
+    }
+    if (action === "engine.subscribe") {
+      const epoch = Number(p.selectionEpoch);
+      if (!Number.isSafeInteger(epoch) || epoch < 0)
+        throw Error("invalid_subscription");
+      const old = this.selections.get(client);
+      if (old && old.epoch > epoch) throw Error("selection_changed");
+      this.selections.set(client, { engine: e, id, epoch });
+      const c = this.clock(e + "/" + id);
+      return { selectionEpoch: epoch, streamEpoch: c.epoch, watermark: c.seq };
+    }
+    const key = e + "/" + id;
+    if (action === "engine.read") {
+      const clock = this.clock(key),
+        watermark = clock.seq,
+        revision = clock.revision;
+      const snapshot = await a.read(id, cursor, limit);
+      return { ...snapshot, revision, streamEpoch: clock.epoch, watermark };
+    }
+    if (!engineWriteActions.has(action)) throw Error("unknown_action");
+    const op = String(p.opId || "");
+    const queued = this.queues.get(key) || Promise.resolve();
+    const run = queued
+      .catch(() => {})
+      .then(async () => {
+        if (this.revoked) throw Error("authorization_changed");
+        const replay = this.store.reserve(op, action, p);
+        if (replay) return replay;
+        let dispatched = false;
+        const dispatch = () => {
+          if (this.revoked || this.policy.modes[e] === "off")
+            throw Error("authorization_changed");
+          if (
+            this.policy.modes[e] !== "enabled" &&
+            action !== "engine.stop" &&
+            action !== "engine.decide"
+          )
+            throw Error("engine_draining");
+          dispatched = true;
+        };
+        try {
+          if (
+            this.policy.modes[e] !== "enabled" &&
+            !["engine.decide", "engine.stop"].includes(action)
+          )
+            throw Error("engine_draining");
+          const clock = this.clock(key);
+          if (
+            action !== "engine.create" &&
+            !p.draftId &&
+            (p.expectedRevision !== clock.revision ||
+              p.streamEpoch !== clock.epoch)
+          )
+            throw Error("revision_conflict");
+          let result: Omit<OpReply, "status">;
+          if (action === "engine.create") {
+            const cwd = validCwd(p.cwd);
+            if (!a.create)
+              return this.store.transaction(() =>
+                this.store.settle(op, "accepted", {
+                  draftId: this.store.draft(instance, cwd),
+                }),
+              );
+            dispatch();
+            const sid = await a.create(cwd);
+            this.store.manage(instance, sid, cwd, null);
+            result = { sessionId: sid };
+          } else if (action === "engine.send") {
+            const text = typeof p.text === "string" ? p.text.trim() : "";
+            if (!text || text.length > 100000) throw Error("invalid_message");
+            const draft = p.draftId
+              ? this.store.getDraft(instance, id)
+              : undefined;
+            if (p.draftId && (!draft || draft.session))
+              throw Error("draft_changed");
+            let cwd = draft?.cwd;
+            if (draft) this.store.claim(instance, id, op);
+            else {
+              const snap = await a.read(id, undefined, 1);
+              if (!snap.canSend) throw Error("session_readonly");
+              cwd = snap.session.cwd;
+            }
+            if (!cwd) throw Error("project_directory_required");
+            if (!(await a.info()).writable)
+              throw Error("engine_setup_required");
+            dispatch();
+            result = await a.send(draft ? undefined : id, cwd, text, op);
+            if (draft && result.sessionId) {
+              this.store.transaction(() => {
+                this.store.bind(instance, id, result.sessionId!, op);
+                this.store.settle(op, "accepted", result);
+              });
+              this.change(e, id, "session.bound", result.sessionId);
+            }
+          } else if (action === "engine.fork") {
+            const snap = await a.read(id, undefined, 1);
+            if (!snap.canFork || !a.fork) throw Error("fork_unavailable");
+            dispatch();
+            const sid = await a.fork(id, snap.session.cwd);
+            this.store.manage(instance, sid, snap.session.cwd, id);
+            result = { sessionId: sid };
+          } else if (action === "engine.decide") {
+            if (typeof p.allow !== "boolean") throw Error("invalid_decision");
+            const snap = await a.read(id, undefined, 1);
+            if (!snap.approvals.some((v) => v.id === p.approvalId))
+              throw Error("permission_settled");
+            dispatch();
+            await a.decide(id, String(p.approvalId), p.allow);
+            result = { sessionId: id };
+          } else {
+            const snap = await a.read(id, undefined, 1);
+            if (!a.stop || !snap.canStop || !p.runId || p.runId !== snap.runId)
+              throw Error("turn_changed");
+            dispatch();
+            await a.stop(id, p.runId);
+            result = { sessionId: id };
+          }
+          this.change(e, id, "state");
+          return this.store.settle(op, "accepted", result);
+        } catch (error) {
+          const code =
+            error instanceof Error && /^[a-z_]+$/.test(error.message)
+              ? error.message
+              : "engine_request_failed";
+          if (!dispatched) this.store.release(op);
+          return this.store.settle(op, dispatched ? "unknown" : "failed", {
+            code,
+          });
+        }
+      });
+    this.queues.set(key, run);
+    this.inFlight++;
+    try {
+      return await run;
+    } finally {
+      if (this.queues.get(key) === run) this.queues.delete(key);
+      this.inFlight--;
+      if (this.revoked && !this.inFlight) this.store.close();
+    }
+  }
+}

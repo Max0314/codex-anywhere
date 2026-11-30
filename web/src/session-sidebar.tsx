@@ -13,6 +13,8 @@ import { EnvironmentSwitcher } from './environment-switcher';
 import type { EnvironmentLabels } from './execution-environments';
 
 type SessionSidebarProps = {
+  engineSelector?: React.ReactNode;
+  engineSelected?: boolean;
   open: boolean;
   environmentId: string;
   environmentIds: string[];
@@ -38,6 +40,7 @@ type SessionSidebarProps = {
  * potentially long session list. It still refreshes for real session/status changes.
  */
 export const SessionSidebar = memo(function SessionSidebar({
+  engineSelector,engineSelected,
   open,
   environmentId,
   environmentIds,
@@ -72,7 +75,7 @@ export const SessionSidebar = memo(function SessionSidebar({
       <div className="sidebar-head">
         <div><p className="eyebrow">CODEX ANYWHERE</p></div>
         <div className="sidebar-actions">
-          <button className="sidebar-tool" onClick={onNewSession} aria-label={t('新会话', 'New session')} title={t('新会话', 'New session')}>
+          {!engineSelected && <><button className="sidebar-tool" onClick={onNewSession} aria-label={t('新会话', 'New session')} title={t('新会话', 'New session')}>
             <SidebarIcon name="plus" />
           </button>
           <button
@@ -85,7 +88,7 @@ export const SessionSidebar = memo(function SessionSidebar({
             title={searchOpen ? t('收起搜索', 'Collapse search') : t('搜索会话', 'Search sessions')}
           >
             <SidebarIcon name="search" />
-          </button>
+          </button></>}
           <button className="sidebar-tool mobile-only" onClick={onClose} aria-label={t('收起会话列表', 'Collapse session list')} title={t('收起会话列表', 'Collapse session list')}>
             <SidebarIcon name="panel-close" />
           </button>
@@ -94,6 +97,8 @@ export const SessionSidebar = memo(function SessionSidebar({
       <EnvironmentSwitcher value={environmentId} environmentIds={environmentIds}
         labels={environmentLabels} onRename={onEnvironmentRename}
         onlineEnvironmentIds={onlineEnvironmentIds} onChange={onEnvironmentChange} />
+      {engineSelector}
+      {!engineSelected && <>
       {searchOpen && (
         <label className="compact-search session-search-panel">
           <span className="compact-search-icon"><SidebarIcon name="search" /></span>
@@ -144,7 +149,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           );
         })}
         {!visibleSessions.length && <p className="empty-list">{t('没有匹配的会话', 'No matching sessions')}</p>}
-      </nav>
+      </nav></>}
       {typeof window !== 'undefined' && window.__CODEX_ANYWHERE_CONFIG__?.owner && <div id="owner-tools-slot" />}
     </aside>
   );

@@ -12,6 +12,9 @@ import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { ownerCommand } from "./owner-control.js";
+import { engineConfigDirectory } from './engine-adapter.js';
+import { tmpdir } from 'node:os';
+import { mkdtempSync,copyFileSync } from 'node:fs';
 
 export function verifyRelease(
   manifest: Buffer,
@@ -73,11 +76,18 @@ async function update() {
     console.log("当前已是最新版本");
     return;
   }
+  const target=process.platform+'-'+process.arch;
+  const portable=process.platform!=='win32' || !!installed.channel;
+  const filename=String(metadata.path || '').split('/').pop() || '';
+  const validVersion=typeof metadata.version==='string' && /^\d[0-9a-z.-]*$/i.test(metadata.version);
+  const targetPath=validVersion && /^[a-z0-9][\w.-]*$/i.test(filename)
+    && metadata.path==='/downloads/'+target+'/'+metadata.version+'/'+filename
+    && filename.endsWith(process.platform==='darwin'?'.dmg':process.platform==='linux'?'.tar.gz':'.exe');
   if (
-    metadata.platform !== "win32-x64" ||
+    metadata.platform !== target ||
     metadata.protocolMin > 5 ||
     metadata.protocolMax < 5 ||
-    !/^\/downloads\/[\w.-]+\/[\w.-]+\.exe$/.test(metadata.path)
+    !(portable ? targetPath && metadata.channel===installed.channel : /^\/downloads\/[\w.-]+\/[\w.-]+\.exe$/.test(metadata.path))
   )
     throw Error("更新版本不兼容");
   console.log("可更新至 " + metadata.version);
@@ -93,6 +103,18 @@ async function update() {
     createHash("sha256").update(bytes).digest("hex") !== metadata.sha256
   )
     throw Error("安装包校验失败");
+  if(process.platform!=='win32'){
+    const temporary=mkdtempSync(join(tmpdir(),'fribench-update-'));
+    const asset=join(temporary,filename),helper=join(temporary,'apply.mjs');
+    writeFileSync(asset,bytes,{mode:0o600});
+    copyFileSync(join(root,'scripts','posix-update.mjs'),helper);
+    const code=await new Promise<number|null>((ok,fail)=>{
+      const child=spawn(process.execPath,[helper,asset,metadata.version,root],{stdio:'inherit'});
+      child.once('error',fail);child.once('exit',ok);
+    });
+    if(code!==0)throw Error('更新未完成，请检查当前安装版本。');
+    return;
+  }
   const destination = join(
     process.env.LOCALAPPDATA!,
     "Fribench",
@@ -117,12 +139,8 @@ async function update() {
   if (status.version !== metadata.version) throw Error("新版尚未启动，请重新检查版本。");
   console.log("更新已安装");
 }
-async function exclusiveUpdate() {
-  const directory = join(
-    process.env.USERPROFILE!,
-    ".codex-anywhere",
-    "updates",
-  );
+export async function exclusiveUpdate() {
+  const directory = process.platform==='win32' ? join(process.env.USERPROFILE!,'.codex-anywhere','updates') : join(engineConfigDirectory(),'updates');
   mkdirSync(directory, { recursive: true });
   const lock = join(directory, "update.lock");
   if (existsSync(lock)) {
@@ -148,7 +166,7 @@ async function exclusiveUpdate() {
 }
 if (
   process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  resolve(process.argv[1]) === resolve(dirname(fileURLToPath(import.meta.url)),'../connector/owner-update.js')
 )
   void exclusiveUpdate().catch((error) => {
     console.error(error.message);

@@ -294,7 +294,9 @@ function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
         : t('任务执行失败', 'Task failed');
     detail = /^(?:interrupted|cancelled)$/i.test(notice.detail || '')
       ? t('已由用户停止', 'Stopped by user')
-      : notice.detail || '';
+      : /\b403\b[\s\S]{0,120}(?:<html|<!doctype)/i.test(notice.detail || '')
+        ? t('电脑上的 Codex 请求被拒绝（HTTP 403）。请检查这台电脑的 Codex 登录状态和网络。', 'Codex on this computer received HTTP 403. Check its sign-in and network.')
+        : notice.detail || '';
   } else if (notice.kind === 'modelSettings') {
     label = t('运行配置已变更', 'Run configuration changed');
     if (notice.model) badges.push(notice.model);

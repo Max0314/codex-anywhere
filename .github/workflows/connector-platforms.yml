@@ -1,0 +1,47 @@
+name: Connector native packages
+on:
+  push:
+    branches: ['feat/fribench-multi-engine']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - name: Check core contracts
+        run: node --import tsx --test test/engine-core.test.ts
+      - name: Create disposable verification key
+        shell: bash
+        run: node -e 'const c=require("crypto"),key=c.generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"der"}).subarray(-32);require("fs").writeFileSync(process.env.RUNNER_TEMP+"/ci.pub","untrusted comment: CI only\n"+Buffer.concat([Buffer.from("Ed"),c.randomBytes(8),key]).toString("base64")+"\n")'
+      - name: Build native package
+        if: runner.os != 'Windows'
+        env:
+          TEST_BUILD: '1'
+        run: sh scripts/build-posix-connector.sh "$RUNNER_TEMP/package-test" "$RUNNER_TEMP/ci.pub"
+      - name: Check Linux service lifecycle
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
+          "$HOME/.local/bin/fribench-connector" status
+          sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
+          "$HOME/.local/bin/fribench-connector" uninstall
+      - name: Build and check Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis --no-progress -y }
+          ./scripts/build-owner-connector.ps1 -OutputDirectory "$env:RUNNER_TEMP/package-test" -ReleasePublicKey "$env:RUNNER_TEMP/ci.pub" -MakeNsis $nsis
+          ./scripts/test-connector-install.ps1

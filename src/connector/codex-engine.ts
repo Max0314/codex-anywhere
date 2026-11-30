@@ -1,0 +1,172 @@
+import type { CodexAppServer } from "./codex-app-server.js";
+import { mapTurns } from "./app-server-history.js";
+import {
+  findEngineBinary,
+  type Change,
+  type EngineAdapter,
+} from "./engine-adapter.js";
+import type { EngineItem } from "../shared/engines.js";
+
+export class CodexEngine implements EngineAdapter {
+  readonly name = "codex" as const;
+  private held = new Set<string>();
+  constructor(
+    private codex: CodexAppServer,
+    private changed: Change,
+  ) {
+    codex.on("turn-event", this.onEvent);
+  }
+  private onEvent = (frame: {
+    event: string;
+    payload: Record<string, unknown>;
+  }) => {
+    if (typeof frame.payload.threadId === "string")
+      this.changed(
+        frame.payload.threadId,
+        frame.event.startsWith("approval.")
+          ? "approval"
+          : frame.event.includes("delta")
+            ? "message"
+            : "state",
+      );
+  };
+  async info() {
+    const installed = !!findEngineBinary("codex");
+    return {
+      installed,
+      writable: installed,
+      reason: installed ? undefined : "请在电脑安装 Codex CLI",
+    };
+  }
+  async sessions(
+    cwd: string | undefined,
+    cursor: string | undefined,
+    limit: number,
+  ) {
+    await this.codex.ensureStarted();
+    const result = await this.codex.rpcRaw("thread/list", {
+      cwd,
+      limit,
+      cursor,
+      archived: false,
+    });
+    return {
+      items: result.data.map(
+        (s: {
+          id: string;
+          cwd: string;
+          name?: string;
+          preview?: string;
+          updatedAt: number;
+        }) => ({
+          id: s.id,
+          title: s.name || s.preview || s.id,
+          cwd: s.cwd,
+          updatedAt: s.updatedAt,
+        }),
+      ),
+      nextCursor: result.nextCursor || undefined,
+    };
+  }
+  private async newThread(
+    method: "thread/start" | "thread/fork",
+    cwd: string,
+    threadId?: string,
+  ) {
+    await this.codex.ensureStarted();
+    const { thread } = await this.codex.rpcRaw(method, {
+      cwd,
+      threadId,
+      approvalPolicy: "on-request",
+      sandbox: "workspace-write",
+    });
+    if (!thread?.id || thread.id === threadId)
+      throw Error("session_delivery_mismatch");
+    this.held.add(thread.id);
+    return String(thread.id);
+  }
+  create(cwd: string) {
+    return this.newThread("thread/start", cwd);
+  }
+  fork(id: string, cwd: string) {
+    return this.newThread("thread/fork", cwd, id);
+  }
+  async read(id: string, cursor: string | undefined, limit: number) {
+    await this.codex.ensureStarted();
+    const meta = await this.codex.rpcRaw("thread/read", {
+      threadId: id,
+      includeTurns: false,
+    });
+    const history = await this.codex.rpcRaw("thread/turns/list", {
+      threadId: id,
+      sortDirection: "desc",
+      itemsView: "full",
+      limit,
+      cursor,
+    });
+    const items: EngineItem[] = [];
+    for (const turn of mapTurns([...history.data].reverse())) {
+      for (const [i, item] of turn.items.entries()) {
+        if (item.text || item.notice)
+          items.push({
+            id: turn.id + "-" + i,
+            role:
+              item.type === "userMessage"
+                ? "user"
+                : item.notice
+                  ? "tool"
+                  : "assistant",
+            text: item.text || item.notice?.detail || item.notice?.kind || "",
+          });
+      }
+    }
+    const status = this.codex.listApprovals(id);
+    return {
+      session: {
+        id,
+        title: meta.thread.name || meta.thread.preview || id,
+        cwd: meta.thread.cwd,
+        updatedAt: meta.thread.updatedAt,
+      },
+      items,
+      nextCursor: history.nextCursor || undefined,
+      runId: status.activeTurn?.turnId || undefined,
+      approvals: status.approvals.map((a) => ({
+        id: a.approvalId,
+        label: a.summary,
+      })),
+      canSend: this.held.has(id),
+      canStop: !!status.activeTurn?.turnId,
+      canFork: true,
+    };
+  }
+  async send(id: string | undefined, cwd: string, text: string, opId: string) {
+    if (!id || !this.held.has(id)) throw Error("session_readonly");
+    await this.codex.startTurn({
+      threadId: id,
+      cwd,
+      text,
+      requestId: opId,
+      permissionMode: "ask",
+    });
+    return {
+      sessionId: id,
+      runId: this.codex.getActiveTurn(id)?.turnId || undefined,
+    };
+  }
+  async stop(id: string, run: string) {
+    await this.codex.stopTurn(id, run);
+  }
+  async decide(id: string, approval: string, allow: boolean) {
+    await this.codex.respondApproval(approval, allow, id);
+  }
+  busy() {
+    return this.codex.activeTurns.size > 0;
+  }
+  revoke() {
+    this.held.clear();
+    this.codex.off("turn-event", this.onEvent);
+    for (const [key, p] of this.codex.approvals)
+      void this.codex.respondApproval(key, false, p.threadId).catch(() => {});
+  }
+}

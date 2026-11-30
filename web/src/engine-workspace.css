@@ -1,0 +1,120 @@
+.engine-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0.9rem;
+  font-size: 0.85rem;
+  color: var(--muted, currentColor);
+}
+.engine-picker select,
+.engine-work button,
+.engine-work input,
+.engine-work textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--panel, Canvas);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 10px;
+  padding: 0.55rem 0.8rem;
+}
+.engine-picker select {
+  flex: 1;
+  min-width: 0;
+}
+.engine-work {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--text, CanvasText);
+  background: var(--bg, Canvas);
+}
+.engine-work header,
+.engine-work form {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+.engine-work header {
+  justify-content: space-between;
+}
+.engine-work button {
+  cursor: pointer;
+  min-height: 42px;
+}
+.engine-work button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.engine-history,
+.engine-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.engine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.engine-list button {
+  text-align: left;
+}
+.engine-list small {
+  display: block;
+  opacity: 0.65;
+  overflow-wrap: anywhere;
+}
+.engine-history article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 1rem 0;
+  line-height: 1.65;
+}
+.engine-history article[data-role="user"] {
+  margin-left: auto;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-radius: 14px;
+  padding: 0.6rem 1rem;
+  width: fit-content;
+  max-width: 90%;
+}
+.engine-history article[data-role="tool"] {
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+.engine-work textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+}
+.engine-work [role="alert"] {
+  color: var(--danger, #bc4444);
+}
+.engine-work input {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+.engine-running {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: engine-turn 0.85s linear infinite;
+}
+@keyframes engine-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .engine-running {
+    animation: none;
+  }
+}

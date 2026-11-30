@@ -11,6 +11,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { createConnectorAuthProof, normalizeAuthDeviceId } from '../shared/auth.js';
 import { verifyDeviceAuthProof, type DeviceAuthProof } from '../shared/device-auth.js';
 import { browserLinkContext } from '../shared/browser-link.js';
+import { enginePolicy } from './engine-policy.js';
 import {
   BROWSER_PAIRING_ID_PATTERN,
   DEVICE_KEY_AUTH_CONTEXT,
@@ -215,8 +216,18 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         if (owner && (!leases.has(socket) || !owner.valid(leases.get(socket)!))) { socket.close(1013, 'authorization verification pending'); return; }
         deviceActivity.seen(socket);
         if (owner && leases.get(socket)?.legacy) return;
+        if (owner && message.type === 'relay.engine.policy.get' && meta.role === 'connector') {
+          const lease = leases.get(socket)!;
+          const data = enginePolicy(String(message.target), lease.device.sub, lease.device.id, lease.revision, owner.bindingKey);
+          safeSend(socket, { type: 'relay.engine.policy.result', requestId: message.requestId, data });
+          return;
+        }
         if (owner && message.type === 'relay.release.grant' && meta.role === 'connector') {
-          safeSend(socket, { type: 'relay.release.result', requestId: message.requestId, data: owner.releaseGrant(leases.get(socket)!) });
+          try {
+            safeSend(socket, { type: 'relay.release.result', requestId: message.requestId, data: owner.releaseGrant(leases.get(socket)!,message.target,message.channel) });
+          } catch {
+            safeSend(socket,{type:'relay.release.result',requestId:message.requestId,error:'release_missing'});
+          }
           return;
         }
         if (message.type === 'relay.request' && meta.role === 'client') {

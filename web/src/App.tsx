@@ -83,6 +83,7 @@ import { useTimelineImages } from './timeline-images';
 import { loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { SessionSidebar } from './session-sidebar';
+import { EngineWorkspace,useEngineChoices } from './engine-workspace';
 import { SessionRenameDialog } from './session-rename-dialog';
 import { SessionArchiveDialog } from './session-archive-dialog';
 import { ApprovalNotice, ArchivedSessionNotice } from './session-notices';
@@ -588,6 +589,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     openPermissionSettingsOnDesktop,
   } = useSessionConfiguration({ environmentId, online, threadId, request, desktopState,
     recoveryKey: `${connectionEpoch}:${resumeEpoch}` });
+  const engineScope=JSON.stringify([account?.key || '',environmentId]);
+  const engineBus=useMemo(()=>new EventTarget(),[]);
+  const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,connectorStatus?.platform==='win32',online);
   const canOpenSessionOnDesktop = Boolean(online && threadId && connectorStatus?.mode === 'desktop'
     && connectorStatus.desktopTools?.includes('navigate_to_codex_page'));
 
@@ -683,6 +687,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [refreshSessions, replayPendingRequests]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
+    if(message.type==='event' && message.event==='engine.policy.changed'){setResumeEpoch(n=>n+1);return;}
+    if(message.type==='event' && message.event==='engine.event'){
+      engineBus.dispatchEvent(new CustomEvent('update',{detail:message.payload}));return;
+    }
     if (message.type === 'event' && /^(turn\.|tool\.|desktop\.)/.test(message.event || '')) executionVersionRef.current++;
     if (message.selectionEpoch !== undefined && message.selectionEpoch !== selectedRequestRef.current) return;
     if (message.event === 'thread.text-snapshot') {
@@ -2424,6 +2432,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     <main className="app-shell">
       {drawerOpen && <button className="drawer-backdrop" aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />}
       <SessionSidebar
+        engineSelector={engines.selector}
+        engineSelected={!!engines.selected}
         open={drawerOpen}
         environmentId={environmentId}
         environmentIds={environmentIds}
@@ -2444,6 +2454,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         onSelect={selectSession}
       />
 
+      {engines.selected ? <EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected} scope={engineScope} online={online} request={request} eventBus={engineBus} back={()=>setDrawerOpen(true)}/> : <>
       {newSessionDialogOpen && (
         <div
           className="new-session-overlay"
@@ -2864,7 +2875,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             ? t('运行中可继续追加文字指令', 'You can steer this run with another text instruction')
             : t('Ctrl/⌘+V 粘贴图片 · Ctrl/⌘+Enter 发送', 'Ctrl/⌘+V to paste an image · Ctrl/⌘+Enter to send')}</small>
         </footer>}
-      </section>
+      </section></>}
     </main>
   );
 }
