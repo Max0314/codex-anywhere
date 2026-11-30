@@ -39,13 +39,13 @@ final class Settings:NSObject,NSApplicationDelegate {
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:450,height:200),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
         window.title="Fribench Connector"; window.center()
         let title=NSTextField(labelWithString:Host.current().localizedName ?? "我的 Mac");title.font = .boldSystemFont(ofSize:20)
-        login.target=self;login.action=#selector(bind);update.target=self;update.action=#selector(check)
+        login.target=self;login.action=#selector(connectFribench);update.target=self;update.action=#selector(check)
         let buttons=NSStackView(views:[login,update]);buttons.spacing=12
         let stack=NSStackView(views:[title,status,buttons]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=16;stack.frame=NSRect(x:26,y:25,width:398,height:150)
         window.contentView!.addSubview(stack);window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
         do {try register();invoke(["status"])}catch {status.stringValue=error.localizedDescription}
     }
-    @objc func bind(){invoke(["login"])}
+    @objc func connectFribench(){invoke(["login"])}
     @objc func check(){invoke(install ? ["update","--install"] : ["update"])}
     func invoke(_ args:[String]) {
         login.isEnabled=false;update.isEnabled=false

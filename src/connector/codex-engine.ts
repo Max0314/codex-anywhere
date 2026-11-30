@@ -10,6 +10,7 @@ import type { EngineItem } from "../shared/engines.js";
 export class CodexEngine implements EngineAdapter {
   readonly name = "codex" as const;
   private held = new Set<string>();
+  private empty = new Map<string,{id:string;title:string;cwd:string;updatedAt:number}>();
   constructor(
     private codex: CodexAppServer,
     private changed: Change,
@@ -83,6 +84,7 @@ export class CodexEngine implements EngineAdapter {
     if (!thread?.id || thread.id === threadId)
       throw Error("session_delivery_mismatch");
     this.held.add(thread.id);
+    if(method==="thread/start")this.empty.set(thread.id,{id:thread.id,title:thread.name || "新会话",cwd:thread.cwd || cwd,updatedAt:Date.now()});
     return String(thread.id);
   }
   create(cwd: string) {
@@ -93,6 +95,8 @@ export class CodexEngine implements EngineAdapter {
   }
   async read(id: string, cursor: string | undefined, limit: number) {
     await this.codex.ensureStarted();
+    const initial=this.empty.get(id);
+    if(initial)return {session:initial,items:[],runId:undefined,nextCursor:undefined,canSend:true,canStop:false,canFork:false,approvals:[]};
     const meta = await this.codex.rpcRaw("thread/read", {
       threadId: id,
       includeTurns: false,
@@ -147,9 +151,9 @@ export class CodexEngine implements EngineAdapter {
       cwd,
       text,
       requestId: opId,
-      nativeImagePath:image?.path,
       permissionMode: "ask",
-    });
+    },{nativeImagePath:image?.path,ownedNewThread:this.empty.has(id)});
+    this.empty.delete(id);
     return {
       sessionId: id,
       runId: this.codex.getActiveTurn(id)?.turnId || undefined,
@@ -166,6 +170,7 @@ export class CodexEngine implements EngineAdapter {
   }
   revoke() {
     this.held.clear();
+    this.empty.clear();
     this.codex.off("turn-event", this.onEvent);
     for (const [key, p] of this.codex.approvals)
       void this.codex.respondApproval(key, false, p.threadId).catch(() => {});

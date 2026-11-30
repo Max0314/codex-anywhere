@@ -104,7 +104,6 @@ type TurnContext = {
   startMessages?: JsonObject[];
 };
 type StartTurnOptions = {
-  nativeImagePath?: string;
   text?: unknown;
   threadId?: unknown;
   cwd?: unknown;
@@ -923,7 +922,8 @@ export class CodexAppServer extends EventEmitter {
     return models;
   }
 
-  async startTurn({ text, threadId, cwd, clientId, requestId, permissionMode, edit, nativeImagePath }: StartTurnOptions) {
+  async startTurn({ text, threadId, cwd, clientId, requestId, permissionMode, edit }: StartTurnOptions,
+    {nativeImagePath,ownedNewThread}: {nativeImagePath?: string; ownedNewThread?: boolean} = {}) {
     let resolvedThreadId = String(threadId || '').trim();
     // Desktop first turns share a temporary runtime which must fully release
     // its writer before another task can start. Headless tasks remain parallel.
@@ -958,7 +958,7 @@ export class CodexAppServer extends EventEmitter {
       await (this.releaseRuntimeAfterTurn ? this.threadRelease : this.threadReleases.get(resolvedThreadId));
       await this.ensureStarted();
       if (this.activeTurns.get(key) !== turnContext || turnContext.cancelRequested) throw new Error('turn_cancelled');
-      if (resolvedThreadId) {
+      if (resolvedThreadId && !ownedNewThread) {
         const cachedMetadata = this.sessionMetadata.get(resolvedThreadId);
         if (cachedMetadata?.cwd) {
           turnCwd = resolveAllowedWorkspace(this.allowedRoots, cachedMetadata.cwd);
@@ -976,11 +976,11 @@ export class CodexAppServer extends EventEmitter {
         ? permissionSettings(appliedPermissionMode, turnCwd, this.networkAccess) : null;
       const threadParams = isNewThread && permissions
         ? { cwd: turnCwd, ...permissions.thread } : { cwd: turnCwd };
-      if (resolvedThreadId) {
+      if (resolvedThreadId && !ownedNewThread) {
         const result = await this.resumeThread(resolvedThreadId, threadParams, turnContext);
         const resumedId = result?.thread?.id || result?.id || resolvedThreadId;
         if (resumedId !== resolvedThreadId) throw new Error('session_delivery_mismatch');
-      } else {
+      } else if(!resolvedThreadId) {
         const result = await this.rpcRaw('thread/start', threadParams);
         resolvedThreadId = result?.thread?.id || result?.id || result?.threadId;
         if (!resolvedThreadId) throw new Error('codex_did_not_return_thread_id');

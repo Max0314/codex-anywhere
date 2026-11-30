@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { ownerCommand } from "./owner-control.js";
 import { engineConfigDirectory } from './engine-adapter.js';
 import { tmpdir } from 'node:os';
-import { mkdtempSync,copyFileSync } from 'node:fs';
+import { mkdtempSync,copyFileSync,rmSync } from 'node:fs';
 
 export function verifyRelease(
   manifest: Buffer,
@@ -69,13 +69,6 @@ async function update() {
     release.signature,
     readFileSync(join(root, "release.pub"), "utf8"),
   );
-  if (
-    metadata.releaseSeq <= installed.releaseSeq ||
-    metadata.version === installed.version
-  ) {
-    console.log("当前已是最新版本");
-    return;
-  }
   const target=process.platform+'-'+process.arch;
   const portable=process.platform!=='win32' || !!installed.channel;
   const filename=String(metadata.path || '').split('/').pop() || '';
@@ -85,11 +78,16 @@ async function update() {
     && filename.endsWith(process.platform==='darwin'?'.dmg':process.platform==='linux'?'.tar.gz':'.exe');
   if (
     metadata.platform !== target ||
+    !Number.isSafeInteger(metadata.releaseSeq) || !Number.isSafeInteger(metadata.bytes) || metadata.bytes<=0 ||
+    !Number.isInteger(metadata.protocolMin) || !Number.isInteger(metadata.protocolMax) || !/^[a-f0-9]{64}$/.test(metadata.sha256) ||
     metadata.protocolMin > 5 ||
     metadata.protocolMax < 5 ||
     !(portable ? targetPath && metadata.channel===installed.channel : /^\/downloads\/[\w.-]+\/[\w.-]+\.exe$/.test(metadata.path))
   )
     throw Error("更新版本不兼容");
+  if(metadata.releaseSeq<=installed.releaseSeq || metadata.version===installed.version){
+    console.log("当前已是最新版本");return;
+  }
   console.log("可更新至 " + metadata.version);
   if (!process.argv.includes("--install")) return;
   const response = await fetch("https://codex.fribench.cn" + metadata.path, {
@@ -105,6 +103,7 @@ async function update() {
     throw Error("安装包校验失败");
   if(process.platform!=='win32'){
     const temporary=mkdtempSync(join(tmpdir(),'fribench-update-'));
+    try {
     const asset=join(temporary,filename),helper=join(temporary,'apply.mjs');
     writeFileSync(asset,bytes,{mode:0o600});
     copyFileSync(join(root,'scripts','posix-update.mjs'),helper);
@@ -113,6 +112,7 @@ async function update() {
       child.once('error',fail);child.once('exit',ok);
     });
     if(code!==0)throw Error('更新未完成，请检查当前安装版本。');
+    } finally {rmSync(temporary,{recursive:true,force:true});}
     return;
   }
   const destination = join(
