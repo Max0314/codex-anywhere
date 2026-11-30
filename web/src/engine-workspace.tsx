@@ -379,7 +379,7 @@ export function EngineWorkspace({
       <header>
         <button onClick={back}>侧栏</button>
         <div className="engine-heading">
-          <strong>{engineLabel[info.engine]}</strong>
+          <strong title={info.version}>{engineLabel[info.engine]}</strong>
           <button type="button" className="owner-pc-trigger" title={deviceName} aria-label="切换电脑" aria-haspopup="dialog" onClick={chooseDevice}><span className="owner-pc-badge"><span className="owner-pc-name">{deviceName}</span></span></button>
           {info.engine==="codex" && <AccountQuota environmentId={scope+info.instanceId} online={online} executionState={snap?.runId?"running":"idle"} statusText={snap?.runId?"正在执行":"就绪"} request={quotaRequest}/>}
           {info.engine!=="codex" && snap?.runId && (

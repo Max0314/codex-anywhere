@@ -2,6 +2,7 @@ import type { OpenCodeClient, SessionInfo } from "@opencode/client";
 import type { EngineItem } from "../shared/engines.js";
 import {
   findEngineBinary,
+  probeEngineVersion,
   type Change,
   type EngineAdapter,
 } from "./engine-adapter.js";
@@ -34,15 +35,18 @@ export class OpenCodeEngine implements EngineAdapter {
       }).server.info();
       return {
         installed: true,
+        version,
         writable: version === supported,
         reason:
           version === supported ? undefined : "需要 OpenCode " + supported,
       };
     }
+    const version = binary ? await probeEngineVersion(binary) : "";
     return {
       installed: !!binary,
-      writable: !!binary,
-      reason: binary ? undefined : "请在电脑安装 OpenCode " + supported,
+      version,
+      writable: version === supported,
+      reason: version === supported ? undefined : "请在电脑安装 OpenCode " + supported,
     };
   }
   private client() {

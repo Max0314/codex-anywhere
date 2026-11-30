@@ -9,6 +9,7 @@ export type EngineInfo = {
   engine: Engine;
   instanceId: string;
   installed: boolean;
+  version?: string;
   writable: boolean;
   reason?: string;
 };

@@ -2,6 +2,7 @@ import type { CodexAppServer } from "./codex-app-server.js";
 import { mapTurns } from "./app-server-history.js";
 import {
   findEngineBinary,
+  probeEngineVersion,
   type Change,
   type EngineAdapter,
 } from "./engine-adapter.js";
@@ -36,11 +37,13 @@ export class CodexEngine implements EngineAdapter {
       );
   };
   async info() {
-    const installed = !!findEngineBinary("codex");
+    const binary = findEngineBinary("codex");
+    const version = binary ? await probeEngineVersion(binary) : "";
     return {
-      installed,
-      writable: installed,
-      reason: installed ? undefined : "请在电脑安装 Codex CLI",
+      installed: !!binary,
+      version,
+      writable: version === "0.130.0",
+      reason: !binary ? "请在电脑安装 Codex CLI" : version === "0.130.0" ? undefined : "此版本可查看历史。写入已验证的 Codex CLI 版本为 0.130.0。",
     };
   }
   async sessions(
@@ -169,7 +172,7 @@ export class CodexEngine implements EngineAdapter {
         label: a.summary,
       })),
       canSend: this.held.has(id),
-      canStop: !!status.activeTurn?.turnId,
+      canStop: this.held.has(id) && !!status.activeTurn?.turnId,
       canFork: true,
     };
   }

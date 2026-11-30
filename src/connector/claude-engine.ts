@@ -5,8 +5,11 @@ import type {
   PermissionResult,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { EngineItem } from "../shared/engines.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   findEngineBinary,
+  probeEngineVersion,
   type Change,
   type EngineAdapter,
 } from "./engine-adapter.js";
@@ -82,13 +85,23 @@ export class ClaudeEngine implements EngineAdapter {
   private forks = new Set<string>();
   constructor(private changed: Change) {}
   async info() {
-    const installed = !!findEngineBinary("claude");
-    const writable = installed && !!(await readClaudeKey());
+    const binary = findEngineBinary("claude");
+    const version = binary ? await probeEngineVersion(binary) : "";
+    let expected: string | undefined;
+    if (process.env.BRIDGE_INSTALL_ROOT) {
+      try {
+        expected = JSON.parse(readFileSync(join(process.env.BRIDGE_INSTALL_ROOT, "engine-versions.json"), "utf8")).claude;
+      } catch { /* A package without a compatibility record can still read history. */ }
+    }
+    const compatible = !!version && version === expected;
+    const writable = compatible && !!(await readClaudeKey());
     return {
-      installed,
+      installed: !!binary,
+      version,
       writable,
-      reason: !installed
+      reason: !binary
         ? "请在电脑安装 Claude Code"
+        : !compatible ? (expected ? "此版本可查看历史。写入需要 Claude Code " + expected : "当前安装包仅支持查看 Claude 历史。")
         : !writable
           ? "请在电脑配置 Claude API 凭据"
           : undefined,

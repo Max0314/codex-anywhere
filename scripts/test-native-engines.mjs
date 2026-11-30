@@ -25,6 +25,7 @@ const { CodexAppServer } = await import("../src/connector/codex-app-server.ts");
 const { Service } = await import("@opencode/client/service");
 const engine = new OpenCodeEngine(() => {});
 try {
+  assert.equal((await engine.info()).writable, true);
   const id = await engine.create(project);
   const page = await engine.sessions(project, undefined, 20);
   assert(page.items.some((s) => s.id === id));
@@ -41,6 +42,7 @@ const proc = new CodexAppServer({
 });
 const codex = new CodexEngine(proc, () => {});
 try {
+  assert.equal((await codex.info()).writable, true);
   const session = await codex.create(project);
   const snapshot = await codex.read(session, undefined, 5);
   assert.equal(snapshot.session.id, session);

@@ -354,6 +354,8 @@ export class EngineRouter {
           )
             throw Error("revision_conflict");
           let result: Omit<OpReply, "status">;
+          if (["engine.create", "engine.send", "engine.fork"].includes(action) && !(await a.info()).writable)
+            throw Error("engine_setup_required");
           if (action === "engine.create") {
             const cwd = validCwd(p.cwd);
             if (!a.create)
@@ -383,8 +385,6 @@ export class EngineRouter {
               cwd = snap.session.cwd;
             }
             if (!cwd) throw Error("project_directory_required");
-            if (!(await a.info()).writable)
-              throw Error("engine_setup_required");
             const image = p.imageHandle
               ? await resolveEngineImage(
                   this.binding,

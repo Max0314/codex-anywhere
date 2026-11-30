@@ -87,6 +87,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/native-tools" --registry=https://registry.npmjs.org @opencode/cli@2.4.3 @openai/codex@0.130.0
           export OPENCODE_BIN="$RUNNER_TEMP/native-tools/node_modules/.bin/opencode"
           export CODEX_BIN="$RUNNER_TEMP/native-tools/node_modules/.bin/codex"
+          export BRIDGE_INSTALL_ROOT="$RUNNER_TEMP/package-test/fribench-connector"
           if ! timeout 100 node --import tsx scripts/test-native-engines.mjs > "$RUNNER_TEMP/native-test.log" 2>&1; then
             tail -16 "$RUNNER_TEMP/native-test.log" | while IFS= read -r line; do echo "::error::$line"; done
             exit 1

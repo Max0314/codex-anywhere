@@ -86,6 +86,7 @@ Object.assign(process.env, {
 const { ClaudeEngine } = await import("../src/connector/claude-engine.ts");
 const engine = new ClaudeEngine(() => {});
 try {
+  assert.equal((await engine.info()).writable, true);
   const op = crypto.randomUUID(),
     response = await engine.send(undefined, project, "Say hello", op);
   assert.equal(response.sessionId, op);

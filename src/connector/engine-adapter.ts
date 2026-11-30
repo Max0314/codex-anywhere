@@ -6,6 +6,8 @@ import {
   readFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { join, delimiter, isAbsolute } from "node:path";
 import type {
   Engine,
@@ -69,6 +71,20 @@ export function findEngineBinary(name: Engine) {
       return false;
     }
   });
+}
+const runBinary = promisify(execFile);
+const probed = new Map<string, { stamp: number; version: Promise<string> }>();
+export async function probeEngineVersion(binary: string) {
+  const stat = statSync(binary, { throwIfNoEntry: false });
+  if (!stat) return "";
+  const previous = probed.get(binary);
+  if (previous?.stamp === stat.mtimeMs) return previous.version;
+  const version = runBinary(binary, ["--version"], { encoding: "utf8", timeout: 8000, windowsHide: true, maxBuffer: 32768 })
+    .then(output => /\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/.exec(output.stdout)?.[0] || "")
+    .catch(() => "");
+  probed.set(binary, { stamp: stat.mtimeMs, version });
+  if (!(await version)) probed.delete(binary);
+  return version;
 }
 export type Page<T> = { items: T[]; nextCursor?: string };
 export type Change = (

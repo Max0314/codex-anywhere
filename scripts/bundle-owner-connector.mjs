@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import {
   readFileSync,
   writeFileSync,
@@ -112,6 +113,12 @@ if (process.platform !== "win32")
 // The user supplies the Claude binary. The JS SDK and its normal dependencies
 // are shipped separately from the SDK's optional native CLI packages.
 copyPackage("@anthropic-ai/claude-agent-sdk", root);
+const claudePackage = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
+const bundledCli = join(root, "node_modules", claudePackage, process.platform === "win32" ? "claude.exe" : "claude");
+const cliVersion = execFileSync(bundledCli, ["--version"], { encoding: "utf8", timeout: 15000, windowsHide: true })
+  .match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/)?.[0];
+if (!cliVersion) throw Error("Could not identify the native Claude CLI paired with the pinned SDK");
+writeFileSync(join(output, "engine-versions.json"), JSON.stringify({ claude: cliVersion }));
 const project = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 writeFileSync(
   join(output, "package.json"),
