@@ -96,6 +96,7 @@ export interface EngineAdapter {
     cwd: string,
     text: string,
     opId: string,
+    image?: NativeImage,
   ): Promise<{ sessionId: string; runId?: string }>;
   decide(id: string, approval: string, allow: boolean): Promise<void>;
   stop?(id: string, run: string): Promise<void>;
@@ -111,3 +112,4 @@ export function validCwd(input: unknown): string {
     throw Error("project_directory_required");
   return input;
 }
+import type { NativeImage } from "./engine-images.js";

@@ -29,7 +29,12 @@ jobs:
         if: runner.os != 'Windows'
         env:
           TEST_BUILD: '1'
-        run: sh scripts/build-posix-connector.sh "$RUNNER_TEMP/package-test" "$RUNNER_TEMP/ci.pub"
+        run: |
+          if ! sh scripts/build-posix-connector.sh "$RUNNER_TEMP/package-test" "$RUNNER_TEMP/ci.pub" > "$RUNNER_TEMP/build.log" 2>&1; then
+            tail -40 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build.log"
       - name: Check Linux service lifecycle
         if: runner.os == 'Linux'
         run: |

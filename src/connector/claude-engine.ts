@@ -19,7 +19,7 @@ const summary = (s: SDKSessionInfo) => ({
   cwd: s.cwd || "",
   updatedAt: s.lastModified,
 });
-type Input = { text: string; opId: string };
+type Input = { text: string; opId: string;image?:NativeImage };
 class Messages {
   private queued: Input[] = [];
   private wake?: () => void;
@@ -47,7 +47,7 @@ class Messages {
         uuid: next.opId as SDKUserMessage["uuid"],
         session_id: sessionId,
         parent_tool_use_id: null,
-        message: { role: "user", content: next.text },
+        message: {role:'user',content:next.image ? [{type:'image',source:{type:'base64',media_type:next.image.mime,data:next.image.data}},{type:'text',text:next.text || '请查看图片。'}] : next.text},
       };
     }
   }
@@ -146,13 +146,14 @@ export class ClaudeEngine implements EngineAdapter {
     cwd: string,
     text: string,
     opId: string,
+    image?:NativeImage,
   ) {
     const id = existing || randomUUID();
     const held = this.live.get(id);
     if (held) {
       if (held.run) throw Error("engine_busy");
       held.run = opId;
-      held.messages.put({ text, opId });
+      held.messages.put({ text, opId,image });
       this.changed(id, "state");
       return { sessionId: id, runId: opId };
     }
@@ -207,7 +208,7 @@ export class ClaudeEngine implements EngineAdapter {
     });
     const live: Live = { query, messages, run: opId, cwd, pending, ready };
     this.live.set(id, live);
-    messages.put({ text, opId });
+    messages.put({ text, opId,image });
     void (async () => {
       try {
         for await (const event of query) {
@@ -272,3 +273,4 @@ export class ClaudeEngine implements EngineAdapter {
     return [...this.live.values()].some((s) => !!s.run || s.pending.size > 0);
   }
 }
+import type { NativeImage } from "./engine-images.js";

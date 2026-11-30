@@ -267,15 +267,26 @@ export function EngineWorkspace({
     expectedRevision: snap?.revision,
     streamEpoch: snap?.streamEpoch,
   };
+  const [photo,setPhoto]=useState<File>();
+  const provisional=useRef<{cwd:string;sessionId?:string;draftId?:string} | null>(null);
+  useEffect(()=>{setPhoto(undefined);provisional.current=null;},[key]);
   const send = async () => {
-    if (!text.trim() || unresolved) return;
+    if ((!text.trim() && !photo) || unresolved) return;
     const value = text,
       previousKey = key;
+    async function message(targetSession:{sessionId?:string;draftId?:string}){
+      if(!photo)return {text:value};
+      const prepared=await prepareImageFile(photo);
+      const input=prepared.file;
+      const {handle}=await call<{handle:string}>("image.upload",{...targetSession,image:{name:input.name,mimeType:input.type,size:input.size,data:await fileToBase64(input)}});
+      return {text:value,imageHandle:handle};
+    }
     if (creating) {
-      const first = await write("create", { cwd });
+      let first=provisional.current;
+      if(!first || first.cwd!==cwd){first={cwd,...await write("create",{cwd})};provisional.current=first;}
       let result;
       if (first.draftId)
-        result = await write("send", { draftId: first.draftId, text: value });
+        result = await write("send", {draftId:first.draftId,...await message({draftId:first.draftId})});
       else {
         const fresh = await call<Snapshot>("read", {
           sessionId: first.sessionId,
@@ -284,11 +295,12 @@ export function EngineWorkspace({
           sessionId: first.sessionId,
           expectedRevision: fresh.revision,
           streamEpoch: fresh.streamEpoch,
-          text: value,
+          ...await message({sessionId:first.sessionId}),
         });
       }
       if (result.sessionId) open(result.sessionId);
-    } else await write("send", { ...target, text: value });
+    } else await write("send", { ...target, ...await message({sessionId:id}) });
+    setPhoto(undefined);provisional.current=null;
     sessionStorage.removeItem(previousKey);
     setText("");
   };
@@ -482,6 +494,8 @@ export function EngineWorkspace({
                 void act(send);
               }}
             >
+              <label className="engine-image-input">{photo?photo.name:'添加图片'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
+              {photo && <button type="button" aria-label="移除图片" disabled={busy} onClick={()=>setPhoto(undefined)}>×</button>}
               <textarea
                 aria-label="消息"
                 value={text}
@@ -497,7 +511,7 @@ export function EngineWorkspace({
                   !online ||
                   !info.writable ||
                   !!unresolved ||
-                  !text.trim()
+                  (!text.trim() && !photo)
                 }
               >
                 发送
@@ -523,3 +537,4 @@ export function EngineWorkspace({
     </section>
   );
 }
+import {fileToBase64,prepareImageFile} from "./image-utils";

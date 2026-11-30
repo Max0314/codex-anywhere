@@ -198,6 +198,12 @@ export class EngineRouter {
     const id = String(p.sessionId || p.draftId || ""),
       limit = Math.max(1, Math.min(100, Number(p.limit) || 30));
     const cursor = p.cursor ? String(p.cursor) : undefined;
+    if(action==="engine.image.upload"){
+      if(this.policy.modes[e]!=="enabled" || !id)throw Error("engine_unavailable");
+      if(p.draftId){if(!this.store.getDraft(instance,id))throw Error("draft_changed");}
+      else if(!(await a.read(id,undefined,1)).canSend)throw Error("session_readonly");
+      return uploadEngineImage(this.binding,instance,id,p.image);
+    }
     if (action === "engine.sessions" || action === "engine.projects") {
       const page = await a.sessions(
         p.projectId ? validCwd(p.projectId) : undefined,
@@ -279,7 +285,7 @@ export class EngineRouter {
             result = { sessionId: sid };
           } else if (action === "engine.send") {
             const text = typeof p.text === "string" ? p.text.trim() : "";
-            if (!text || text.length > 100000) throw Error("invalid_message");
+            if ((!text && !p.imageHandle) || text.length > 100000) throw Error("invalid_message");
             const draft = p.draftId
               ? this.store.getDraft(instance, id)
               : undefined;
@@ -295,8 +301,9 @@ export class EngineRouter {
             if (!cwd) throw Error("project_directory_required");
             if (!(await a.info()).writable)
               throw Error("engine_setup_required");
+            const image=p.imageHandle ? await resolveEngineImage(this.binding,instance,id,p.imageHandle) : undefined;
             dispatch();
-            result = await a.send(draft ? undefined : id, cwd, text, op);
+            result = await a.send(draft ? undefined : id, cwd, text, op,image);
             if (draft && result.sessionId) {
               this.store.transaction(() => {
                 this.store.bind(instance, id, result.sessionId!, op);
@@ -351,3 +358,4 @@ export class EngineRouter {
     }
   }
 }
+import {uploadEngineImage,resolveEngineImage} from "./engine-images.js";

@@ -165,7 +165,7 @@ export class OpenCodeEngine implements EngineAdapter {
       ).session.create({ location: { directory: cwd } })
     ).id;
   }
-  async send(id: string | undefined, _cwd: string, text: string, opId: string) {
+  async send(id: string | undefined, _cwd: string, text: string, opId: string,image?:NativeImage) {
     if (!id) throw Error("session_required");
     this.active = true;
     try {
@@ -175,6 +175,7 @@ export class OpenCodeEngine implements EngineAdapter {
         sessionID: id,
         text,
         metadata: { fribenchOpId: opId },
+        files:image?[{uri:'data:'+image.mime+';base64,'+image.data,name:image.name}]:undefined,
       });
       return { sessionId: id };
     } finally {
@@ -198,3 +199,4 @@ export class OpenCodeEngine implements EngineAdapter {
     return this.active;
   }
 }
+import type { NativeImage } from "./engine-images.js";

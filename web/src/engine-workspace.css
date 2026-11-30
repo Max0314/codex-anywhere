@@ -118,3 +118,6 @@
     animation: none;
   }
 }
+.engine-image-input{position:relative;max-width:7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.5rem;cursor:pointer}
+.engine-image-input input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.engine-image-input:focus-within{outline:2px solid currentColor;outline-offset:2px}

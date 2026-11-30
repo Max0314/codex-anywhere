@@ -140,13 +140,14 @@ export class CodexEngine implements EngineAdapter {
       canFork: true,
     };
   }
-  async send(id: string | undefined, cwd: string, text: string, opId: string) {
+  async send(id: string | undefined, cwd: string, text: string, opId: string,image?:NativeImage) {
     if (!id || !this.held.has(id)) throw Error("session_readonly");
     await this.codex.startTurn({
       threadId: id,
       cwd,
       text,
       requestId: opId,
+      nativeImagePath:image?.path,
       permissionMode: "ask",
     });
     return {
@@ -170,3 +171,4 @@ export class CodexEngine implements EngineAdapter {
       void this.codex.respondApproval(key, false, p.threadId).catch(() => {});
   }
 }
+import type { NativeImage } from "./engine-images.js";
