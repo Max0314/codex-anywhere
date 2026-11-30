@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+        runner: [windows-2025, ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -80,20 +80,17 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis --no-progress -y }
           ./scripts/build-owner-connector.ps1 -OutputDirectory "$env:RUNNER_TEMP/package-test" -ReleasePublicKey "$env:RUNNER_TEMP/ci.pub" -MakeNsis $nsis
           ./scripts/test-connector-install.ps1
-      - name: Exercise native tool sessions without a model request
-        if: matrix.runner == 'ubuntu-22.04'
+      - name: Exercise native tool sessions on an isolated local provider
+        timeout-minutes: 5
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/native-tools" --registry=https://registry.npmjs.org @opencode/cli@2.4.3 @openai/codex@0.130.0
-          export OPENCODE_BIN="$RUNNER_TEMP/native-tools/node_modules/.bin/opencode"
-          export CODEX_BIN="$RUNNER_TEMP/native-tools/node_modules/.bin/codex"
-          export BRIDGE_INSTALL_ROOT="$RUNNER_TEMP/package-test/fribench-connector"
-          if ! timeout 100 node --import tsx scripts/test-native-engines.mjs > "$RUNNER_TEMP/native-test.log" 2>&1; then
+          if ! node --import tsx scripts/test-native-engines.mjs > "$RUNNER_TEMP/native-test.log" 2>&1; then
             tail -16 "$RUNNER_TEMP/native-test.log" | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           fi
           cat "$RUNNER_TEMP/native-test.log"
-          if ! timeout 100 node --import tsx scripts/test-claude-local.mjs > "$RUNNER_TEMP/claude-test.log" 2>&1; then
+          if ! node --import tsx scripts/test-claude-local.mjs > "$RUNNER_TEMP/claude-test.log" 2>&1; then
             tail -16 "$RUNNER_TEMP/claude-test.log" | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           fi

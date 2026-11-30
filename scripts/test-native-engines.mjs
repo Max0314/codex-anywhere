@@ -1,6 +1,8 @@
 // Run only in a disposable CI user account with isolation established before engine imports.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 if (process.env.GITHUB_ACTIONS !== "true")
@@ -8,6 +10,10 @@ if (process.env.GITHUB_ACTIONS !== "true")
 const root = mkdtempSync(join(tmpdir(), "fribench-engines-"));
 const project = join(root, "项目 demo");
 mkdirSync(project);
+const modules = join(process.env.RUNNER_TEMP, "native-tools", "node_modules");
+process.env.OPENCODE_BIN = process.platform === "win32"
+  ? join(modules, "@opencode/cli/bin/opencode.exe") : join(modules, ".bin/opencode");
+process.env.CODEX_BIN = join(modules, ".bin/codex");
 for (const name of [
   "XDG_STATE_HOME",
   "XDG_CONFIG_HOME",
@@ -35,6 +41,34 @@ try {
   engine.revoke();
   if (await Service.discover()) await Service.stop();
 }
+if (process.platform === "win32") process.exit(0); // Windows Codex uses the Desktop protocol.
+const answer = "Fribench local provider response.";
+const nativeRequests = [];
+const server = createServer(async (req, res) => {
+  if (req.url !== "/v1/responses") { res.writeHead(404).end(); return; }
+  let body = "";
+  for await (const data of req) body += data;
+  nativeRequests.push(body.includes("Local fixture question"));
+  const item = { type: "message", id: "msg_test", role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: answer }] };
+  const response = { id: "resp_test", object: "response", status: "completed", model: "gpt-5.1-codex",
+    output: [item], usage: { input_tokens: 6, output_tokens: 5, total_tokens: 11 } };
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  for (const event of [
+    { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [], status: "in_progress" } },
+    { type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: answer },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response },
+  ]) res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+  res.end();
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+writeFileSync(join(process.env.CODEX_HOME, "config.toml"), [
+  'model = "gpt-5.1-codex"', 'model_provider = "localfixture"',
+  '[model_providers.localfixture]', 'name = "Fribench CI"', 'wire_api = "responses"',
+  'supports_websockets = false', 'base_url = "http://127.0.0.1:' + server.address().port + '/v1"',
+].join("\n"));
 const proc = new CodexAppServer({
   bin: process.env.CODEX_BIN,
   allowedRoots: [project],
@@ -47,8 +81,15 @@ try {
   const snapshot = await codex.read(session, undefined, 5);
   assert.equal(snapshot.session.id, session);
   assert.equal(snapshot.canSend, true);
-  console.log("Codex native App Server create/read passed");
+  await codex.send(session, project, "Local fixture question", crypto.randomUUID());
+  for (let n = 0; n < 70 && codex.busy(); n++) await delay(500);
+  assert(nativeRequests.some(Boolean), "Codex did not send the test prompt to the local provider");
+  const result = await codex.read(session, undefined, 20);
+  assert(result.items.some(m => m.role === "assistant" && m.text.includes(answer)), "Codex response missing from history");
+  console.log("Codex native create/send/response/history passed with local provider");
 } finally {
   codex.revoke();
   proc.child?.kill();
+  server.closeAllConnections();
+  server.close();
 }

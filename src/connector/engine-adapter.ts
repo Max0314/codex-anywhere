@@ -61,6 +61,8 @@ export function findEngineBinary(name: Engine) {
     candidates.push(
       join(dir, name + (process.platform === "win32" ? ".exe" : "")),
     );
+    if (process.platform === "win32" && name === "opencode")
+      candidates.push(join(dir, "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
   }
   return candidates.find((path) => {
     if (!isAbsolute(path) || !existsSync(path)) return false;

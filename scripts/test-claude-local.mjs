@@ -13,7 +13,8 @@ const project = join(root, "project");
 mkdirSync(project);
 const binary = join(
   process.cwd(),
-  "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude",
+  "node_modules", "@anthropic-ai", "claude-agent-sdk-" + process.platform + "-" + process.arch,
+  process.platform === "win32" ? "claude.exe" : "claude",
 );
 if (!existsSync(binary)) throw Error("Native Claude CLI missing");
 const answer = "Local provider fixture answered.";
@@ -78,6 +79,9 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 Object.assign(process.env, {
+  BRIDGE_INSTALL_ROOT: join(process.env.RUNNER_TEMP, "package-test",
+    process.platform === "win32" ? "package" : process.platform === "darwin"
+      ? "Fribench Connector.app/Contents/Resources/connector" : "fribench-connector"),
   CLAUDE_BIN: binary,
   ANTHROPIC_BASE_URL: "http://127.0.0.1:" + server.address().port,
   ANTHROPIC_API_KEY: "local-test-key",
