@@ -68,4 +68,6 @@ After target acceptance, run `node scripts/publish-engine-release.mjs KEY_DIRECT
 
 The native-package workflow runs on Windows x64, Intel and Apple Silicon Macs, Ubuntu 22.04 x64/ARM64 and Ubuntu 24.04 x64. It uses real tool binaries and loopback model responses. OpenCode starts with a session created by the native client, then sends and reconnects through the Connector. POSIX Codex submits through App Server; Claude uses the native CLI and Agent SDK. The routing tests cover two phones acting on one approval, replay after reconnect, and switching engines with identical session IDs.
 
+Linux serializes installation with the user’s `flock` and keeps the last healthy version until the new process reports its version and install directory. The macOS LaunchAgent uses a launcher outside the application bundle. If an update is interrupted, the next background start restores the previous installation before accepting commands. Account and device records are separate from the version being replaced.
+
 Production promotion also requires target-specific login, reconnect, update and distribution-signature checks. Record the source commit, package hash, tool versions and verified scenarios in the ops receipt.

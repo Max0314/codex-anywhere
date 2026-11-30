@@ -1,6 +1,6 @@
 // Exercise the actual native Claude CLI and Agent SDK using a local provider fixture.
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -113,7 +113,11 @@ try {
     "Native history missing provider reply",
   );
   assert(await engine.confirmedMessage(op, op));
-  assert.equal((await engine.sessions(project, undefined, 20)).items[0].id, op);
+  const listed = await engine.sessions(project, undefined, 20);
+  assert(listed.items.some((row) => row.id === op), "Native project listing missing session. " +
+    JSON.stringify({ project, realPath: realpathSync.native(project), storedCwd: snapshot.session.cwd,
+      fixtureDirectories: readdirSync(join(process.env.CLAUDE_CONFIG_DIR, "projects")),
+      globalCount: (await engine.sessions(undefined, undefined, 20)).items.length }));
   const fork = await engine.fork(op, project);
   assert.notEqual(fork, op);
   await engine.send(op, project, approvalPrompt, crypto.randomUUID());

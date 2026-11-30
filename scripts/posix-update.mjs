@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  writeFileSync,
   renameSync,
   rmSync,
 } from "node:fs";
@@ -47,6 +48,8 @@ async function apply() {
   const staging = mkdtempSync(join(dirname(app), ".fribench-update-"));
   const previous = join(staging, "previous.app"),
     incoming = join(staging, basename(app));
+  const pending = join(homedir(), "Library/Application Support/Fribench/Connector/pending-update");
+  const marker = pending + "." + process.pid;
   let mounted = false,
     switched = false,
     stopped = false,
@@ -89,6 +92,10 @@ async function apply() {
       join(installed, "build/connector/owner-maintenance.js"),
     ]);
     stopped = true;
+    try {
+      writeFileSync(marker, process.pid + "\n" + staging + "\n", { mode: 0o600, flag: "wx", flush: true });
+      renameSync(marker, pending);
+    } catch (error) { throw new Error("无法保存更新恢复记录", { cause: error }); }
     run("/bin/launchctl", ["bootout", domain + "/" + label], true);
     renameSync(app, previous);
     switched = true;
@@ -101,8 +108,10 @@ async function apply() {
         true,
       );
       try {
-        if (res.status === 0 && JSON.parse(res.stdout).version === version)
+        if (res.status === 0 && JSON.parse(res.stdout).version === version) {
+          rmSync(pending, { force: true });
           return;
+        }
       } catch {}
       await delay(1000);
     }
@@ -117,9 +126,11 @@ async function apply() {
         keepBackup = false;
       }
       run("/bin/launchctl", ["bootstrap", domain, plist]);
+      rmSync(pending, { force: true });
     }
     throw err;
   } finally {
+    rmSync(marker, { force: true });
     if (mounted) run("/usr/bin/hdiutil", ["detach", mount]);
     rmSync(work, { recursive: true, force: true });
     if (!keepBackup) rmSync(staging, { recursive: true, force: true });

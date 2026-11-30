@@ -5,7 +5,7 @@ import type {
   PermissionResult,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { EngineItem } from "../shared/engines.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   findEngineBinary,
@@ -224,6 +224,8 @@ export class ClaudeEngine implements EngineAdapter {
     if (!apiKey || !binary) throw Error("engine_setup_required");
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
     const messages = new Messages();
+    // The Windows CLI indexes the spelling of its cwd; use the same long path as the SDK reader.
+    if (process.platform === "win32") cwd = realpathSync.native(cwd);
     if (this.revoked) throw Error("authorization_changed");
     const pending: Live["pending"] = new Map();
     const env: NodeJS.ProcessEnv = {

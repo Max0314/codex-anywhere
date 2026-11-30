@@ -46,6 +46,24 @@ jobs:
           sed -i 's/0.6.0-fribench.1/0.6.0-ci.2/' "$RUNNER_TEMP/package-test/fribench-connector/connector-release.json"
           sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
           "$HOME/.local/bin/fribench-connector" status | grep -F '0.6.0-ci.2'
+          base="$HOME/.local/share/fribench-connector"
+          device="$HOME/.config/fribench-connector/device.json"
+          identity=$(sha256sum "$device")
+          healthy=$(readlink "$base/current")
+          systemctl --user stop fribench-connector
+          ln -s "$healthy" "$base/pending-previous"
+          mkdir "$base/versions/interrupted-test"
+          ln -s "$base/versions/interrupted-test" "$base/ci-next"
+          mv -Tf "$base/ci-next" "$base/current"
+          systemctl --user start fribench-connector
+          for attempt in {1..25}; do
+            if "$HOME/.local/bin/fribench-connector" status > "$RUNNER_TEMP/recovered" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -F '0.6.0-ci.2' "$RUNNER_TEMP/recovered"
+          test "$(readlink "$base/current")" = "$healthy"
+          test ! -L "$base/pending-previous"
+          test "$(sha256sum "$device")" = "$identity"
           "$HOME/.local/bin/fribench-connector" uninstall
       - name: Start the Mac app from its disk image and verify its background agent
         if: runner.os == 'macOS'
@@ -69,6 +87,22 @@ jobs:
           done
           grep -F '0.6.0-fribench.1' "$RUNNER_TEMP/fribench-status"
           launchctl print "gui/$(id -u)/cn.fribench.connector" >/dev/null
+          domain="gui/$(id -u)"
+          state="$HOME/Library/Application Support/Fribench/Connector"
+          identity=$(shasum -a 256 "$state/device.json")
+          launchctl bootout "$domain/cn.fribench.connector"
+          staging=$(mktemp -d "$HOME/Applications/.fribench-update-XXXXXX")
+          mv "$app" "$staging/previous.app"
+          printf '%s\n%s\n' 9999999 "$staging" > "$state/pending-update"
+          launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/cn.fribench.connector.plist"
+          for ((attempt=0; attempt<25; attempt++)); do
+            if "$agent/runtime/node" "$agent/build/connector/owner-cli.js" status > "$RUNNER_TEMP/recovered" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -F '0.6.0-fribench.1' "$RUNNER_TEMP/recovered"
+          test ! -e "$state/pending-update"
+          test "$(shasum -a 256 "$state/device.json")" = "$identity"
+          codesign --verify --deep --strict "$app"
           sh "$agent/uninstall.sh"
           test ! -e "$app"
           test ! -e "$HOME/Library/LaunchAgents/cn.fribench.connector.plist"

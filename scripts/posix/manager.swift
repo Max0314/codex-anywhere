@@ -18,7 +18,12 @@ func register() throws {
     let dir=fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
     try fm.createDirectory(at:dir,withIntermediateDirectories:true)
     let property=dir.appendingPathComponent(label+".plist")
-    let dict:[String:Any]=["Label":label,"ProgramArguments":[node,cli,"run"],"RunAtLoad":true,"KeepAlive":["SuccessfulExit":false],"ThrottleInterval":5]
+    let state=fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Fribench/Connector")
+    try fm.createDirectory(at:state,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+    let launcher=state.appendingPathComponent("launch-agent.sh")
+    let source=try Data(contentsOf:data.appendingPathComponent("scripts/mac-agent.sh"))
+    if (try? Data(contentsOf:launcher)) != source { try source.write(to:launcher,options:.atomic) }
+    let dict:[String:Any]=["Label":label,"ProgramArguments":["/bin/sh",launcher.path],"RunAtLoad":true,"KeepAlive":["SuccessfulExit":false],"ThrottleInterval":5]
     let bytes=try PropertyListSerialization.data(fromPropertyList:dict,format:.xml,options:0)
     try bytes.write(to:property,options:.atomic)
     if run("/bin/launchctl",["print",launchDomain+"/"+label]).0 != 0 {

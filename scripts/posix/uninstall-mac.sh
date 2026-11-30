@@ -5,5 +5,6 @@ service="$HOME/Library/LaunchAgents/cn.fribench.connector.plist"
 [ -n "$HOME" ] && [ "$HOME" != / ] && [ -f "$app/Contents/Resources/connector/connector-release.json" ] || exit 1
 /bin/launchctl bootout "gui/$(id -u)/cn.fribench.connector" 2>/dev/null || true
 rm -f -- "$service"
+rm -f -- "$HOME/Library/Application Support/Fribench/Connector/launch-agent.sh"
 rm -r -- "$app"
 echo "Connector removed. Keychain credentials, tool history and projects are retained."

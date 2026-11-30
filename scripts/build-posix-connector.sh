@@ -27,13 +27,14 @@ sha=$(git -C "$repo" rev-parse HEAD)
 node -e 'const [version,seq,platform,channel,sourceSha,path]=process.argv.slice(1);if(!/^[0-9][a-z0-9.-]*$/i.test(version)||!Number.isSafeInteger(+seq)||+seq<1||!["pilot","stable"].includes(channel))process.exit(2);require("fs").writeFileSync(path,JSON.stringify({version,releaseSeq:+seq,platform,channel,sourceSha,protocol:5}))' "$version" "$seq" "$target" "$channel" "$sha" "$payload/connector-release.json"
 "$payload/runtime/node" -e 'require(process.argv[1]+"/node_modules/sharp")' "$payload"
 if [ "${target#linux-}" != "$target" ]; then
-    cp "$repo/scripts/posix/install.sh" "$repo/scripts/posix/uninstall.sh" "$payload/"
+    cp "$repo/scripts/posix/install.sh" "$repo/scripts/posix/uninstall.sh" "$repo/scripts/posix/linux-command.sh" "$payload/"
     chmod +x "$payload/install.sh" "$payload/uninstall.sh"
     tar -C "$out" -czf "$out/Fribench-Connector-$target.tar.gz" fribench-connector
     exit 0
 fi
 export MACOSX_DEPLOYMENT_TARGET=14.0
 cp "$repo/scripts/posix/uninstall-mac.sh" "$payload/uninstall.sh"
+cp "$repo/scripts/posix/mac-agent.sh" "$payload/scripts/mac-agent.sh"
 chmod 700 "$payload/uninstall.sh"
 swiftc "$repo/scripts/posix/manager.swift" -o "$app/Contents/MacOS/FribenchConnector" -framework AppKit
 swiftc "$repo/scripts/posix/keychain.swift" -o "$payload/runtime/fribench-keychain" -framework Security
