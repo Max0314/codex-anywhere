@@ -2,17 +2,19 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-if (process.env.GITHUB_ACTIONS !== "true")
-  throw Error("This smoke test needs an isolated runner");
+const localBinary = process.env.FRIBENCH_TEST_OPENCODE_BIN;
+if (process.env.GITHUB_ACTIONS !== "true" && !(process.platform === "win32" && localBinary))
+  throw Error("Use a disposable runner or supply an isolated Windows test executable");
 const root = mkdtempSync(join(tmpdir(), "fribench-engines-"));
 const project = join(root, "项目 demo");
 mkdirSync(project);
-const modules = join(process.env.RUNNER_TEMP, "native-tools", "node_modules");
-process.env.OPENCODE_BIN = process.platform === "win32"
-  ? join(modules, "@opencode/cli/bin/opencode.exe") : join(modules, ".bin/opencode");
+const modules = join(process.env.RUNNER_TEMP || root, "native-tools", "node_modules");
+process.env.OPENCODE_BIN = localBinary || (process.platform === "win32"
+  ? join(modules, "@opencode/cli/bin/opencode.exe") : join(modules, ".bin/opencode"));
 process.env.CODEX_BIN = join(modules, ".bin/codex");
 for (const name of [
   "XDG_STATE_HOME",
@@ -24,6 +26,10 @@ for (const name of [
 ]) {
   process.env[name] = join(root, name);
   mkdirSync(process.env[name]);
+}
+if (localBinary) {
+  process.env.LOCALAPPDATA = join(root, "local");
+  process.env.OPENCODE_CONFIG_DIR = join(root, "config");
 }
 const { OpenCodeEngine } = await import("../src/connector/opencode-engine.ts");
 const { CodexEngine } = await import("../src/connector/codex-engine.ts");
@@ -54,9 +60,21 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const baseURL = "http://127.0.0.1:" + server.address().port + "/v1";
 process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
   providers: { localfixture: { package: "@opencode/ai/providers/openai/responses",
+    env: ["FRIBENCH_TEST_PROVIDER_KEY"],
     settings: { baseURL, apiKey: "local-fixture" }, models: { "gpt-5.1-codex": {} } } },
 });
+process.env.FRIBENCH_TEST_PROVIDER_KEY = "local-fixture";
+const configDir = join(process.env.XDG_CONFIG_HOME, "opencode");
+mkdirSync(configDir, { recursive: true });
+writeFileSync(join(configDir, "opencode.json"), process.env.OPENCODE_CONFIG_CONTENT);
 const { OpenCode } = await import("@opencode/client");
+if (localBinary) {
+  const reservation = createServer();
+  await new Promise(resolve => reservation.listen(0, "127.0.0.1", resolve));
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+  execFileSync(localBinary, ["service", "set", "port", String(port)], { windowsHide: true });
+}
 let engine = new OpenCodeEngine(() => {});
 try {
   assert.equal((await engine.info()).writable, true);
@@ -66,8 +84,18 @@ try {
   const page = await engine.sessions(project, undefined, 20);
   assert(page.items.some(s => s.id === id), "Connector cannot see the desktop's shared session");
   const model = { providerID: "localfixture", id: "gpt-5.1-codex" };
-  const models = await desktop.model.list({ location: { directory: project } });
-  assert(models.data.some(m => m.id === model.id && m.providerID === model.providerID), "Local fixture model not registered");
+  const listModels = () => desktop.model.list({ location: { directory: project } });
+  let models = await listModels();
+  for (let i = 0; i < 20 && !models.data.some(m => m.providerID === model.providerID); i++) {
+    await delay(250);
+    models = await listModels();
+  }
+  if (!models.data.some(m => m.id === model.id && m.providerID === model.providerID)) {
+    const config = await desktop.config.get({ location: { directory: project } });
+    throw Error("Local fixture model not registered; config entries: " + config.map(x => x.type).join(",") +
+      "; configured provider: " + JSON.stringify(config).includes("localfixture") +
+      "; matching models: " + models.data.filter(m => m.providerID === model.providerID).map(m => m.id).join(","));
+  }
   await desktop.session.switchModel({ sessionID: id, model });
   const op = crypto.randomUUID();
   await engine.send(id, project, "Local fixture question (OpenCode)", op);

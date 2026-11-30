@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { fileToBase64, prepareImageFile } from "./image-utils";
 import { ImageSaveDialog } from "./image-save-dialog";
 import { AccountQuota } from "./account-quota";
+import { engineFailureText, type EngineFailure } from "../../src/shared/engine-error";
 import {
   newOperationId,
   type EngineInfo,
@@ -18,6 +19,7 @@ type Snapshot = EngineSnapshot & {
 };
 type Operation = {
   status: string;
+  failure?: EngineFailure;
   code?: string;
   sessionId?: string;
   draftId?: string;
@@ -277,7 +279,7 @@ export function EngineWorkspace({
       throw Error(
         r.code === "revision_conflict"
           ? "会话状态已改变，请重新确认。"
-          : "操作未完成：" + (r.code || r.status),
+          : engineFailureText(r.failure || { code: r.code || r.status }),
       );
     return r;
   }

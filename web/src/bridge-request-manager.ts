@@ -1,6 +1,7 @@
 import { makeId, replayPendingFrames } from './app-utils';
 import { t } from './i18n';
 import type { BridgeMessage } from './app-types';
+import { engineFailureText } from '../../src/shared/engine-error';
 import type { FrameSendOptions, FrameSendProgress } from './websocket-send';
 
 export const DEFAULT_BRIDGE_REQUEST_TIMEOUT_MS = 60_000;
@@ -134,6 +135,7 @@ export class BridgeRequestManager {
     const pending = this.pending.get(message.requestId);
     if (!pending) return true;
     if (message.ok) pending.resolve(message.data);
+    else if (message.failure) pending.reject(Object.assign(new Error(engineFailureText(message.failure)), { failure: message.failure }));
     else pending.reject(new Error(message.error || t('请求失败', 'Request failed')));
     return true;
   }

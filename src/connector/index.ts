@@ -32,6 +32,7 @@ import { removeStaleSocket } from './posix-control.js';
 import type { EnginePolicy } from '../shared/engines.js';
 import { engineNames, engineWriteActions } from '../shared/engines.js';
 import type { EngineRouter } from './engine-router.js';
+import { engineFailure } from '../shared/engine-error.js';
 import { randomUUID } from 'node:crypto';
 
 const {
@@ -128,7 +129,10 @@ const secureChannels = new ConnectorSecureChannels({
       const base = {type:'response',clientId:request.clientId,requestId:request.requestId};
       if (!engines || !connectorAuthenticated || Date.now()-policyTime>60000) return {...base,ok:false,error:'engine_unavailable'};
       try {return {...base,ok:true,data:await engines.handle(String(request.clientId),request.action,request.payload || {})};}
-      catch (error) {const code=(error as Error).message;return {...base,ok:false,error:/^[a-z_]+$/.test(code)?code:'engine_request_failed'};}
+      catch (error) {
+        const failure = engineFailure(error, typeof request.payload?.opId === 'string' ? request.payload.opId : undefined);
+        return {...base,ok:false,error:failure.code,failure};
+      }
     }
     if (ownerMode && process.platform !== 'win32' && request.action !== 'connector.status' && !request.action.startsWith('file.')) {
       return {type:'response',clientId:request.clientId,requestId:request.requestId,ok:false,error:'engine_selection_required'};

@@ -30,6 +30,10 @@ const message = {
   usage: { input_tokens: 5, output_tokens: 5 },
 };
 let requests = 0;
+const approvalPrompt = "Request the fixture file operation.";
+const stopPrompt = "Wait for an interrupt.";
+const approvalFile = join(root, "outside-project.txt");
+let receivedStopPrompt = false;
 const server = createServer(async (req, res) => {
   let body = "";
   for await (const b of req) body += b;
@@ -44,9 +48,15 @@ const server = createServer(async (req, res) => {
     return;
   }
   requests++;
-  if (!JSON.parse(body).stream) {
+  const input = JSON.parse(body);
+  const finalInput = JSON.stringify(input.messages?.at(-1)?.content || []);
+  if (finalInput.includes(stopPrompt)) { receivedStopPrompt = true; return; }
+  const tool = finalInput.includes(approvalPrompt) && !finalInput.includes("tool_result");
+  const responseMessage = tool ? { ...message, content: [{ type: "tool_use", id: "toolu_permission_ci",
+    name: "Write", input: { file_path: approvalFile, content: "local fixture" } }], stop_reason: "tool_use" } : message;
+  if (!input.stream) {
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(message));
+    res.end(JSON.stringify(responseMessage));
     return;
   }
   res.setHeader("Content-Type", "text/event-stream");
@@ -58,17 +68,18 @@ const server = createServer(async (req, res) => {
     {
       type: "content_block_start",
       index: 0,
-      content_block: { type: "text", text: "" },
+      content_block: tool ? { ...responseMessage.content[0], input: {} } : { type: "text", text: "" },
     },
     {
       type: "content_block_delta",
       index: 0,
-      delta: { type: "text_delta", text: answer },
+      delta: tool ? { type: "input_json_delta", partial_json: JSON.stringify(responseMessage.content[0].input) }
+        : { type: "text_delta", text: answer },
     },
     { type: "content_block_stop", index: 0 },
     {
       type: "message_delta",
-      delta: { stop_reason: "end_turn", stop_sequence: null },
+      delta: { stop_reason: responseMessage.stop_reason, stop_sequence: null },
       usage: { output_tokens: 5 },
     },
     { type: "message_stop" },
@@ -105,8 +116,25 @@ try {
   assert.equal((await engine.sessions(project, undefined, 20)).items[0].id, op);
   const fork = await engine.fork(op, project);
   assert.notEqual(fork, op);
+  await engine.send(op, project, approvalPrompt, crypto.randomUUID());
+  let pending;
+  for (let n = 0; n < 80 && !pending; n++) {
+    pending = (await engine.read(op, undefined, 5)).approvals[0];
+    if (!pending) await delay(200);
+  }
+  assert(pending, "Native Claude did not request confirmation for an outside-project write");
+  await engine.decide(op, pending.id, false);
+  for (let n = 0; n < 60 && engine.busy(); n++) await delay(250);
+  assert(!existsSync(approvalFile), "Denied file write was executed");
+  assert.equal(engine.busy(), false);
+  const run = await engine.send(op, project, stopPrompt, crypto.randomUUID());
+  for (let n = 0; n < 60 && !receivedStopPrompt; n++) await delay(200);
+  assert(receivedStopPrompt, "The held fixture request did not start");
+  await engine.stop(op, run.runId);
+  for (let n = 0; n < 60 && engine.busy(); n++) await delay(250);
+  assert.equal(engine.busy(), false, "Native interrupt did not finish the held turn");
   console.log(
-    "Native Claude create/send/history/operation lookup/fork passed with the loopback provider",
+    "Native Claude create/send/history/operation lookup/fork/approval/stop passed with the loopback provider",
   );
 } finally {
   engine.revoke();

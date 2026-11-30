@@ -1,5 +1,6 @@
 import type { CodexAppServer } from "./codex-app-server.js";
 import { mapTurns } from "./app-server-history.js";
+import { engineFailure, engineFailureText } from "../shared/engine-error.js";
 import {
   findEngineBinary,
   probeEngineVersion,
@@ -26,6 +27,11 @@ export class CodexEngine implements EngineAdapter {
     event: string;
     payload: Record<string, unknown>;
   }) => {
+    if (frame.event === "turn.error" && typeof frame.payload.threadId === "string") {
+      const failure = engineFailure(frame.payload.error || "engine_request_failed");
+      this.changed(frame.payload.threadId, "error", engineFailureText(failure));
+      return;
+    }
     if (typeof frame.payload.threadId === "string")
       this.changed(
         frame.payload.threadId,

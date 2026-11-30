@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { EngineFailure } from "../shared/engine-error.js";
 
 type State = "pending" | "accepted" | "failed" | "unknown" | "acknowledged";
 type Op = { digest: string; status: State; data: string | null };
@@ -18,6 +19,7 @@ export type OpReply = {
   draftId?: string;
   runId?: string;
   code?: string;
+  failure?: EngineFailure;
 };
 function normalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalize);

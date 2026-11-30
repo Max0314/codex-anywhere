@@ -25,6 +25,7 @@ import { OpenCodeEngine } from "./opencode-engine.js";
 import { ClaudeEngine } from "./claude-engine.js";
 import { CodexEngine } from "./codex-engine.js";
 import type { CodexAppServer } from "./codex-app-server.js";
+import { engineFailure } from "../shared/engine-error.js";
 
 type Frame = Record<string, any>;
 type Subscription = { engine: Engine; id: string; epoch: number };
@@ -42,9 +43,10 @@ export class EngineRouter {
     private device: string,
     private codex: CodexAppServer,
     private emit: (frame: Frame) => unknown,
+    journal = join(engineConfigDirectory(), "sessions.sqlite"),
   ) {
     this.store = new EngineStore(
-      join(engineConfigDirectory(), "sessions.sqlite"),
+      journal,
       policy.binding,
     );
   }
@@ -293,7 +295,8 @@ export class EngineRouter {
       if (!Number.isSafeInteger(epoch) || epoch < 0)
         throw Error("invalid_subscription");
       const old = this.selections.get(client);
-      if (old && old.epoch > epoch) throw Error("selection_changed");
+      if (old && (old.epoch > epoch || old.epoch === epoch && (old.engine !== e || old.id !== id)))
+        throw Error("selection_changed");
       this.selections.set(client, { engine: e, id, epoch });
       const c = this.clock(e + "/" + id);
       return { selectionEpoch: epoch, streamEpoch: c.epoch, watermark: c.seq };
@@ -428,13 +431,12 @@ export class EngineRouter {
           this.change(e, id, "state");
           return this.store.settle(op, "accepted", result);
         } catch (error) {
-          const code =
-            error instanceof Error && /^[a-z_]+$/.test(error.message)
-              ? error.message
-              : "engine_request_failed";
-          if (!dispatched) this.store.release(op);
-          return this.store.settle(op, dispatched ? "unknown" : "failed", {
-            code,
+          const failure = engineFailure(error, op);
+          const uncertain = dispatched && !["session_readonly", "engine_setup_required", "engine_not_installed",
+            "engine_busy", "turn_changed", "permission_settled", "engine_version_unsupported"].includes(failure.code);
+          if (!uncertain) this.store.release(op);
+          return this.store.settle(op, uncertain ? "unknown" : "failed", {
+            code: failure.code, failure,
           });
         }
       });

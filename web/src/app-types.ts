@@ -89,6 +89,7 @@ export type NativeDesktopState = { threadId: string; status: string; turnId: str
 export type PendingApprovals = { approvals: Approval[]; externalApproval?: Approval;
   desktopState?: { status: string; waitingOnApproval: boolean } & Partial<NativeDesktopState>; desktopStatusUnavailable?: boolean; activeTurn?: OwnedTurn | null };
 export type BridgeMessage = {
+  failure?: import('../../src/shared/engine-error').EngineFailure;
   selectionEpoch?: number;
   streamId?: string;
   seq?: number;

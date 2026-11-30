@@ -10,6 +10,68 @@ import { EngineStore } from "../src/connector/engine-store.js";
 import { enginePolicy } from "../src/server/engine-policy.js";
 import { newOperationId } from "../src/shared/engines.js";
 import { probeEngineVersion } from "../src/connector/engine-adapter.js";
+import { EngineRouter } from "../src/connector/engine-router.js";
+import { CodexAppServer } from "../src/connector/codex-app-server.js";
+import { OpenCodeEngine } from "../src/connector/opencode-engine.js";
+import { ClaudeEngine } from "../src/connector/claude-engine.js";
+import { engineFailure, engineFailureText } from "../src/shared/engine-error.js";
+import type { EngineInfo, EnginePolicy } from "../src/shared/engines.js";
+
+test("two phones serialize approvals, replay after reconnect and isolate same-name sessions across engines", async t => {
+  const ready = async () => ({ installed: true, writable: true });
+  t.mock.method(OpenCodeEngine.prototype, "info", ready);
+  t.mock.method(ClaudeEngine.prototype, "info", ready);
+  let pending = true;
+  const read = async (id: string) => ({
+    session: { id, cwd: tmpdir(), title: "same", updatedAt: 1 }, items: [],
+    canSend: true, canFork: false, canStop: false,
+    approvals: pending ? [{ id: "approval", label: "Read" }] : [],
+  });
+  t.mock.method(OpenCodeEngine.prototype, "read", read);
+  const decide = t.mock.method(OpenCodeEngine.prototype, "decide", async () => { pending = false; });
+  const send = t.mock.method(OpenCodeEngine.prototype, "send", async (id: string) => ({ sessionId: id }));
+  const codex = new CodexAppServer();
+  const desktop = t.mock.method(codex, "startTurn", async () => { throw Error("Unexpected desktop invocation"); });
+  const events: string[] = [];
+  const policy: EnginePolicy = { binding: "alice", modes: { codex: "off", claude: "enabled", opencode: "enabled" } };
+  const router = new EngineRouter(policy, "pc", codex, frame => events.push(frame.clientId), ":memory:");
+  const call = (client: string, name: string, args: Record<string, unknown>) =>
+    router.handle(client, "engine." + name, args) as Promise<Record<string, any>>;
+  try {
+    const { items } = await call("a", "list", {}) as { items: EngineInfo[] };
+    const oc = items.find(x => x.engine === "opencode")!, cc = items.find(x => x.engine === "claude")!;
+    const target = { engine: oc.engine, instanceId: oc.instanceId, sessionId: "shared" };
+    const other = { engine: cc.engine, instanceId: cc.instanceId, sessionId: "shared" };
+    await call("a", "subscribe", { ...target, selectionEpoch: 1 });
+    await call("b", "subscribe", { ...target, selectionEpoch: 1 });
+    const before = await call("a", "read", target);
+    const first = { ...target, expectedRevision: before.revision, streamEpoch: before.streamEpoch,
+      opId: newOperationId(), approvalId: "approval", allow: true };
+    const [accepted, conflict] = await Promise.all([call("a", "decide", first), call("b", "decide", { ...first, opId: newOperationId() })]);
+    assert.equal(accepted.status, "accepted");
+    assert.equal(conflict.code, "revision_conflict");
+    assert.equal(decide.mock.callCount(), 1);
+    assert.deepEqual(events, ["a", "b"]);
+    router.disconnect("a");
+    assert.deepEqual(await call("reconnected", "decide", first), accepted);
+    assert.deepEqual(await call("b", "operation.read", { ...other, opId: first.opId }), { status: "expired" });
+    await call("b", "subscribe", { ...other, selectionEpoch: 2 });
+    await assert.rejects(call("b", "subscribe", { ...target, selectionEpoch: 2 }), /selection_changed/);
+    const now = await call("reconnected", "read", target);
+    assert.equal((await call("reconnected", "send", { ...target, text: "test", opId: newOperationId(),
+      expectedRevision: now.revision, streamEpoch: now.streamEpoch })).status, "accepted");
+    assert.equal(send.mock.callCount(), 1);
+    assert.equal(desktop.mock.callCount(), 0);
+    assert.deepEqual(events, ["a", "b"]);
+  } finally { router.close(); }
+});
+
+test("upstream HTML becomes a scoped provider error without page content", () => {
+  const failure = engineFailure(new Error("unexpected status 403 Forbidden: <html>internal page</html>"), "op");
+  assert.deepEqual(failure, { code: "upstream_http_error", source: "provider", retryable: false, upstreamStatus: 403, opId: "op" });
+  assert.match(engineFailureText(failure), /HTTP 403/);
+  assert.doesNotMatch(engineFailureText(failure), /html|internal page/);
+});
 test("version probing accepts the leading v used by native CLIs", async () => {
   assert.equal(await probeEngineVersion(process.execPath), process.versions.node);
 });
