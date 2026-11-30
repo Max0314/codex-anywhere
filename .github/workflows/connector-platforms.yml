@@ -64,6 +64,7 @@ jobs:
           test "$(readlink "$base/current")" = "$healthy"
           test ! -L "$base/pending-previous"
           test "$(sha256sum "$device")" = "$identity"
+          node --import tsx scripts/test-headless-bind.mjs
           "$HOME/.local/bin/fribench-connector" uninstall
       - name: Start the Mac app from its disk image and verify its background agent
         if: runner.os == 'macOS'
@@ -165,3 +166,28 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/claude-test.log"
+      - name: Record verified package and native tool versions
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readdirSync, readFileSync, appendFileSync, createReadStream } from "node:fs";
+          import { join } from "node:path";
+          import { createHash } from "node:crypto";
+          const dir = join(process.env.RUNNER_TEMP, "package-test");
+          const name = readdirSync(dir).find(n => /\.(?:exe|dmg|tar\.gz)$/.test(n));
+          const root = join(dir, process.platform === "win32" ? "package" : process.platform === "darwin"
+            ? "Fribench Connector.app/Contents/Resources/connector" : "fribench-connector");
+          const meta = JSON.parse(readFileSync(join(root, "connector-release.json")));
+          const tools = JSON.parse(readFileSync(join(root, "engine-versions.json")));
+          const hash = createHash("sha256");
+          for await (const bytes of createReadStream(join(dir, name))) hash.update(bytes);
+          const receipt = [
+            "### " + meta.platform + " · " + meta.version,
+            "", "Commit " + process.env.GITHUB_SHA, "", name + " · SHA-256 `" + hash.digest("hex") + "`", "",
+            "Node " + process.versions.node + " · OpenCode 2.4.3 · Claude Code " + tools.claude
+              + (process.platform === "win32" ? " · Codex Desktop uses the existing route" : " · Codex CLI 0.130.0"),
+            "", "Local provider fixtures and a disposable signing key. Production promotion remains separate.", "",
+          ].join("\n");
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, receipt);
+          console.log(receipt);
+          NODE

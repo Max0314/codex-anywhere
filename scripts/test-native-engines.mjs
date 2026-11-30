@@ -37,20 +37,34 @@ const { CodexAppServer } = await import("../src/connector/codex-app-server.ts");
 const { Service } = await import("@opencode/client/service");
 const answer = "Fribench local provider response.";
 const nativeRequests = [];
+const approvalPrompt = "Read the local fixture document for approval.";
+const documentPath = join(project, "fixture.txt");
+writeFileSync(documentPath, "disposable fixture");
+let offeredTools = [], asked = false;
 const server = createServer(async (req, res) => {
   if (req.url !== "/v1/responses") { res.writeHead(404).end(); return; }
   let body = "";
   for await (const data of req) body += data;
   nativeRequests.push(body.includes("Local fixture question"));
-  const item = { type: "message", id: "msg_test", role: "assistant", status: "completed",
+  const input = JSON.parse(body);
+  const needsTool = !asked && body.includes(approvalPrompt);
+  offeredTools = (input.tools || []).map(tool => tool.name).filter(Boolean);
+  const read = (input.tools || []).find(tool => tool.name === "read");
+  const useTool = needsTool && read;
+  if (useTool) asked = true;
+  const fileParam = read?.parameters?.properties?.filePath ? "filePath" : "path";
+  const item = useTool ? { type:"function_call", id:"fc_fixture", call_id:"call_fixture", name:read.name,
+    arguments:JSON.stringify({[fileParam]:documentPath}),status:"completed" } : { type: "message", id: "msg_test", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: answer }] };
   const response = { id: "resp_test", object: "response", status: "completed", model: "gpt-5.1-codex",
     output: [item], usage: { input_tokens: 6, output_tokens: 5, total_tokens: 11 } };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   for (const event of [
     { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
-    { type: "response.output_item.added", output_index: 0, item: { ...item, content: [], status: "in_progress" } },
-    { type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: answer },
+    { type: "response.output_item.added", output_index: 0, item: useTool ? {...item,arguments:"",status:"in_progress"} : { ...item, content: [], status: "in_progress" } },
+    ...(useTool ? [{ type:"response.function_call_arguments.delta",item_id:item.id,output_index:0,delta:item.arguments },
+      { type:"response.function_call_arguments.done",item_id:item.id,output_index:0,arguments:item.arguments }]
+      : [{ type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: answer }]),
     { type: "response.output_item.done", output_index: 0, item },
     { type: "response.completed", response },
   ]) res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
@@ -80,7 +94,7 @@ try {
   assert.equal((await engine.info()).writable, true);
   const endpoint = await Service.ensure({ version: "2.4.3", command: [process.env.OPENCODE_BIN, "serve", "--service"] });
   const desktop = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
-  const id = (await desktop.session.create({ location: { directory: project } })).id;
+  const id = (await desktop.session.create({ location: { directory: project }, permissions:[{action:"*",resource:"*",effect:"ask"}] })).id;
   const page = await engine.sessions(project, undefined, 20);
   assert(page.items.some(s => s.id === id), "Connector cannot see the desktop's shared session");
   const model = { providerID: "localfixture", id: "gpt-5.1-codex" };
@@ -107,6 +121,15 @@ try {
   const snapshot = await engine.read(id, undefined, 20);
   assert.equal(snapshot.session.cwd, project);
   assert(snapshot.items.some(m => m.role === "assistant" && m.text.includes(answer)), "OpenCode reply missing after reconnect");
+  await desktop.session.prompt({ sessionID:id, text:approvalPrompt });
+  let permission;
+  for (let n = 0; n < 50 && !permission; n++) {
+    permission = (await engine.read(id, undefined, 5)).approvals[0];
+    if (!permission) await delay(200);
+  }
+  assert(permission, "Native read approval missing; offered tools: " + offeredTools.join(","));
+  await engine.decide(id, permission.id, false);
+  assert(!(await desktop.permission.list({ sessionID:id })).some(p => p.id === permission.id));
   const originalService = engine.nativeInstance();
   assert(originalService, "The registered service supplied no native identity");
   await Service.stop();
@@ -117,7 +140,7 @@ try {
   const reopened = await engine.read(id, undefined, 20);
   assert(reopened.items.some(m => m.text.includes(answer)));
   assert(!reopened.items.some(m => m.text.includes("stale target")));
-  console.log("OpenCode native external session/send/reconnect/history and service replacement passed");
+  console.log("OpenCode native desktop/mobile turns, permission, history and service replacement passed");
 } finally {
   engine.revoke();
   if (await Service.discover()) await Service.stop();
