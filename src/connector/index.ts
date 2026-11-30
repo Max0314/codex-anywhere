@@ -80,7 +80,7 @@ const fileUploads = new FileUploadManager();
 let engines: EngineRouter | undefined;
 let policyRequest = '';
 let policyTime = 0;
-let policyOffered = false;
+let advertisedPolicy = '';
 let policyTimer: NodeJS.Timeout | undefined;
 let policyGeneration = 0;
 const ownerMode = process.env.BRIDGE_OWNER_MODE === '1';
@@ -253,9 +253,13 @@ function connect() {
           engines=new EngineRouter(value,deviceId,codex,frame=>secureChannels.sendEvent(frame));
         } catch { return; }
       }
-      const previouslyOffered=policyTime>0 && policyOffered;
-      engines?.setPolicy(value);policyTime=Date.now();policyOffered=engines?.offered ?? false;
-      if(previouslyOffered!==policyOffered)secureChannels.broadcastEvent({type:'event',event:'engine.policy.changed',payload:{}});
+      engines?.setPolicy(value);
+      policyTime=Date.now();
+      const nextPolicy = engines?.offered ? JSON.stringify([value.binding,...engineNames.map(e => value.modes[e])]) : '';
+      if (nextPolicy !== advertisedPolicy) {
+        advertisedPolicy = nextPolicy;
+        secureChannels.broadcastEvent({type:'event',event:'engine.policy.changed',payload:{}});
+      }
       return;
     }
     const pendingRelease = releaseRequest;

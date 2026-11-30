@@ -78,6 +78,7 @@ export class ClaudeEngine implements EngineAdapter {
   readonly media = new EngineMedia();
   readonly name = "claude" as const;
   private live = new Map<string, Live>();
+  private revoked = false;
   private forks = new Set<string>();
   constructor(private changed: Change) {}
   async info() {
@@ -195,6 +196,7 @@ export class ClaudeEngine implements EngineAdapter {
     image?: NativeImage,
   ) {
     const id = existing || opId;
+    if (this.revoked) throw Error("authorization_changed");
     const held = this.live.get(id);
     if (held) {
       if (held.run) throw Error("engine_busy");
@@ -209,12 +211,17 @@ export class ClaudeEngine implements EngineAdapter {
     if (!apiKey || !binary) throw Error("engine_setup_required");
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
     const messages = new Messages();
+    if (this.revoked) throw Error("authorization_changed");
     const pending: Live["pending"] = new Map();
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ANTHROPIC_API_KEY: apiKey,
     };
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete env.ANTHROPIC_AUTH_TOKEN;
+    delete env.CLAUDE_CODE_USE_BEDROCK;
+    delete env.CLAUDE_CODE_USE_VERTEX;
+    delete env.CLAUDE_CODE_USE_FOUNDRY;
     const query = sdk.query({
       prompt: messages.stream(id),
       options: {
@@ -347,6 +354,7 @@ export class ClaudeEngine implements EngineAdapter {
     await live.query.interrupt();
   }
   revoke() {
+    this.revoked = true;
     this.media.clear();
     for (const live of this.live.values()) {
       for (const p of live.pending.values()) p.finish(false);

@@ -4,15 +4,15 @@
   gap: 0.6rem;
   margin: 0.5rem 0.9rem;
   font-size: 0.85rem;
-  color: var(--muted, currentColor);
+  color: var(--ui-muted, currentColor);
 }
 .engine-picker select,
-.engine-work button,
+.engine-work button:where(:not(.owner-pc-trigger, .account-quota *)),
 .engine-work input,
 .engine-work textarea {
   font: inherit;
   color: inherit;
-  background: var(--panel, Canvas);
+  background: var(--ui-panel, Canvas);
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
   border-radius: 10px;
   padding: 0.55rem 0.8rem;
@@ -29,19 +29,26 @@
   min-width: 0;
   height: 100%;
   overflow: hidden;
-  color: var(--text, CanvasText);
-  background: var(--bg, Canvas);
+  color: var(--ui-text, CanvasText);
+  background: var(--ui-bg, Canvas);
 }
-.engine-work header,
+.engine-work > header,
 .engine-work form {
   display: flex;
   align-items: center;
   gap: 0.7rem;
 }
-.engine-work header {
+.engine-heading {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+}
+.engine-work > header {
   justify-content: space-between;
 }
-.engine-work button {
+.engine-work button:where(:not(.owner-pc-trigger, .account-quota *)) {
   cursor: pointer;
   min-height: 42px;
 }
@@ -62,6 +69,19 @@
 }
 .engine-list button {
   text-align: left;
+}
+.engine-project {
+  display: grid;
+  gap: .25rem;
+}
+.engine-project h3 {
+  color: var(--ui-muted);
+  font-size: .8rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: .75rem 0 .25rem;
 }
 .engine-list small {
   display: block;
@@ -92,7 +112,7 @@
   resize: vertical;
 }
 .engine-work [role="alert"] {
-  color: var(--danger, #bc4444);
+  color: var(--ui-danger, #bc4444);
 }
 .engine-work input {
   display: block;

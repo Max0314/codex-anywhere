@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { fileToBase64, prepareImageFile } from "./image-utils";
+import { ImageSaveDialog } from "./image-save-dialog";
+import { AccountQuota } from "./account-quota";
 import {
   newOperationId,
   type EngineInfo,
@@ -30,6 +33,7 @@ export function useEngineChoices(
   scope: string,
   windows: boolean,
   online: boolean,
+  refreshEpoch: number,
 ) {
   const [inventory, setInventory] = useState<{
     scope: string;
@@ -40,24 +44,29 @@ export function useEngineChoices(
     scope: string;
     id: string;
   } | null>(null);
+  const [failedScope, setFailedScope] = useState("");
   useEffect(() => {
     let current = true;
     if (!online) return;
     if (supported)
       void request<{ items: EngineInfo[] }>("engine.list", {})
         .then((page) => {
-          if (current) setInventory({ scope, items: page.items, windows });
+          if (current) {
+            setFailedScope("");
+            setInventory({ scope, items: page.items, windows });
+          }
         })
-        .catch(() => {});
+        .catch(() => { if (current) setFailedScope(scope); });
     else setInventory(null);
     return () => {
       current = false;
     };
-  }, [supported, request, scope, online, windows]);
+  }, [supported, request, scope, online, windows, refreshEpoch]);
   const items =
     (supported || !online) && inventory?.scope === scope ? inventory.items : [];
   windows = inventory?.scope === scope ? inventory.windows : windows;
-  const choices = windows ? items.filter((item) => item.installed) : items;
+  const installed=items.filter(item=>item.installed);
+  const choices = installed.length || windows ? installed : items;
   const defaultId = windows
     ? "desktop"
     : choices.find((v) => v.installed)?.instanceId ||
@@ -84,7 +93,7 @@ export function useEngineChoices(
         </select>
       </label>
     ) : null;
-  return { selected, selector };
+  return { selected, selector, failed: failedScope === scope };
 }
 let epochSequence = Date.now();
 export function EngineWorkspace({
@@ -92,6 +101,8 @@ export function EngineWorkspace({
   request,
   scope,
   back,
+  deviceName,
+  chooseDevice,
   eventBus,
   online,
 }: {
@@ -99,12 +110,15 @@ export function EngineWorkspace({
   request: BridgeRequest;
   scope: string;
   back: () => void;
+  deviceName:string;
+  chooseDevice:()=>void;
   eventBus: EventTarget;
   online: boolean;
 }) {
   const [sessions, setSessions] = useState<EngineSession[]>([]),
     [next, setNext] = useState<string>();
-  const [id, setId] = useState(""),
+  const viewKey = "bridge.engine.view." + JSON.stringify([scope, info.instanceId]);
+  const [id, setId] = useState(() => sessionStorage.getItem(viewKey) || ""),
     [snap, setSnap] = useState<Snapshot | null>(null);
   const [creating, setCreating] = useState(false),
     [cwd, setCwd] = useState("");
@@ -113,7 +127,11 @@ export function EngineWorkspace({
     [busy, setBusy] = useState(false);
   const [unresolved, setUnresolved] = useState(""),
     [refresh, setRefresh] = useState(0);
-  const [listOpen, setListOpen] = useState(true);
+  const [listOpen, setListOpen] = useState(!id);
+  const history = useRef<HTMLDivElement>(null);
+  const lastView = useRef("");
+  const followLatest = useRef(true);
+  const prependHeight = useRef(0);
   const [earlier, setEarlier] = useState<Snapshot["items"]>([]);
   const [olderPage, setOlderPage] = useState<{ cursor?: string } | null>(null);
   const live = useRef(true),
@@ -130,7 +148,20 @@ export function EngineWorkspace({
     },
     [request, info.engine, info.instanceId],
   );
+  const quotaRequest: BridgeRequest = useCallback(<T,>() => call<T>("quota"), [call]);
   const key = "bridge.engine." + JSON.stringify([scope, info.instanceId, id]);
+  useLayoutEffect(() => {
+    const panel = history.current;
+    if (!panel || !snap || snap.session.id !== id || listOpen) return;
+    if (lastView.current !== key) {
+      const saved = sessionStorage.getItem(key + ".scroll");
+      panel.scrollTop = saved === null ? panel.scrollHeight : Number(saved);
+      lastView.current = key;
+    } else if (prependHeight.current) {
+      panel.scrollTop += panel.scrollHeight - prependHeight.current;
+    } else if (followLatest.current) panel.scrollTop = panel.scrollHeight;
+    prependHeight.current = 0;
+  }, [snap, earlier, listOpen, id, key]);
   const pendingKey = "bridge.op." + JSON.stringify([scope, info.instanceId]);
   useEffect(() => {
     live.current = true;
@@ -222,6 +253,9 @@ export function EngineWorkspace({
     };
   }, [id, call, eventBus, online, info.instanceId, refresh]);
   const open = (session: string) => {
+    sessionStorage.setItem(viewKey, session);
+    lastView.current = "";
+    prependHeight.current = 0;
     setId(session);
     setEarlier([]);
     setOlderPage(null);
@@ -333,23 +367,34 @@ export function EngineWorkspace({
     sessionStorage.removeItem(previousKey);
     setText("");
   };
+  const projects = new Map<string, EngineSession[]>();
+  for (const session of sessions) {
+    const project = session.cwd || "其他会话";
+    const rows = projects.get(project);
+    if (rows) rows.push(session);
+    else projects.set(project, [session]);
+  }
   return (
     <section className="engine-work" aria-label={engineLabel[info.engine]}>
       <header>
-        <button onClick={back}>切换电脑或工具</button>
-        <strong>
-          {engineLabel[info.engine]}{" "}
-          {snap?.runId && (
+        <button onClick={back}>侧栏</button>
+        <div className="engine-heading">
+          <strong>{engineLabel[info.engine]}</strong>
+          <button type="button" className="owner-pc-trigger" title={deviceName} aria-label="切换电脑" aria-haspopup="dialog" onClick={chooseDevice}><span className="owner-pc-badge"><span className="owner-pc-name">{deviceName}</span></span></button>
+          {info.engine==="codex" && <AccountQuota environmentId={scope+info.instanceId} online={online} executionState={snap?.runId?"running":"idle"} statusText={snap?.runId?"正在执行":"就绪"} request={quotaRequest}/>}
+          {info.engine!=="codex" && snap?.runId && (
             <span
               role="status"
               aria-label="正在执行"
               className="engine-running"
             />
           )}
-        </strong>
+        </div>
         <button
           onClick={() => {
             setListOpen(true);
+            lastView.current = "";
+            sessionStorage.removeItem(viewKey);
             setCreating(false);
           }}
         >
@@ -412,11 +457,11 @@ export function EngineWorkspace({
           >
             ＋ 新建会话
           </button>
-          {sessions.map((s) => (
-            <button key={s.id} onClick={() => open(s.id)}>
-              <strong>{s.title}</strong>
-              <small>{s.cwd}</small>
-            </button>
+          {[...projects].map(([project, rows]) => (
+            <section className="engine-project" key={project}>
+              <h3 title={project}>{project}</h3>
+              {rows.map(s => <button key={s.id} onClick={() => open(s.id)}>{s.title}</button>)}
+            </section>
           ))}
           {next && (
             <button
@@ -442,7 +487,11 @@ export function EngineWorkspace({
         </div>
       ) : (
         <>
-          <div className="engine-history">
+          <div className="engine-history" ref={history} onScroll={event => {
+            const panel = event.currentTarget;
+            followLatest.current = panel.scrollHeight - panel.clientHeight - panel.scrollTop < 32;
+            if (snap && id) sessionStorage.setItem(key + ".scroll", String(panel.scrollTop));
+          }}>
             {creating ? (
               <label>
                 项目目录
@@ -471,6 +520,7 @@ export function EngineWorkspace({
                       cursor: olderPage ? olderPage.cursor : snap.nextCursor,
                     });
                     if (currentId.current === id) {
+                      prependHeight.current = history.current?.scrollHeight || 0;
                       setEarlier((v) => [...page.items, ...v]);
                       setOlderPage({ cursor: page.nextCursor });
                     }
@@ -565,6 +615,7 @@ export function EngineWorkspace({
                 停止当前任务
               </button>
             )}
+            {snap?.runId && !snap.canStop && <small>如需停止，请在电脑端操作。</small>}
           </div>
           {creating || snap?.canSend ? (
             <form
@@ -633,5 +684,3 @@ export function EngineWorkspace({
     </section>
   );
 }
-import { fileToBase64, prepareImageFile } from "./image-utils";
-import { ImageSaveDialog } from "./image-save-dialog";

@@ -47,6 +47,31 @@ jobs:
           sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
           "$HOME/.local/bin/fribench-connector" status | grep -F '0.6.0-ci.2'
           "$HOME/.local/bin/fribench-connector" uninstall
+      - name: Start the Mac app from its disk image and verify its background agent
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -eu
+          mount="$RUNNER_TEMP/fribench-volume"
+          app="$HOME/Applications/Fribench Connector.app"
+          mkdir -p "$mount" "$HOME/Applications"
+          test ! -e "$app"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$RUNNER_TEMP"/package-test/*.dmg
+          ditto "$mount/Fribench Connector.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$app"
+          launchctl setenv BRIDGE_URL ws://127.0.0.1:39001/ws/connector
+          open "$app"
+          agent="$app/Contents/Resources/connector"
+          for ((attempt=0; attempt<40; attempt++)); do
+            if "$agent/runtime/node" "$agent/build/connector/owner-cli.js" status > "$RUNNER_TEMP/fribench-status" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          grep -F '0.6.0-fribench.1' "$RUNNER_TEMP/fribench-status"
+          launchctl print "gui/$(id -u)/cn.fribench.connector" >/dev/null
+          sh "$agent/uninstall.sh"
+          test ! -e "$app"
+          test ! -e "$HOME/Library/LaunchAgents/cn.fribench.connector.plist"
       - name: Build and check Windows installer
         if: runner.os == 'Windows'
         shell: pwsh

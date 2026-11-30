@@ -591,7 +591,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     recoveryKey: `${connectionEpoch}:${resumeEpoch}` });
   const engineScope=JSON.stringify([account?.key || '',environmentId]);
   const engineBus=useMemo(()=>new EventTarget(),[]);
-  const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,connectorStatus?.platform==='win32',online);
+  const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,connectorStatus?.platform==='win32',online,resumeEpoch);
+  const nativeEngineDevice = !!account && ['darwin','linux'].includes(connectorStatus?.platform || '');
   const canOpenSessionOnDesktop = Boolean(online && threadId && connectorStatus?.mode === 'desktop'
     && connectorStatus.desktopTools?.includes('navigate_to_codex_page'));
 
@@ -2433,7 +2434,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       {drawerOpen && <button className="drawer-backdrop" aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />}
       <SessionSidebar
         engineSelector={engines.selector}
-        engineSelected={!!engines.selected}
+        engineSelected={!!engines.selected || nativeEngineDevice}
         open={drawerOpen}
         environmentId={environmentId}
         environmentIds={environmentIds}
@@ -2454,7 +2455,21 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         onSelect={selectSession}
       />
 
-      {engines.selected ? <EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected} scope={engineScope} online={online} request={request} eventBus={engineBus} back={()=>setDrawerOpen(true)}/> : <>
+      {deviceSheet}
+      {engines.selected ? <EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected}
+        scope={engineScope} online={online} request={request} eventBus={engineBus}
+        deviceName={environmentDisplayName(environmentId, environmentLabels)} chooseDevice={() => setDeviceChooser(true)}
+        back={() => setDrawerOpen(true)} /> : nativeEngineDevice ? (
+          <section className="engine-work">
+            <header><button onClick={() => setDrawerOpen(true)}>侧栏</button>
+              <button type="button" className="owner-pc-trigger" aria-label="切换电脑" aria-haspopup="dialog" onClick={() => setDeviceChooser(true)}>
+                <span className="owner-pc-badge"><span className="owner-pc-name">{environmentDisplayName(environmentId, environmentLabels)}</span></span>
+              </button>
+            </header>
+            <p role="status">{!online ? '电脑已离线' : engines.failed ? '读取工具列表失败。' : connectorStatus?.enginesV1 ? '正在读取电脑上的编程工具…' : '这台电脑尚未开通编程工具试用。'}</p>
+            {online && engines.failed && <button onClick={() => setResumeEpoch(n => n + 1)}>重新读取</button>}
+          </section>
+        ) : <>
       {newSessionDialogOpen && (
         <div
           className="new-session-overlay"
@@ -2612,7 +2627,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         onOpenDesktop={canOpenSessionOnDesktop ? openPermissionSettingsOnDesktop : undefined}
       />
 
-      {deviceSheet}
       <section className="conversation">
         <div className="conversation-top">
         <header className="topbar">

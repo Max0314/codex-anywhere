@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { verifyRelease } from "../src/connector/owner-update.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EngineStore } from "../src/connector/engine-store.js";
@@ -57,7 +60,36 @@ test("pilot policies require matching account/device and distinguish account rev
 import { EngineMedia } from "../src/connector/engine-media.js";
 import { resolveEngineImage } from "../src/connector/engine-images.js";
 import { availableReleases } from "../src/server/release-catalog.js";
-import { writeFileSync } from "node:fs";
+test("catalog publisher and installed verifier agree, retries retain the manifest and altered releases are rejected", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fribench-publish-"));
+  try {
+    const key = generateKeyPairSync("ed25519");
+    const keyId = randomBytes(8);
+    writeFileSync(join(dir, "release-key-id"), keyId);
+    writeFileSync(join(dir, "release-signing.pem"), key.privateKey.export({ type: "pkcs8", format: "pem" }));
+    const pub = key.publicKey.export({ type: "spki", format: "der" }).subarray(-32);
+    const publicText = "fixture\n" + Buffer.concat([Buffer.from("Ed"), keyId, pub]).toString("base64");
+    const versionDir = join(dir, "linux-x64", "0.6.0");
+    mkdirSync(versionDir, { recursive: true });
+    const file = join(versionDir, "client.tar.gz");
+    writeFileSync(file, "verification fixture");
+    const publish = () => execFileSync(process.execPath, ["scripts/publish-engine-release.mjs", dir, dir, "linux-x64",
+      "stable", "0.6.0", "5", "a".repeat(40), "client.tar.gz"], { stdio: "pipe" });
+    publish();
+    const index = join(dir, "catalog.json"), first = readFileSync(index, "utf8");
+    const [release] = availableReleases(dir, "registered-account");
+    const verified = verifyRelease(Buffer.from(release.manifest, "base64"), release.signature, publicText);
+    assert.equal(verified.releaseSeq, 5);
+    assert.equal(verified.path, "/downloads/linux-x64/0.6.0/client.tar.gz");
+    publish();
+    assert.equal(readFileSync(index, "utf8"), first);
+    writeFileSync(file, "different package");
+    assert.throws(publish);
+    assert.equal(readFileSync(index, "utf8"), first);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 test("image previews reject another session and outgoing image handles reject another binding", async () => {
   const media = new EngineMedia();
   media.remember("session-a", "img", {

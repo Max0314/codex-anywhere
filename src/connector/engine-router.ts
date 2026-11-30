@@ -79,6 +79,13 @@ export class EngineRouter {
   private change(engine: Engine, id: string, kind: string, detail?: string) {
     if (this.revoked) return;
     if (id === "*") {
+      for (const [key, clock] of this.clocks) {
+        if (key.startsWith(engine + "/")) {
+          clock.epoch = randomUUID();
+          clock.seq = 0;
+          clock.revision++;
+        }
+      }
       for (const target of new Set(
         [...this.selections.values()]
           .filter((s) => s.engine === engine)
@@ -194,6 +201,10 @@ export class EngineRouter {
     const e: Engine = p.engine,
       a = this.adapter(e),
       instance = this.instance(e);
+    if (action === "engine.quota") {
+      if (e !== "codex") throw Error("engine_unavailable");
+      return this.codex.readAccountLimits();
+    }
     if (
       action === "engine.operation.read" ||
       action === "engine.operation.resolve"
@@ -323,7 +334,7 @@ export class EngineRouter {
           if (
             action !== "engine.create" &&
             !p.draftId &&
-            p.expectedRevision !== this.clock(key).revision
+            (p.expectedRevision !== this.clock(key).revision || p.streamEpoch !== this.clock(key).epoch)
           )
             throw Error("revision_conflict");
           dispatched = true;

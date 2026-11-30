@@ -18,7 +18,9 @@ export class OpenCodeEngine implements EngineAdapter {
   readonly name = "opencode" as const;
   private connecting?: Promise<OpenCodeClient>;
   private abort?: AbortController;
-  private active = false;
+  private revoked = false;
+  private owned = new Map<string, { sessionID: string; inboxID: string }>();
+  private reconcileTimer?: NodeJS.Timeout;
   constructor(private changed: Change) {}
   async info() {
     const binary = findEngineBinary("opencode");
@@ -44,6 +46,7 @@ export class OpenCodeEngine implements EngineAdapter {
     };
   }
   private client() {
+    if (this.revoked) throw Error("authorization_changed");
     if (!this.connecting)
       this.connecting = this.connect().catch((error) => {
         this.connecting = undefined;
@@ -58,6 +61,7 @@ export class OpenCodeEngine implements EngineAdapter {
     ]);
     const binary = findEngineBinary("opencode");
     const discovered = await Service.discover();
+    if (this.revoked) throw Error("authorization_changed");
     if (!discovered && !binary) throw Error("engine_not_installed");
     const endpoint =
       discovered ||
@@ -75,6 +79,7 @@ export class OpenCodeEngine implements EngineAdapter {
     });
     if ((await client.server.info()).version !== supported)
       throw Error("engine_version_unsupported");
+    if (this.revoked) throw Error("authorization_changed");
     const controller = new AbortController();
     this.abort = controller;
     void (async () => {
@@ -94,7 +99,12 @@ export class OpenCodeEngine implements EngineAdapter {
               : event.type.includes("execution.")
                 ? "state"
                 : "message";
-            this.changed(data.sessionID, kind);
+            if (event.type === "session.execution.failed") {
+              const status = event.data.error.status;
+              this.changed(data.sessionID, "error", status
+                ? `电脑上的 OpenCode 请求模型服务失败（HTTP ${status}）。请检查该电脑的网络和模型配置。`
+                : "电脑上的 OpenCode 执行失败，请查看该电脑的工具记录。");
+            } else this.changed(data.sessionID, kind);
           }
         }
       } catch {
@@ -186,11 +196,9 @@ export class OpenCodeEngine implements EngineAdapter {
     image?: NativeImage,
   ) {
     if (!id) throw Error("session_required");
-    this.active = true;
-    try {
-      await (
-        await this.client()
-      ).session.prompt({
+    const client = await this.client();
+    if (this.revoked) throw Error("authorization_changed");
+    const queued = await client.session.prompt({
         sessionID: id,
         text,
         metadata: { fribenchOpId: opId },
@@ -203,10 +211,30 @@ export class OpenCodeEngine implements EngineAdapter {
             ]
           : undefined,
       });
-      return { sessionId: id };
-    } finally {
-      this.active = false;
+    if (!this.revoked) {
+      this.owned.set(opId, { sessionID: id, inboxID: queued.id });
+      this.scheduleReconcile();
     }
+    return { sessionId: id };
+  }
+  private scheduleReconcile() {
+    if (this.revoked || this.reconcileTimer || !this.owned.size) return;
+    this.reconcileTimer = setTimeout(async () => {
+      try {
+        const client = await this.client();
+        for (const [opId, entry] of [...this.owned]) {
+          const queue = await client.session.inbox.list({ sessionID: entry.sessionID });
+          if (queue.some(item => item.id === entry.inboxID)) continue;
+          if (!(await client.session.active())[entry.sessionID]) this.owned.delete(opId);
+        }
+      } catch {
+        // Keep the update deferred until the native service confirms the session is idle.
+      } finally {
+        this.reconcileTimer = undefined;
+        this.scheduleReconcile();
+      }
+    }, 5000);
+    this.reconcileTimer.unref();
   }
   async confirmedMessage(session: string, op: string) {
     const page = await (
@@ -226,12 +254,15 @@ export class OpenCodeEngine implements EngineAdapter {
     });
   }
   revoke() {
+    this.revoked = true;
+    clearTimeout(this.reconcileTimer);
+    this.owned.clear();
     this.media.clear();
     this.abort?.abort();
     this.connecting = undefined;
   }
   busy() {
-    return this.active;
+    return this.owned.size > 0;
   }
 }
 import type { NativeImage } from "./engine-images.js";
