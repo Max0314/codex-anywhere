@@ -29,19 +29,6 @@ const { OpenCodeEngine } = await import("../src/connector/opencode-engine.ts");
 const { CodexEngine } = await import("../src/connector/codex-engine.ts");
 const { CodexAppServer } = await import("../src/connector/codex-app-server.ts");
 const { Service } = await import("@opencode/client/service");
-const engine = new OpenCodeEngine(() => {});
-try {
-  assert.equal((await engine.info()).writable, true);
-  const id = await engine.create(project);
-  const page = await engine.sessions(project, undefined, 20);
-  assert(page.items.some((s) => s.id === id));
-  assert.equal((await engine.read(id, undefined, 10)).session.cwd, project);
-  console.log("OpenCode native shared-service create/list/read passed");
-} finally {
-  engine.revoke();
-  if (await Service.discover()) await Service.stop();
-}
-if (process.platform === "win32") process.exit(0); // Windows Codex uses the Desktop protocol.
 const answer = "Fribench local provider response.";
 const nativeRequests = [];
 const server = createServer(async (req, res) => {
@@ -64,6 +51,42 @@ const server = createServer(async (req, res) => {
   res.end();
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const baseURL = "http://127.0.0.1:" + server.address().port + "/v1";
+process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+  providers: { localfixture: { package: "@opencode/ai/providers/openai/responses",
+    settings: { baseURL, apiKey: "local-fixture" }, models: { "gpt-5.1-codex": {} } } },
+});
+const { OpenCode } = await import("@opencode/client");
+let engine = new OpenCodeEngine(() => {});
+try {
+  assert.equal((await engine.info()).writable, true);
+  const endpoint = await Service.ensure({ version: "2.4.3", command: [process.env.OPENCODE_BIN, "serve", "--service"] });
+  const desktop = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
+  const id = (await desktop.session.create({ location: { directory: project } })).id;
+  const page = await engine.sessions(project, undefined, 20);
+  assert(page.items.some(s => s.id === id), "Connector cannot see the desktop's shared session");
+  const model = { providerID: "localfixture", id: "gpt-5.1-codex" };
+  const models = await desktop.model.list({ location: { directory: project } });
+  assert(models.data.some(m => m.id === model.id && m.providerID === model.providerID), "Local fixture model not registered");
+  await desktop.session.switchModel({ sessionID: id, model });
+  const op = crypto.randomUUID();
+  await engine.send(id, project, "Local fixture question (OpenCode)", op);
+  for (let n = 0; n < 80 && engine.busy(); n++) await delay(500);
+  assert(nativeRequests.some(Boolean), "OpenCode did not use the local provider");
+  assert(await engine.confirmedMessage(id, op), "OpenCode receipt missing from native history");
+  engine.revoke();
+  engine = new OpenCodeEngine(() => {});
+  const snapshot = await engine.read(id, undefined, 20);
+  assert.equal(snapshot.session.cwd, project);
+  assert(snapshot.items.some(m => m.role === "assistant" && m.text.includes(answer)), "OpenCode reply missing after reconnect");
+  console.log("OpenCode native external session/send/reconnect/history passed");
+} finally {
+  engine.revoke();
+  if (await Service.discover()) await Service.stop();
+  server.unref();
+}
+if (process.platform === "win32") { server.close(); process.exit(0); } // Windows Codex uses Desktop.
+nativeRequests.length = 0;
 writeFileSync(join(process.env.CODEX_HOME, "config.toml"), [
   'model = "gpt-5.1-codex"', 'model_provider = "localfixture"',
   '[model_providers.localfixture]', 'name = "Fribench CI"', 'wire_api = "responses"',

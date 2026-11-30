@@ -78,8 +78,19 @@ jobs:
         run: |
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis --no-progress -y }
-          ./scripts/build-owner-connector.ps1 -OutputDirectory "$env:RUNNER_TEMP/package-test" -ReleasePublicKey "$env:RUNNER_TEMP/ci.pub" -MakeNsis $nsis
-          ./scripts/test-connector-install.ps1
+          foreach ($entry in @('build-owner-connector', 'test-connector-install')) {
+            $log = Join-Path $env:RUNNER_TEMP "$entry.log"
+            $arguments = @('-NoProfile', '-File', "./scripts/$entry.ps1")
+            if ($entry -eq 'build-owner-connector') {
+              $arguments += @('-OutputDirectory', "$env:RUNNER_TEMP/package-test", '-ReleasePublicKey', "$env:RUNNER_TEMP/ci.pub", '-MakeNsis', $nsis)
+            }
+            & pwsh @arguments *> $log
+            if ($LASTEXITCODE -ne 0) {
+              Get-Content -LiteralPath $log -Tail 18 | ForEach-Object { Write-Output "::error::$_" }
+              exit 1
+            }
+            Get-Content -LiteralPath $log -Tail 4
+          }
       - name: Exercise native tool sessions on an isolated local provider
         timeout-minutes: 5
         shell: bash
