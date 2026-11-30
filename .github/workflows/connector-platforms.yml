@@ -23,7 +23,8 @@ jobs:
         run: node --import tsx --test test/engine-core.test.ts
       - name: Create disposable verification key
         shell: bash
-        run: node -e 'const c=require("crypto"),key=c.generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"der"}).subarray(-32);require("fs").writeFileSync(process.env.RUNNER_TEMP+"/ci.pub","untrusted comment: CI only\n"+Buffer.concat([Buffer.from("Ed"),c.randomBytes(8),key]).toString("base64")+"\n")'
+        run: |
+          node -e 'const c=require("crypto"),key=c.generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"der"}).subarray(-32);require("fs").writeFileSync(process.env.RUNNER_TEMP+"/ci.pub","untrusted comment: CI only\n"+Buffer.concat([Buffer.from("Ed"),c.randomBytes(8),key]).toString("base64")+"\n")'
       - name: Build native package
         if: runner.os != 'Windows'
         env:
