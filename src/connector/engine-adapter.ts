@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { join, delimiter, isAbsolute } from "node:path";
 import type {
   Engine,
@@ -80,7 +80,7 @@ export async function probeEngineVersion(binary: string) {
   const previous = probed.get(binary);
   if (previous?.stamp === stat.mtimeMs) return previous.version;
   const version = runBinary(binary, ["--version"], { encoding: "utf8", timeout: 8000, windowsHide: true, maxBuffer: 32768 })
-    .then(output => /\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/.exec(output.stdout)?.[0] || "")
+    .then(({ stdout, stderr }) => /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?)\b/i.exec(stripVTControlCharacters(stdout || stderr))?.[1] || "")
     .catch(() => "");
   probed.set(binary, { stamp: stat.mtimeMs, version });
   if (!(await version)) probed.delete(binary);

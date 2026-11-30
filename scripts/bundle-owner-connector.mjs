@@ -116,7 +116,7 @@ copyPackage("@anthropic-ai/claude-agent-sdk", root);
 const claudePackage = "@anthropic-ai/claude-agent-sdk-" + process.platform + "-" + process.arch;
 const bundledCli = join(root, "node_modules", claudePackage, process.platform === "win32" ? "claude.exe" : "claude");
 const cliVersion = execFileSync(bundledCli, ["--version"], { encoding: "utf8", timeout: 15000, windowsHide: true })
-  .match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/)?.[0];
+  .match(/\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?)\b/i)?.[1];
 if (!cliVersion) throw Error("Could not identify the native Claude CLI paired with the pinned SDK");
 writeFileSync(join(output, "engine-versions.json"), JSON.stringify({ claude: cliVersion }));
 const project = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));

@@ -9,6 +9,10 @@ import { join } from "node:path";
 import { EngineStore } from "../src/connector/engine-store.js";
 import { enginePolicy } from "../src/server/engine-policy.js";
 import { newOperationId } from "../src/shared/engines.js";
+import { probeEngineVersion } from "../src/connector/engine-adapter.js";
+test("version probing accepts the leading v used by native CLIs", async () => {
+  assert.equal(await probeEngineVersion(process.execPath), process.versions.node);
+});
 test("a binding change isolates operations and an ordinary reconnect retains their outcome", () => {
   const nonce = newOperationId(),
     dir = mkdtempSync(join(tmpdir(), "engine-test-")),
