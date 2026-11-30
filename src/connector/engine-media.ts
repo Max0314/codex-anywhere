@@ -4,6 +4,7 @@ import { lstat } from "node:fs/promises";
 import { readBoundedFile } from "./bounded-file.js";
 import { open } from "node:fs/promises";
 import { ownerAttachmentPath } from "./attachments.js";
+import { makePreview } from "./image-previews.js";
 const maxBytes = 4 * 1024 * 1024;
 type Source = { data: string } | { path: string };
 export class EngineMedia {
@@ -21,7 +22,7 @@ export class EngineMedia {
     this.cache.set(JSON.stringify([session, id]), source);
     return id;
   }
-  async read(session: string, id: string) {
+  async read(session: string, id: string, thumbnail = false) {
     const source = this.cache.get(JSON.stringify([session, id]));
     if (!source) throw Error("image_expired");
     let bytes: Buffer;
@@ -40,6 +41,10 @@ export class EngineMedia {
     const kind = await fileTypeFromBuffer(bytes);
     if (!kind || !["image/png", "image/jpeg", "image/webp"].includes(kind.mime))
       throw Error("image_unavailable");
+    if (thumbnail) {
+      const small = await makePreview(bytes, 320, 68);
+      return { name: "preview.webp", mime: "image/webp", data: small.toString("base64") };
+    }
     return {
       name: "image." + kind.ext,
       mime: kind.mime,

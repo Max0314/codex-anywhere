@@ -166,21 +166,25 @@ export class OpenCodeEngine implements EngineAdapter {
     cursor: string | undefined,
     limit: number,
   ) {
-    const page = await (
-      await this.client()
-    ).session.list({ directory: cwd, limit, cursor, order: "desc" });
+    const client = await this.client();
+    const [page, active] = await Promise.all([
+      client.session.list({ directory: cwd, limit, cursor, order: "desc" }), client.session.active(),
+    ]);
     return {
-      items: page.data.map(fromSession),
+      items: page.data.map(s => ({ ...fromSession(s), state: active[s.id] ? "running" as const
+        : s.outcome === "succeeded" ? "completed" as const : s.outcome === "failed" ? "failed" as const
+        : s.outcome === "interrupted" ? "stopped" as const : undefined })),
       nextCursor: page.cursor.next || undefined,
     };
   }
   async read(id: string, cursor: string | undefined, limit: number) {
     const client = await this.client();
-    const [s, msgs, pending, active] = await Promise.all([
+    const [s, msgs, pending, active, children] = await Promise.all([
       client.session.get({ sessionID: id }),
       client.message.list({ sessionID: id, limit, cursor, order: "desc" }),
       client.permission.list({ sessionID: id }),
       client.session.active(),
+      cursor ? undefined : client.session.list({ parentID:id, limit:100 }),
     ]);
     const items: EngineItem[] = [];
     for (const m of [...msgs.data].sort(
@@ -212,6 +216,8 @@ export class OpenCodeEngine implements EngineAdapter {
     }
     return {
       session: fromSession(s),
+      subagents: children?.data.map(child => child.id),
+      subagentTitles: Object.fromEntries((children?.data || []).map(child => [child.id, child.title || child.agent || "子会话"])),
       items,
       nextCursor: msgs.cursor.next || undefined,
       runId: active[id] ? "active" : undefined,

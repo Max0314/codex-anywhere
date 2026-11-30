@@ -74,7 +74,7 @@ export async function readRasterImagePreview({
   return { path: requestedPath, ...result };
 }
 
-function makePreview(bytes: Buffer, maxDimension: number, quality: number) {
+export function makePreview(bytes: Buffer, maxDimension: number, quality: number) {
   return sharp(bytes, { animated: false })
     .rotate()
     .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })

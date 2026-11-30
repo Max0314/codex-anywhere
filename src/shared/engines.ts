@@ -19,9 +19,11 @@ export type EngineSession = {
   title: string;
   cwd: string;
   updatedAt: number;
+  state?: "running" | "completed" | "approval" | "failed" | "stopped";
 };
 export type EngineItem = {
   image?: string;
+  notice?: import("./timeline-notice.js").TimelineNotice;
   id: string;
   role: "user" | "assistant" | "tool";
   text: string;
@@ -34,6 +36,7 @@ export type EngineSnapshot = {
   runId?: string;
   approvals: EngineApproval[];
   subagents?: string[];
+  subagentTitles?: Record<string,string>;
   canSend: boolean;
   canFork: boolean;
   canStop: boolean;

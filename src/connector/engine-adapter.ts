@@ -110,6 +110,7 @@ export interface EngineAdapter {
     limit: number,
   ): Promise<EngineSnapshot>;
   create?(cwd: string): Promise<string>;
+  subagent?(id: string, agentId: string, cursor: string | undefined, limit: number): Promise<Page<import("../shared/engines.js").EngineItem>>;
   fork?(id: string, cwd: string): Promise<string>;
   send(
     id: string | undefined,

@@ -35,7 +35,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   filePreview?: boolean;
   threadReferences?: boolean;
   streaming?: boolean;
-  onDownloadFile: (path: string) => void;
+  onDownloadFile?: (path: string) => void;
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
   onPreviewImage?: (path: string) => void;
 }) {
@@ -73,7 +73,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             aria-label={t(`预览图片：${localFileName(localPath)}`, `Preview image: ${localFileName(localPath)}`)}>{t('预览', 'Preview')}</button>
         </span>;
       }
-      return localPath
+      if (localPath && !onDownloadFile) return <span title={localPath}>{children}</span>;
+      return localPath && onDownloadFile
         ? <a {...props} href={href} onClick={(event) => {
             event.preventDefault();
             onDownloadFile(localPath);
@@ -90,6 +91,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
           {alt || localFileName(localPath)} · {t('预览', 'Preview')}
         </button>;
       }
+      if (!onDownloadFile) return <span>{alt || localFileName(localPath)}</span>;
       if (isSvgFilePath(localPath) && onReadTextFile) {
         return <LocalSvgImage path={localPath} name={alt || localFileName(localPath)}
           onRead={onReadTextFile} onOpen={onDownloadFile} />;

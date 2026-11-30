@@ -247,7 +247,7 @@ export class EngineRouter {
     }
     const id = String(p.sessionId || p.draftId || ""),
       limit = Math.max(1, Math.min(100, Number(p.limit) || 30));
-    const scope = JSON.stringify([instance, action, id, p.projectId || ""]);
+    const scope = JSON.stringify([instance, action, id, p.projectId || "", ...(action === "engine.subagent.read" ? [p.agentId] : [])]);
     const signCursor = (s: string) =>
       createHmac("sha256", this.binding)
         .update(scope)
@@ -273,7 +273,11 @@ export class EngineRouter {
       cursor = Buffer.from(part, "base64url").toString();
     }
     if (action === "engine.image.read")
-      return a.media.read(id, String(p.itemId));
+      return a.media.read(id, String(p.itemId), p.thumbnail === true);
+    if (action === "engine.subagent.read" && a.subagent) {
+      const page = await a.subagent(id, String(p.agentId), cursor, limit);
+      return { ...page, nextCursor:wrapCursor(page.nextCursor) };
+    }
     if (action === "engine.image.upload") {
       if (this.policy.modes[e] !== "enabled" || !id)
         throw Error("engine_unavailable");

@@ -72,6 +72,8 @@ Linux serializes installation with the user’s `flock` and keeps the last healt
 
 If an enabled tool cannot be found, the Windows and Mac settings windows offer **选择工具位置…**. Choosing the executable refreshes local tool discovery without signing in again. OpenCode operations are scoped to the registered service’s native instance ID. Replacing that service refreshes the tool selector and invalidates old approval and send targets.
 
+The multi-engine conversation view loads small image previews as they scroll into view. Tapping one retrieves the original through the same authorized session for saving or sharing. Codex notices, internal context filtering, linked threads and assistant Markdown reuse the existing web renderers. Native child sessions open within the same tool. Claude’s saved subagent messages expand below their parent. A session shows a status only when its tool supplies an outcome or the Connector observes an active run or approval.
+
 Production promotion also requires target-specific login, reconnect, update and distribution-signature checks. Record the source commit, package hash, tool versions and verified scenarios in the ops receipt.
 
 Starting with the multi-engine installer, Windows registers **Fribench Codex Connector** under Settings → Apps → Installed apps. On Mac, open the app and choose **卸载 Fribench Connector…** in the application menu. On Linux run `~/.local/bin/fribench-connector uninstall`. Each entry removes the application and login startup. An active Connector task or transfer finishes before removal. Reinstallation can reuse the saved device identity. To withdraw the computer’s account authorization, use the existing device-management page. Projects and the native tools’ histories remain on the computer.

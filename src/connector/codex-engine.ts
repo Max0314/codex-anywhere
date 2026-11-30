@@ -1,5 +1,7 @@
 import type { CodexAppServer } from "./codex-app-server.js";
 import { mapTurns } from "./app-server-history.js";
+import { normalizeTimelineNotice } from "../shared/timeline-notice.js";
+import { readThreadFamily } from "./thread-family.js";
 import { engineFailure, engineFailureText } from "../shared/engine-error.js";
 import {
   findEngineBinary,
@@ -74,11 +76,14 @@ export class CodexEngine implements EngineAdapter {
           name?: string;
           preview?: string;
           updatedAt: number;
+          status?: { type?: string; activeFlags?: string[] };
         }) => ({
           id: s.id,
           title: s.name || s.preview || s.id,
           cwd: s.cwd,
           updatedAt: s.updatedAt,
+          state: s.status?.activeFlags?.includes("waitingOnApproval") ? "approval" as const
+            : s.status?.type === "active" ? "running" as const : s.status?.type === "systemError" ? "failed" as const : undefined,
         }),
       ),
       nextCursor: result.nextCursor || undefined,
@@ -151,7 +156,10 @@ export class CodexEngine implements EngineAdapter {
             image: this.media.remember(id, key, { path: item.attachment.path }),
           });
         }
-        if (item.text || item.notice)
+        if (item.text || item.notice) {
+          const notice = normalizeTimelineNotice(item.notice);
+          if (notice?.kind === "turnStatus" && notice.detail && /<(?:!doctype|html)\b/i.test(notice.detail))
+            notice.detail = engineFailureText(engineFailure(notice.detail));
           items.push({
             id: turn.id + "-" + i,
             role:
@@ -160,11 +168,14 @@ export class CodexEngine implements EngineAdapter {
                 : item.notice
                   ? "tool"
                   : "assistant",
-            text: item.text || item.notice?.detail || item.notice?.kind || "",
+            text: item.text || "",
+            ...(notice && { notice }),
           });
+        }
       }
     }
     const status = this.codex.listApprovals(id);
+    const family = !cursor ? await readThreadFamily(id).catch(() => null) : null;
     return {
       session: {
         id,
@@ -173,6 +184,8 @@ export class CodexEngine implements EngineAdapter {
         updatedAt: meta.thread.updatedAt,
       },
       items,
+      subagents: family?.children.map(child => child.id),
+      subagentTitles: Object.fromEntries((family?.children || []).map(child => [child.id, child.title])),
       nextCursor: history.nextCursor || undefined,
       runId: status.activeTurn?.turnId || undefined,
       approvals: status.approvals.map((a) => ({

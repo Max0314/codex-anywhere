@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fileToBase64, prepareImageFile } from "./image-utils";
 import { ImageSaveDialog } from "./image-save-dialog";
+import { EngineImage } from "./engine-image";
+import { MessageMarkdown } from "./message-markdown";
+import { TimelineNoticeMarker } from "./message-bubble";
+import { ThreadReferenceContext } from "./thread-references";
+import { hiddenInternalContext } from "./internal-context";
+import { engineLabel } from "./engine-choices";
 import { AccountQuota } from "./account-quota";
 import { engineFailureText, type EngineFailure } from "../../src/shared/engine-error";
 import {
@@ -24,80 +30,35 @@ type Operation = {
   sessionId?: string;
   draftId?: string;
 };
-export const engineLabel = {
-  codex: "Codex",
-  opencode: "OpenCode",
-  claude: "Claude Code",
-};
-export function useEngineChoices(
-  supported: boolean,
-  request: BridgeRequest,
-  scope: string,
-  windows: boolean,
-  online: boolean,
-  refreshEpoch: number,
-) {
-  const [inventory, setInventory] = useState<{
-    scope: string;
-    items: EngineInfo[];
-    windows: boolean;
-  } | null>(null);
-  const [selection, setSelection] = useState<{
-    scope: string;
-    id: string;
-    engine?: EngineInfo["engine"];
-  } | null>(null);
-  const [failedScope, setFailedScope] = useState("");
-  useEffect(() => {
-    let current = true;
-    if (!online) return;
-    if (supported)
-      void request<{ items: EngineInfo[] }>("engine.list", {})
-        .then((page) => {
-          if (current) {
-            setFailedScope("");
-            setInventory({ scope, items: page.items, windows });
-          }
-        })
-        .catch(() => { if (current) setFailedScope(scope); });
-    else setInventory(null);
-    return () => {
-      current = false;
-    };
-  }, [supported, request, scope, online, windows, refreshEpoch]);
-  const items =
-    (supported || !online) && inventory?.scope === scope ? inventory.items : [];
-  windows = inventory?.scope === scope ? inventory.windows : windows;
-  const installed=items.filter(item=>item.installed);
-  const choices = installed.length || windows ? installed : items;
-  const defaultId = windows
-    ? "desktop"
-    : choices.find((v) => v.installed)?.instanceId ||
-      choices[0]?.instanceId ||
-      "";
-  const candidate = selection?.scope === scope ? selection.id : defaultId;
-  const selected =
-    choices.find((item) => item.instanceId === candidate) ||
-    (selection?.scope === scope ? choices.find((item) => item.engine === selection.engine) : undefined) ||
-    (!windows ? choices.find((x) => x.instanceId === defaultId) : undefined);
-  const selector =
-    choices.length && (windows || choices.length > 1) ? (
-      <label className="engine-picker">
-        编程工具
-        <select
-          value={selected?.instanceId || "desktop"}
-          onChange={(e) => setSelection({ scope, id: e.target.value, engine: choices.find(item => item.instanceId === e.target.value)?.engine })}
-        >
-          {windows && <option value="desktop">Codex</option>}
-          {choices.map((item) => (
-            <option key={item.instanceId} value={item.instanceId}>
-              {engineLabel[item.engine]}
-            </option>
-          ))}
-        </select>
-      </label>
-    ) : null;
-  return { selected, selector, failed: failedScope === scope };
+const stateLabel = {running:"进行中", completed:"已完成", approval:"待审批", failed:"执行失败", stopped:"已停止"};
+function ClaudeSubagent({ sessionId, agentId, index, request, online, openImage }: {
+  sessionId: string; agentId: string; index: number; online: boolean; openImage: (file: File) => void;
+  request: <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
+}) {
+  const [page, setPage] = useState<{items:EngineSnapshot["items"]; nextCursor?:string}>();
+  const [loading, setLoading] = useState(false), [error, setError] = useState("");
+  const alive = useRef(false);
+  useEffect(() => { alive.current=true; return () => { alive.current=false; }; }, []);
+  async function load(cursor?: string) {
+    if (loading || !online) return;
+    setLoading(true); setError("");
+    try {
+      const result = await request<{items:EngineSnapshot["items"]; nextCursor?:string}>("subagent.read", {sessionId, agentId, cursor});
+      if (alive.current) setPage(previous => ({ ...result, items: cursor ? [...(previous?.items || []), ...result.items] : result.items }));
+    } catch { if (alive.current) setError("暂时无法读取子 Agent 记录。"); }
+    finally { if (alive.current) setLoading(false); }
+  }
+  return <details className="engine-subagent" onToggle={e => { if (e.currentTarget.open && !page) void load(); }}>
+    <summary>子 Agent {index+1}</summary>
+    {page?.items.map(item => <article key={item.id} data-role={item.role}>
+      {item.role === "assistant" ? <MessageMarkdown text={item.text}/> : item.text}
+      {item.image && <EngineImage sessionId={sessionId} itemId={item.image} request={request} online={online} open={openImage}/>}
+    </article>)}
+    {page && !page.items.length && <small>还没有已保存的消息。</small>}
+    {loading && <small role="status">正在读取…</small>}
+    {error && <p role="status">{error}</p>}
+    {(error || page?.nextCursor) && <button disabled={!online || loading} onClick={() => void load(page?.nextCursor)}>{error ? "重试" : "更多消息"}</button>}
+  </details>;
 }
 let epochSequence = Date.now();
 export function EngineWorkspace({
@@ -464,7 +425,8 @@ export function EngineWorkspace({
           {[...projects].map(([project, rows]) => (
             <section className="engine-project" key={project}>
               <h3 title={project}>{project}</h3>
-              {rows.map(s => <button key={s.id} onClick={() => open(s.id)}>{s.title}</button>)}
+              {rows.map(s => <button className="engine-session" key={s.id} onClick={() => open(s.id)}><span>{s.title}</span>
+                {s.state && <small data-state={s.state}>{stateLabel[s.state]}</small>}</button>)}
             </section>
           ))}
           {next && (
@@ -534,49 +496,31 @@ export function EngineWorkspace({
                 查看更早的消息
               </button>
             )}
+            <ThreadReferenceContext.Provider value={{ sessions, childIds: new Set(snap?.subagents), open: async (threadId) => {
+              await call("read", { sessionId: threadId, limit: 1 });
+              if (live.current && currentId.current === id) open(threadId);
+            } }}>
             {snap &&
               [
                 ...new Map(
                   [...earlier, ...snap.items].map((m) => [m.id, m]),
                 ).values(),
-              ].map((m) => (
+              ].filter(m => info.engine !== "codex" || m.role !== "user" || m.image || !hiddenInternalContext({ kind:"user", text:m.text })).map((m) => (
                 <article key={m.id} data-role={m.role}>
-                  {m.text}
-                  {m.image && (
-                    <button
-                      onClick={() =>
-                        void act(async () => {
-                          const res = await call<{
-                            data: string;
-                            mime: string;
-                            name: string;
-                          }>("image.read", { sessionId: id, itemId: m.image });
-                          if (currentId.current === id)
-                            setViewing(
-                              new File(
-                                [
-                                  Uint8Array.from(atob(res.data), (c) =>
-                                    c.charCodeAt(0),
-                                  ),
-                                ],
-                                res.name,
-                                { type: res.mime },
-                              ),
-                            );
-                        }, false)
-                      }
-                    >
-                      查看图片
-                    </button>
-                  )}
+                  {m.notice ? <TimelineNoticeMarker item={{ id:m.id, kind:"system", text:"", notice:m.notice }} />
+                    : m.role === "assistant" ? <div className="markdown-body"><MessageMarkdown text={m.text}
+                      threadReferences={info.engine === "codex"} streaming={Boolean(snap.runId)} /></div> : m.text}
+                  {m.image && <EngineImage key={id + "/" + m.image} sessionId={id} itemId={m.image}
+                    online={online} request={call} open={setViewing} />}
                 </article>
               ))}
+            </ThreadReferenceContext.Provider>
             {!!snap?.subagents?.length && (
               <details>
                 <summary>子 Agent · {snap.subagents.length}</summary>
-                {snap.subagents.map((s) => (
-                  <p key={s}>{s}</p>
-                ))}
+                {snap.subagents.map((s,i) => info.engine === "claude" ?
+                  <ClaudeSubagent key={id+"/"+s} sessionId={id} agentId={s} index={i} request={call} online={online} openImage={setViewing}/>
+                  : <button type="button" key={s} onClick={() => open(s)}>{snap.subagentTitles?.[s] || ("子会话 "+(i+1))}</button>)}
               </details>
             )}
             {viewing && (

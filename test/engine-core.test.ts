@@ -164,9 +164,11 @@ test("catalog publisher and installed verifier agree, retries retain the manifes
 test("image previews reject another session and outgoing image handles reject another binding", async () => {
   const media = new EngineMedia();
   media.remember("session-a", "img", {
-    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAgMBgLlJXqYAAAAASUVORK5CYII=",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNYdebuqjN3GSAUAEBWCU2cTjZSAAAAAElFTkSuQmCC",
   });
   assert.equal((await media.read("session-a", "img")).mime, "image/png");
+  assert.equal((await media.read("session-a", "img", true)).mime, "image/webp");
+  await assert.rejects(media.read("session-b", "img", true), /expired/);
   await assert.rejects(media.read("session-b", "img"), /expired/);
   await assert.rejects(
     resolveEngineImage(

@@ -3,6 +3,7 @@ import type {
   SDKSessionInfo,
   SDKUserMessage,
   PermissionResult,
+  SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { EngineItem } from "../shared/engines.js";
 import { readFileSync, realpathSync } from "node:fs";
@@ -73,6 +74,7 @@ type Live = {
   query: Query;
   messages: Messages;
   run: string;
+  lastState?: "completed" | "failed" | "stopped";
   partial: Map<number, string>;
   cwd: string;
   pending: Map<string, { label: string; finish: (allow: boolean) => void }>;
@@ -119,21 +121,17 @@ export class ClaudeEngine implements EngineAdapter {
       throw Error("cursor_expired");
     const rows = await sdk.listSessions({ dir: cwd, limit: limit + 1, offset });
     return {
-      items: rows.slice(0, limit).map(summary),
+      items: rows.slice(0, limit).map(s => {
+        const state = this.live.get(s.sessionId);
+        return { ...summary(s), state: state?.pending.size ? "approval" as const
+          : state?.run ? "running" as const : state?.lastState };
+      }),
       nextCursor: rows.length > limit ? String(offset + limit) : undefined,
     };
   }
-  async read(id: string, cursor: string | undefined, limit: number) {
-    const sdk = await import("@anthropic-ai/claude-agent-sdk");
-    const meta = await sdk.getSessionInfo(id),
-      live = this.live.get(id);
-    if (!meta && !live) throw Error("session_not_found");
-    const rows = await sdk.getSessionMessages(id);
-    const end = cursor ? rows.findIndex((r) => r.uuid === cursor) : rows.length;
-    if (end < 0) throw Error("cursor_expired");
-    const start = Math.max(0, end - limit);
+  private renderMessages(id: string, rows: SessionMessage[]) {
     const items: EngineItem[] = [];
-    for (const r of rows.slice(start, end)) {
+    for (const r of rows) {
       if (r.type === "system") continue;
       const msg = r.message as {
         content?:
@@ -169,6 +167,26 @@ export class ClaudeEngine implements EngineAdapter {
           items.push({ id: r.uuid + "-" + i, role: "tool", text: b.name });
       }
     }
+    return items;
+  }
+  async subagent(id: string, agentId: string, cursor: string | undefined, limit: number) {
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
+    const offset = Number(cursor || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error("cursor_expired");
+    if (!(await sdk.listSubagents(id)).includes(agentId)) throw Error("session_not_found");
+    const rows = await sdk.getSubagentMessages(id, agentId, { offset, limit:limit + 1 });
+    return { items:this.renderMessages(id, rows.slice(0,limit)), nextCursor:rows.length > limit ? String(offset + limit) : undefined };
+  }
+  async read(id: string, cursor: string | undefined, limit: number) {
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
+    const meta = await sdk.getSessionInfo(id),
+      live = this.live.get(id);
+    if (!meta && !live) throw Error("session_not_found");
+    const rows = await sdk.getSessionMessages(id);
+    const end = cursor ? rows.findIndex((r) => r.uuid === cursor) : rows.length;
+    if (end < 0) throw Error("cursor_expired");
+    const start = Math.max(0, end - limit);
+    const items = this.renderMessages(id, rows.slice(start, end));
     if (!cursor && live?.run)
       for (const [index, text] of live.partial)
         items.push({
@@ -215,6 +233,7 @@ export class ClaudeEngine implements EngineAdapter {
     if (held) {
       if (held.run) throw Error("engine_busy");
       held.run = opId;
+      held.lastState = undefined;
       held.messages.put({ text, opId, image });
       this.changed(id, "state");
       return { sessionId: id, runId: opId };
@@ -332,6 +351,7 @@ export class ClaudeEngine implements EngineAdapter {
             this.changed(id, "message");
           if (event.type === "result") {
             live.run = "";
+            if (live.lastState !== "stopped") live.lastState = event.is_error ? "failed" : "completed";
             this.changed(
               id,
               event.is_error ? "error" : "state",
@@ -367,7 +387,11 @@ export class ClaudeEngine implements EngineAdapter {
   async stop(id: string, run: string) {
     const live = this.live.get(id);
     if (!live || live.run !== run) throw Error("turn_changed");
-    await live.query.interrupt();
+    live.lastState = "stopped";
+    try { await live.query.interrupt(); } catch (error) {
+      if (live.run === run) live.lastState = undefined;
+      throw error;
+    }
   }
   revoke() {
     this.revoked = true;

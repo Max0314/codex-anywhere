@@ -70,6 +70,12 @@
 .engine-list button {
   text-align: left;
 }
+.engine-session { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; }
+.engine-session span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-session small { flex: none; font-size: .72rem; }
+.engine-session [data-state="running"] { color: var(--ui-accent, #3575c4); }
+.engine-session [data-state="completed"] { color: var(--ui-success, #368553); }
+.engine-session [data-state="failed"] { color: var(--ui-danger, #bc4444); }
 .engine-project {
   display: grid;
   gap: .25rem;
@@ -106,6 +112,10 @@
   font-size: 0.85rem;
   opacity: 0.7;
 }
+.engine-attachment { display: grid; justify-items: start; gap: .3rem; }
+.engine-attachment img { display: block; max-width: min(100%, 12rem); max-height: 10rem; border-radius: .5rem; }
+.engine-attachment small { color: var(--ui-muted); }
+.engine-history article .markdown-body { white-space: normal; }
 .engine-work textarea {
   flex: 1;
   min-width: 0;

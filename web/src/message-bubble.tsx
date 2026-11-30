@@ -278,7 +278,7 @@ function ContextCompactionMarker({ item }: { item: TimelineItem }) {
   );
 }
 
-function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
+export function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
   const notice = item.notice!;
   const completedDateTime = dateTimeValue(item.completedAt);
   let variant: string = notice.kind;

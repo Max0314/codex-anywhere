@@ -83,7 +83,7 @@ import { useTimelineImages } from './timeline-images';
 import { loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { SessionSidebar } from './session-sidebar';
-import { EngineWorkspace,useEngineChoices } from './engine-workspace';
+import { useEngineChoices } from './engine-choices';
 import { SessionRenameDialog } from './session-rename-dialog';
 import { SessionArchiveDialog } from './session-archive-dialog';
 import { ApprovalNotice, ArchivedSessionNotice } from './session-notices';
@@ -188,6 +188,7 @@ const SESSION_ATTENTION_KEY = 'bridge.sessionAttention.v1';
 const LAST_THREAD_KEY = 'bridge.lastThreadId';
 const NEW_SESSION_CWD_KEY = 'bridge.newSessionCwd';
 const NEW_TURN_KEY = '__new_turn__';
+const EngineWorkspace = lazy(() => import('./engine-workspace').then(module => ({default:module.EngineWorkspace})));
 const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
   default: module.PairingDialog,
 })));
@@ -2456,10 +2457,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       />
 
       {deviceSheet}
-      {engines.selected ? <EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected}
+      {engines.selected ? <Suspense fallback={<p role="status">正在打开会话…</p>}><EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected}
         scope={engineScope} online={online} request={request} eventBus={engineBus}
         deviceName={environmentDisplayName(environmentId, environmentLabels)} chooseDevice={() => setDeviceChooser(true)}
-        back={() => setDrawerOpen(true)} /> : nativeEngineDevice ? (
+        back={() => setDrawerOpen(true)} /></Suspense> : nativeEngineDevice ? (
           <section className="engine-work">
             <header><button onClick={() => setDrawerOpen(true)}>侧栏</button>
               <button type="button" className="owner-pc-trigger" aria-label="切换电脑" aria-haspopup="dialog" onClick={() => setDeviceChooser(true)}>
