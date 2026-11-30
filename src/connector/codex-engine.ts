@@ -8,9 +8,13 @@ import {
 import type { EngineItem } from "../shared/engines.js";
 
 export class CodexEngine implements EngineAdapter {
+  readonly media = new EngineMedia();
   readonly name = "codex" as const;
   private held = new Set<string>();
-  private empty = new Map<string,{id:string;title:string;cwd:string;updatedAt:number}>();
+  private empty = new Map<
+    string,
+    { id: string; title: string; cwd: string; updatedAt: number }
+  >();
   constructor(
     private codex: CodexAppServer,
     private changed: Change,
@@ -84,7 +88,13 @@ export class CodexEngine implements EngineAdapter {
     if (!thread?.id || thread.id === threadId)
       throw Error("session_delivery_mismatch");
     this.held.add(thread.id);
-    if(method==="thread/start")this.empty.set(thread.id,{id:thread.id,title:thread.name || "新会话",cwd:thread.cwd || cwd,updatedAt:Date.now()});
+    if (method === "thread/start")
+      this.empty.set(thread.id, {
+        id: thread.id,
+        title: thread.name || "新会话",
+        cwd: thread.cwd || cwd,
+        updatedAt: Date.now(),
+      });
     return String(thread.id);
   }
   create(cwd: string) {
@@ -95,8 +105,18 @@ export class CodexEngine implements EngineAdapter {
   }
   async read(id: string, cursor: string | undefined, limit: number) {
     await this.codex.ensureStarted();
-    const initial=this.empty.get(id);
-    if(initial)return {session:initial,items:[],runId:undefined,nextCursor:undefined,canSend:true,canStop:false,canFork:false,approvals:[]};
+    const initial = this.empty.get(id);
+    if (initial)
+      return {
+        session: initial,
+        items: [],
+        runId: undefined,
+        nextCursor: undefined,
+        canSend: true,
+        canStop: false,
+        canFork: false,
+        approvals: [],
+      };
     const meta = await this.codex.rpcRaw("thread/read", {
       threadId: id,
       includeTurns: false,
@@ -111,6 +131,15 @@ export class CodexEngine implements EngineAdapter {
     const items: EngineItem[] = [];
     for (const turn of mapTurns([...history.data].reverse())) {
       for (const [i, item] of turn.items.entries()) {
+        if (item.attachment?.path) {
+          const key = turn.id + "-" + i + "-image";
+          items.push({
+            id: key,
+            role: item.type === "userMessage" ? "user" : "assistant",
+            text: "",
+            image: this.media.remember(id, key, { path: item.attachment.path }),
+          });
+        }
         if (item.text || item.notice)
           items.push({
             id: turn.id + "-" + i,
@@ -144,15 +173,24 @@ export class CodexEngine implements EngineAdapter {
       canFork: true,
     };
   }
-  async send(id: string | undefined, cwd: string, text: string, opId: string,image?:NativeImage) {
+  async send(
+    id: string | undefined,
+    cwd: string,
+    text: string,
+    opId: string,
+    image?: NativeImage,
+  ) {
     if (!id || !this.held.has(id)) throw Error("session_readonly");
-    await this.codex.startTurn({
-      threadId: id,
-      cwd,
-      text,
-      requestId: opId,
-      permissionMode: "ask",
-    },{nativeImagePath:image?.path,ownedNewThread:this.empty.has(id)});
+    await this.codex.startTurn(
+      {
+        threadId: id,
+        cwd,
+        text,
+        requestId: opId,
+        permissionMode: "ask",
+      },
+      { nativeImagePath: image?.path, ownedNewThread: this.empty.has(id) },
+    );
     this.empty.delete(id);
     return {
       sessionId: id,
@@ -169,6 +207,7 @@ export class CodexEngine implements EngineAdapter {
     return this.codex.activeTurns.size > 0;
   }
   revoke() {
+    this.media.clear();
     this.held.clear();
     this.empty.clear();
     this.codex.off("turn-event", this.onEvent);
@@ -177,3 +216,4 @@ export class CodexEngine implements EngineAdapter {
   }
 }
 import type { NativeImage } from "./engine-images.js";
+import { EngineMedia } from "./engine-media.js";

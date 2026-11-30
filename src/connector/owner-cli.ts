@@ -131,7 +131,7 @@ async function main() {
   );
   Object.assign(process.env, {
     BRIDGE_OWNER_MODE: "1",
-    BRIDGE_URL: "wss://codex.fribench.cn/ws/connector",
+    BRIDGE_URL: process.env.BRIDGE_URL || "wss://codex.fribench.cn/ws/connector",
     BRIDGE_DEVICE_ID: device.id,
     BRIDGE_DEVICE_LABEL: device.label,
     BRIDGE_DEVICE_PRIVATE_KEY: key,

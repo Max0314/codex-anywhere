@@ -41,6 +41,7 @@ export class EngineStore {
     this.db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS operation(binding TEXT, id TEXT, digest TEXT NOT NULL, status TEXT NOT NULL, data TEXT, created INTEGER NOT NULL, PRIMARY KEY(binding,id));
       CREATE TABLE IF NOT EXISTS draft(binding TEXT,id TEXT,instance TEXT NOT NULL,cwd TEXT NOT NULL,session TEXT,op TEXT,PRIMARY KEY(binding,id));
+      CREATE TABLE IF NOT EXISTS operation_target(binding TEXT,id TEXT,engine TEXT,instance TEXT,session TEXT,draft TEXT,action TEXT,PRIMARY KEY(binding,id));
       CREATE TABLE IF NOT EXISTS managed(binding TEXT,instance TEXT,id TEXT,cwd TEXT,parent TEXT,PRIMARY KEY(binding,instance,id));`);
     this.db
       .prepare(
@@ -52,6 +53,9 @@ export class EngineStore {
         "DELETE FROM operation WHERE created<? AND status IN ('accepted','failed','acknowledged')",
       )
       .run(Date.now() - 86400000);
+    this.db.exec(
+      "DELETE FROM operation_target WHERE NOT EXISTS (SELECT 1 FROM operation WHERE operation.binding=operation_target.binding AND operation.id=operation_target.id)",
+    );
   }
   close() {
     this.db.close();
@@ -92,10 +96,40 @@ export class EngineStore {
     }
     const age = Date.now() - parseInt(id.replaceAll("-", "").slice(0, 12), 16);
     if (age > 86400000 || age < -300000) throw Error("operation_expired");
-    this.db
-      .prepare("INSERT INTO operation VALUES(?,?,?,'pending',NULL,?)")
-      .run(this.binding, id, digest, Date.now());
+    this.transaction(() => {
+      this.db
+        .prepare("INSERT INTO operation VALUES(?,?,?,'pending',NULL,?)")
+        .run(this.binding, id, digest, Date.now());
+      const p = payload as Record<string, unknown> | null;
+      if (typeof p?.instanceId === "string")
+        this.db
+          .prepare("INSERT INTO operation_target VALUES(?,?,?,?,?,?,?)")
+          .run(
+            this.binding,
+            id,
+            String(p.engine),
+            p.instanceId,
+            String(p.sessionId || ""),
+            String(p.draftId || ""),
+            action,
+          );
+    });
     return null;
+  }
+  target(id: string) {
+    return this.db
+      .prepare(
+        "SELECT engine,instance,session,draft,action FROM operation_target WHERE binding=? AND id=?",
+      )
+      .get(this.binding, id) as
+      | {
+          engine: string;
+          instance: string;
+          session: string;
+          draft: string;
+          action: string;
+        }
+      | undefined;
   }
   settle(id: string, status: State, data: Omit<OpReply, "status"> = {}) {
     this.db

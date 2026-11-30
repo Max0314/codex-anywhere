@@ -39,9 +39,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -eu
+          systemctl --user set-environment BRIDGE_URL=ws://127.0.0.1:39001/ws/connector
           sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
           "$HOME/.local/bin/fribench-connector" status
           sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
+          sed -i 's/0.6.0-fribench.1/0.6.0-ci.2/' "$RUNNER_TEMP/package-test/fribench-connector/connector-release.json"
+          sh "$RUNNER_TEMP/package-test/fribench-connector/install.sh"
+          "$HOME/.local/bin/fribench-connector" status | grep -F '0.6.0-ci.2'
           "$HOME/.local/bin/fribench-connector" uninstall
       - name: Build and check Windows installer
         if: runner.os == 'Windows'
@@ -63,3 +67,8 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/native-test.log"
+          if ! timeout 100 node --import tsx scripts/test-claude-local.mjs > "$RUNNER_TEMP/claude-test.log" 2>&1; then
+            tail -16 "$RUNNER_TEMP/claude-test.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/claude-test.log"

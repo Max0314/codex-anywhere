@@ -1,4 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  timingSafeEqual,
+  randomUUID,
+} from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -184,25 +189,80 @@ export class EngineRouter {
       }
       return { items: rows };
     }
-    if (action === "engine.operation.read")
-      return this.store.operation(String(p.opId)) || { status: "expired" };
-    if (action === "engine.operation.resolve") {
-      if (p.decision !== "acknowledge") throw Error("invalid_decision");
-      return this.store.resolve(String(p.opId));
-    }
     if (!isEngine(p.engine) || p.instanceId !== this.instance(p.engine))
       throw Error("engine_target_changed");
     const e: Engine = p.engine,
       a = this.adapter(e),
       instance = this.instance(e);
+    if (
+      action === "engine.operation.read" ||
+      action === "engine.operation.resolve"
+    ) {
+      const op = String(p.opId),
+        target = this.store.target(op);
+      if (!target || target.engine !== e || target.instance !== instance)
+        return { status: "expired" };
+      const existing = this.store.operation(op);
+      if (
+        existing?.status === "unknown" &&
+        target.action === "engine.send" &&
+        a.confirmedMessage
+      ) {
+        const nativeId = target.session || (e === "claude" ? op : "");
+        if (
+          nativeId &&
+          (await a.confirmedMessage(nativeId, op).catch(() => false))
+        ) {
+          if (this.revoked) throw Error("authorization_changed");
+          return this.store.transaction(() => {
+            if (target.draft)
+              this.store.bind(instance, target.draft, nativeId, op);
+            return this.store.settle(op, "accepted", { sessionId: nativeId });
+          });
+        }
+      }
+      if (action === "engine.operation.read")
+        return existing || { status: "expired" };
+      if (p.decision !== "acknowledge") throw Error("invalid_decision");
+      return this.store.resolve(op);
+    }
     const id = String(p.sessionId || p.draftId || ""),
       limit = Math.max(1, Math.min(100, Number(p.limit) || 30));
-    const cursor = p.cursor ? String(p.cursor) : undefined;
-    if(action==="engine.image.upload"){
-      if(this.policy.modes[e]!=="enabled" || !id)throw Error("engine_unavailable");
-      if(p.draftId){if(!this.store.getDraft(instance,id))throw Error("draft_changed");}
-      else if(!(await a.read(id,undefined,1)).canSend)throw Error("session_readonly");
-      return uploadEngineImage(this.binding,instance,id,p.image);
+    const scope = JSON.stringify([instance, action, id, p.projectId || ""]);
+    const signCursor = (s: string) =>
+      createHmac("sha256", this.binding)
+        .update(scope)
+        .update(s)
+        .digest("base64url");
+    const wrapCursor = (raw?: string) => {
+      if (!raw) return undefined;
+      const part = Buffer.from(raw).toString("base64url");
+      return part + "." + signCursor(part);
+    };
+    let cursor: string | undefined;
+    if (p.cursor) {
+      const [part, mac, extra] = String(p.cursor).split(".");
+      const expected = Buffer.from(signCursor(part));
+      if (
+        extra !== undefined ||
+        !mac ||
+        part.length > 4000 ||
+        expected.length !== Buffer.byteLength(mac) ||
+        !timingSafeEqual(expected, Buffer.from(mac))
+      )
+        throw Error("cursor_expired");
+      cursor = Buffer.from(part, "base64url").toString();
+    }
+    if (action === "engine.image.read")
+      return a.media.read(id, String(p.itemId));
+    if (action === "engine.image.upload") {
+      if (this.policy.modes[e] !== "enabled" || !id)
+        throw Error("engine_unavailable");
+      if (p.draftId) {
+        if (!this.store.getDraft(instance, id)) throw Error("draft_changed");
+      } else if (!(await a.read(id, undefined, 1)).canSend)
+        throw Error("session_readonly");
+      return uploadEngineImage(this.binding, instance, id, p.image);
     }
     if (action === "engine.sessions" || action === "engine.projects") {
       const page = await a.sessions(
@@ -213,9 +273,9 @@ export class EngineRouter {
       if (action === "engine.projects")
         return {
           items: [...new Set(page.items.map((s) => s.cwd).filter(Boolean))],
-          nextCursor: page.nextCursor,
+          nextCursor: wrapCursor(page.nextCursor),
         };
-      return page;
+      return { ...page, nextCursor: wrapCursor(page.nextCursor) };
     }
     if (action === "engine.subscribe") {
       const epoch = Number(p.selectionEpoch);
@@ -233,7 +293,13 @@ export class EngineRouter {
         watermark = clock.seq,
         revision = clock.revision;
       const snapshot = await a.read(id, cursor, limit);
-      return { ...snapshot, revision, streamEpoch: clock.epoch, watermark };
+      return {
+        ...snapshot,
+        nextCursor: wrapCursor(snapshot.nextCursor),
+        revision,
+        streamEpoch: clock.epoch,
+        watermark,
+      };
     }
     if (!engineWriteActions.has(action)) throw Error("unknown_action");
     const op = String(p.opId || "");
@@ -254,6 +320,12 @@ export class EngineRouter {
             action !== "engine.decide"
           )
             throw Error("engine_draining");
+          if (
+            action !== "engine.create" &&
+            !p.draftId &&
+            p.expectedRevision !== this.clock(key).revision
+          )
+            throw Error("revision_conflict");
           dispatched = true;
         };
         try {
@@ -285,7 +357,8 @@ export class EngineRouter {
             result = { sessionId: sid };
           } else if (action === "engine.send") {
             const text = typeof p.text === "string" ? p.text.trim() : "";
-            if ((!text && !p.imageHandle) || text.length > 100000) throw Error("invalid_message");
+            if ((!text && !p.imageHandle) || text.length > 100000)
+              throw Error("invalid_message");
             const draft = p.draftId
               ? this.store.getDraft(instance, id)
               : undefined;
@@ -301,9 +374,16 @@ export class EngineRouter {
             if (!cwd) throw Error("project_directory_required");
             if (!(await a.info()).writable)
               throw Error("engine_setup_required");
-            const image=p.imageHandle ? await resolveEngineImage(this.binding,instance,id,p.imageHandle) : undefined;
+            const image = p.imageHandle
+              ? await resolveEngineImage(
+                  this.binding,
+                  instance,
+                  id,
+                  p.imageHandle,
+                )
+              : undefined;
             dispatch();
-            result = await a.send(draft ? undefined : id, cwd, text, op,image);
+            result = await a.send(draft ? undefined : id, cwd, text, op, image);
             if (draft && result.sessionId) {
               this.store.transaction(() => {
                 this.store.bind(instance, id, result.sessionId!, op);
@@ -358,4 +438,4 @@ export class EngineRouter {
     }
   }
 }
-import {uploadEngineImage,resolveEngineImage} from "./engine-images.js";
+import { uploadEngineImage, resolveEngineImage } from "./engine-images.js";

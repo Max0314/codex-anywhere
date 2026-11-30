@@ -77,6 +77,7 @@ export type Change = (
   detail?: string,
 ) => void;
 export interface EngineAdapter {
+  media: import("./engine-media.js").EngineMedia;
   readonly name: Engine;
   info(): Promise<Omit<EngineInfo, "instanceId" | "engine">>;
   sessions(
@@ -100,6 +101,7 @@ export interface EngineAdapter {
   ): Promise<{ sessionId: string; runId?: string }>;
   decide(id: string, approval: string, allow: boolean): Promise<void>;
   stop?(id: string, run: string): Promise<void>;
+  confirmedMessage?(session: string, op: string): Promise<boolean>;
   revoke(): void;
   busy(): boolean;
 }

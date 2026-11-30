@@ -54,3 +54,71 @@ test("pilot policies require matching account/device and distinguish account rev
   assert.notEqual(evaluate("A").binding, evaluate("A", 2).binding);
   assert.notEqual(evaluate("A").binding, evaluate("B").binding);
 });
+import { EngineMedia } from "../src/connector/engine-media.js";
+import { resolveEngineImage } from "../src/connector/engine-images.js";
+import { availableReleases } from "../src/server/release-catalog.js";
+import { writeFileSync } from "node:fs";
+test("image previews reject another session and outgoing image handles reject another binding", async () => {
+  const media = new EngineMedia();
+  media.remember("session-a", "img", {
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAgMBgLlJXqYAAAAASUVORK5CYII=",
+  });
+  assert.equal((await media.read("session-a", "img")).mime, "image/png");
+  await assert.rejects(media.read("session-b", "img"), /expired/);
+  await assert.rejects(
+    resolveEngineImage(
+      "other",
+      "engine",
+      "session",
+      "00000000-0000-4000-a000-000000000000.png~invalid",
+    ),
+    /scope/,
+  );
+});
+test("catalog separates pilot accounts, ignores altered metadata, and selects the newest authorized package", () => {
+  const dir = mkdtempSync(join(tmpdir(), "engine-catalog-"));
+  const prior = process.env.ENGINE_POLICY_FILE;
+  try {
+    const policy = join(dir, "policy.json");
+    writeFileSync(policy, JSON.stringify({ pilotAccounts: ["alice"] }));
+    process.env.ENGINE_POLICY_FILE = policy;
+    const make = (channel: string, seq: number) => {
+      const m = {
+        version: "1." + seq,
+        platform: "linux-x64",
+        releaseSeq: seq,
+        path: "/downloads/linux-x64/1." + seq + "/client.tar.gz",
+        protocolMin: 5,
+        protocolMax: 5,
+        bytes: 100,
+        sha256: "a".repeat(64),
+        channel,
+      };
+      return {
+        ...m,
+        manifest: Buffer.from(JSON.stringify(m)).toString("base64"),
+        signature: "fixture",
+      };
+    };
+    writeFileSync(
+      join(dir, "catalog.json"),
+      JSON.stringify([
+        make("stable", 1),
+        make("pilot", 2),
+        { ...make("stable", 3), bytes: 999 },
+      ]),
+    );
+    assert.deepEqual(
+      availableReleases(dir, "alice").map((r) => r.releaseSeq),
+      [2, 1],
+    );
+    assert.deepEqual(
+      availableReleases(dir, "bob").map((r) => r.releaseSeq),
+      [1],
+    );
+  } finally {
+    if (prior === undefined) delete process.env.ENGINE_POLICY_FILE;
+    else process.env.ENGINE_POLICY_FILE = prior;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

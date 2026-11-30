@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type {
   Query,
   SDKSessionInfo,
@@ -19,7 +18,7 @@ const summary = (s: SDKSessionInfo) => ({
   cwd: s.cwd || "",
   updatedAt: s.lastModified,
 });
-type Input = { text: string; opId: string;image?:NativeImage };
+type Input = { text: string; opId: string; image?: NativeImage };
 class Messages {
   private queued: Input[] = [];
   private wake?: () => void;
@@ -47,7 +46,22 @@ class Messages {
         uuid: next.opId as SDKUserMessage["uuid"],
         session_id: sessionId,
         parent_tool_use_id: null,
-        message: {role:'user',content:next.image ? [{type:'image',source:{type:'base64',media_type:next.image.mime,data:next.image.data}},{type:'text',text:next.text || '请查看图片。'}] : next.text},
+        message: {
+          role: "user",
+          content: next.image
+            ? [
+                {
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: next.image.mime,
+                    data: next.image.data,
+                  },
+                },
+                { type: "text", text: next.text || "请查看图片。" },
+              ]
+            : next.text,
+        },
       };
     }
   }
@@ -56,11 +70,12 @@ type Live = {
   query: Query;
   messages: Messages;
   run: string;
-  ready: Promise<void>;
+  partial: Map<number, string>;
   cwd: string;
   pending: Map<string, { label: string; finish: (allow: boolean) => void }>;
 };
 export class ClaudeEngine implements EngineAdapter {
+  readonly media = new EngineMedia();
   readonly name = "claude" as const;
   private live = new Map<string, Live>();
   private forks = new Set<string>();
@@ -106,27 +121,58 @@ export class ClaudeEngine implements EngineAdapter {
     for (const r of rows.slice(start, end)) {
       if (r.type === "system") continue;
       const msg = r.message as {
-        content?: string | { type?: string; text?: string; name?: string }[];
+        content?:
+          | string
+          | {
+              type?: string;
+              text?: string;
+              name?: string;
+              source?: { type: string; data?: string };
+            }[];
       };
       const blocks =
         typeof msg?.content === "string"
           ? [{ type: "text", text: msg.content }]
           : msg?.content || [];
       for (const [i, b] of blocks.entries()) {
+        if (
+          b.type === "image" &&
+          b.source?.type === "base64" &&
+          b.source.data
+        ) {
+          const key = r.uuid + "-" + i;
+          items.push({
+            id: key,
+            role: r.type,
+            text: "",
+            image: this.media.remember(id, key, { data: b.source.data }),
+          });
+        }
         if (b.type === "text" && b.text)
           items.push({ id: r.uuid + "-" + i, role: r.type, text: b.text });
         if (b.type === "tool_use" && b.name)
           items.push({ id: r.uuid + "-" + i, role: "tool", text: b.name });
       }
     }
+    if (!cursor && live?.run)
+      for (const [index, text] of live.partial)
+        items.push({
+          id: live.run + "-partial-" + index,
+          role: "assistant",
+          text,
+        });
     return {
       session: meta
         ? summary(meta)
         : { id, title: id, cwd: live!.cwd, updatedAt: Date.now() },
       items,
       nextCursor: start ? rows[start].uuid : undefined,
+      subagents:
+        !cursor && meta
+          ? await sdk.listSubagents(id, { dir: meta.cwd }).catch(() => [])
+          : [],
       runId: live?.run || undefined,
-      canSend: !!live || this.forks.has(id),
+      canSend: live ? !live.run : this.forks.has(id),
       canStop: !!live?.run,
       canFork: !!meta,
       approvals: [...(live?.pending || [])].map(([key, a]) => ({
@@ -146,14 +192,14 @@ export class ClaudeEngine implements EngineAdapter {
     cwd: string,
     text: string,
     opId: string,
-    image?:NativeImage,
+    image?: NativeImage,
   ) {
-    const id = existing || randomUUID();
+    const id = existing || opId;
     const held = this.live.get(id);
     if (held) {
       if (held.run) throw Error("engine_busy");
       held.run = opId;
-      held.messages.put({ text, opId,image });
+      held.messages.put({ text, opId, image });
       this.changed(id, "state");
       return { sessionId: id, runId: opId };
     }
@@ -178,7 +224,7 @@ export class ClaudeEngine implements EngineAdapter {
         ...(existing ? { resume: id } : { sessionId: id }),
         permissionMode: "default",
         includePartialMessages: true,
-        canUseTool: (tool, _input, ctx) =>
+        canUseTool: (tool, input, ctx) =>
           new Promise<PermissionResult>((resolve) => {
             const finish = (allow: boolean) => {
               if (!pending.delete(ctx.toolUseID)) return;
@@ -194,7 +240,18 @@ export class ClaudeEngine implements EngineAdapter {
             const deny = () => finish(false);
             const timer = setTimeout(deny, 600000);
             timer.unref();
-            pending.set(ctx.toolUseID, { label: tool, finish });
+            const detail = [
+              input.command,
+              input.file_path,
+              input.path,
+              input.description,
+            ].find((v) => typeof v === "string");
+            pending.set(ctx.toolUseID, {
+              label: detail
+                ? tool + " · " + String(detail).slice(0, 500)
+                : tool,
+              finish,
+            });
             ctx.signal.addEventListener("abort", deny, { once: true });
             if (ctx.signal.aborted) deny();
             else this.changed(id, "approval");
@@ -206,9 +263,16 @@ export class ClaudeEngine implements EngineAdapter {
       ack = resolve;
       reject = fail;
     });
-    const live: Live = { query, messages, run: opId, cwd, pending, ready };
+    const live: Live = {
+      query,
+      messages,
+      run: opId,
+      cwd,
+      pending,
+      partial: new Map(),
+    };
     this.live.set(id, live);
-    messages.put({ text, opId,image });
+    messages.put({ text, opId, image });
     void (async () => {
       try {
         for await (const event of query) {
@@ -222,6 +286,21 @@ export class ClaudeEngine implements EngineAdapter {
             ack();
             this.changed(id, "state");
           }
+          if (event.type === "stream_event" && !event.parent_tool_use_id) {
+            const block = event.event;
+            if (
+              block.type === "content_block_delta" &&
+              block.delta.type === "text_delta"
+            )
+              live.partial.set(
+                block.index,
+                (
+                  (live.partial.get(block.index) || "") + block.delta.text
+                ).slice(-100000),
+              );
+          }
+          if (event.type === "assistant" || event.type === "result")
+            live.partial.clear();
           if (
             event.type === "assistant" ||
             event.type === "user" ||
@@ -251,6 +330,12 @@ export class ClaudeEngine implements EngineAdapter {
     await ready;
     return { sessionId: id, runId: opId };
   }
+  async confirmedMessage(session: string, op: string) {
+    const sdk = await import("@anthropic-ai/claude-agent-sdk");
+    return (await sdk.getSessionMessages(session)).some(
+      (m) => m.type === "user" && m.uuid === op,
+    );
+  }
   async decide(id: string, approval: string, allow: boolean) {
     const p = this.live.get(id)?.pending.get(approval);
     if (!p) throw Error("permission_settled");
@@ -262,6 +347,7 @@ export class ClaudeEngine implements EngineAdapter {
     await live.query.interrupt();
   }
   revoke() {
+    this.media.clear();
     for (const live of this.live.values()) {
       for (const p of live.pending.values()) p.finish(false);
       live.messages.close();
@@ -274,3 +360,4 @@ export class ClaudeEngine implements EngineAdapter {
   }
 }
 import type { NativeImage } from "./engine-images.js";
+import { EngineMedia } from "./engine-media.js";

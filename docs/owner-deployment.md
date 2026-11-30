@@ -37,3 +37,29 @@ Release 0.5.0-fribench.2 starts the background Node process through ProcessStart
 Set `ACCESS_MODE=account` and `ACCOUNT_ADMISSION=owner` to verify the existing account on the new data format. Switch admission to `all` after two-account isolation and existing-device checks pass. Account mode uses the Fribench account ID from the identity proxy. Device names and routes are private to that account. A Connector identity stays bound to one account. The browser may use a different Fribench account after explicit reauthentication.
 
 Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` with the new image, the existing device volume and the original `OWNER_SUB` after stopping the old Bridge and taking its backup. The migration preserves existing browser and Connector identities and revocations. The server uses `accounts.v2.json` and leaves the v1 files available for the release rollback. Keep one Bridge writer and retain the original `SESSION_BINDING_KEY`. To suspend wider access after launch, restore `ACCOUNT_ADMISSION=owner` on the v2 release.
+## Multi-engine pilot
+
+The current production web header is pinned to `87a2f311ed485046d30d113e322eb130470f6d14`, tagged `fribench-pre-multi-engine-20261130`. The existing Windows Codex stable package remains on its original update stream. New builds use the protocol 5 encrypted channel, the existing account admission and the registered device lease. Engine messages, project paths, provider credentials and approval decisions stay off the release catalog.
+
+Set `ENGINE_POLICY_FILE` in the Bridge environment to a readable JSON file inside the container. Enabling an entry starts with the named device or account. For example:
+
+```json
+{
+  "pilotAccounts": ["<Fribench account sub>"],
+  "pilotDevices": [],
+  "targets": {
+    "win32-x64": {"opencode":"pilot","claude":"pilot"},
+    "linux-x64": {"codex":"pilot","opencode":"pilot","claude":"pilot"}
+  }
+}
+```
+
+Absent entries default to off. The supported target names also include `darwin-arm64`, `darwin-x64`, and `linux-arm64`. Use `draining` to finish current work and approvals while rejecting new prompts. Devices poll every 30 seconds and reacquire policy after reconnect. A new binding revision separates the device's SQLite request journal and attachment handles from its previous binding. Windows Desktop operations continue using their existing handlers.
+
+Install only the tools the user wants to access. OpenCode v2 uses the local shared service and an exact matching `@opencode/cli@2.4.3`. Claude Code uses the native executable and the packaged Agent SDK with an explicit local API key. Configure an executable with `fribench-connector configure claude --bin /absolute/path/to/claude` and a credential with `fribench-connector configure claude --api-key`. On Windows, invoke the installed `runtime/node.exe build/connector/owner-cli.js` from the active version folder. On Mac use the corresponding executables under `~/Applications/Fribench Connector.app/Contents/Resources/connector`. Mac uses Keychain, Windows uses Credential Locker, and Linux stores the credential in the user's private config directory. Running terminal sessions without a Connector-owned handle open for reading or explicit forking.
+
+Build on the matching OS and architecture. Windows uses `scripts/build-owner-connector.ps1`. Linux and Mac use `sh scripts/build-posix-connector.sh /new/output /path/to/release.pub` after `npm ci` with Node 24. Set `VERSION`, `CHANNEL` and `RELEASE_SEQUENCE` for POSIX builds. Linux ships a user-level systemd service and supports `~/.local/bin/fribench-connector login --no-browser` with the printed SSH port forward. Mac installs in the user's Applications directory and registers a LaunchAgent on first open. Production DMGs require `DEVELOPER_ID_APPLICATION` and `NOTARY_PROFILE`. CI uses a disposable update key and ad hoc Mac signing.
+
+The public download page links to the original Windows package and lists authorized catalog entries by system and architecture. Keep the existing `stable.json` and binaries. Put new immutable files at `<release-directory>/<platform>/<version>/<filename>`. Publish an array in `catalog.json` with one current row per platform and channel. Each row repeats the signed manifest's platform, version, channel, releaseSeq, protocolMin, protocolMax, path, SHA-256 (`sha256`), bytes and optional publishedAt. Include the original manifest bytes in base64 (`manifest`) and its detached Minisign text (`signature`). Only replace the catalog atomically after the exact artifact passes target acceptance. Trial manifests and CI outputs are separate. The existing production deployment has no multi-engine release entries.
+
+The native-package workflow exercises both Linux architectures, both Mac architectures and the Windows installer on hosted runners. Installation with a test key establishes packaging and startup evidence. Production promotion also requires native provider execution, authorization, reconnect, update and real distribution signature checks on the target combination. Record the source commit, package hash, tool versions and results for each promoted target in the ops receipt.

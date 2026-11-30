@@ -267,26 +267,53 @@ export function EngineWorkspace({
     expectedRevision: snap?.revision,
     streamEpoch: snap?.streamEpoch,
   };
-  const [photo,setPhoto]=useState<File>();
-  const provisional=useRef<{cwd:string;sessionId?:string;draftId?:string} | null>(null);
-  useEffect(()=>{setPhoto(undefined);provisional.current=null;},[key]);
+  const [photo, setPhoto] = useState<File>();
+  const [checkedUnknown, setCheckedUnknown] = useState("");
+  const [viewing, setViewing] = useState<File>();
+  useEffect(() => setViewing(undefined), [id]);
+  const provisional = useRef<{
+    cwd: string;
+    sessionId?: string;
+    draftId?: string;
+  } | null>(null);
+  useEffect(() => {
+    setPhoto(undefined);
+    provisional.current = null;
+  }, [key]);
   const send = async () => {
     if ((!text.trim() && !photo) || unresolved) return;
     const value = text,
       previousKey = key;
-    async function message(targetSession:{sessionId?:string;draftId?:string}){
-      if(!photo)return {text:value};
-      const prepared=await prepareImageFile(photo);
-      const input=prepared.file;
-      const {handle}=await call<{handle:string}>("image.upload",{...targetSession,image:{name:input.name,mimeType:input.type,size:input.size,data:await fileToBase64(input)}});
-      return {text:value,imageHandle:handle};
+    async function message(targetSession: {
+      sessionId?: string;
+      draftId?: string;
+    }) {
+      if (!photo) return { text: value };
+      const prepared = await prepareImageFile(photo);
+      const input = prepared.file;
+      const { handle } = await call<{ handle: string }>("image.upload", {
+        ...targetSession,
+        image: {
+          name: input.name,
+          mimeType: input.type,
+          size: input.size,
+          data: await fileToBase64(input),
+        },
+      });
+      return { text: value, imageHandle: handle };
     }
     if (creating) {
-      let first=provisional.current;
-      if(!first || first.cwd!==cwd){first={cwd,...await write("create",{cwd})};provisional.current=first;}
+      let first = provisional.current;
+      if (!first || first.cwd !== cwd) {
+        first = { cwd, ...(await write("create", { cwd })) };
+        provisional.current = first;
+      }
       let result;
       if (first.draftId)
-        result = await write("send", {draftId:first.draftId,...await message({draftId:first.draftId})});
+        result = await write("send", {
+          draftId: first.draftId,
+          ...(await message({ draftId: first.draftId })),
+        });
       else {
         const fresh = await call<Snapshot>("read", {
           sessionId: first.sessionId,
@@ -295,12 +322,14 @@ export function EngineWorkspace({
           sessionId: first.sessionId,
           expectedRevision: fresh.revision,
           streamEpoch: fresh.streamEpoch,
-          ...await message({sessionId:first.sessionId}),
+          ...(await message({ sessionId: first.sessionId })),
         });
       }
       if (result.sessionId) open(result.sessionId);
-    } else await write("send", { ...target, ...await message({sessionId:id}) });
-    setPhoto(undefined);provisional.current=null;
+    } else
+      await write("send", { ...target, ...(await message({ sessionId: id })) });
+    setPhoto(undefined);
+    provisional.current = null;
     sessionStorage.removeItem(previousKey);
     setText("");
   };
@@ -343,6 +372,13 @@ export function EngineWorkspace({
                   return;
                 }
                 if (r.status === "unknown") {
+                  if (checkedUnknown !== unresolved) {
+                    setCheckedUnknown(unresolved);
+                    setError(
+                      "未能从工具历史确认这次发送。请先查看会话记录，再决定是否解除等待。",
+                    );
+                    return;
+                  }
                   await call("operation.resolve", {
                     opId: unresolved,
                     decision: "acknowledge",
@@ -355,7 +391,9 @@ export function EngineWorkspace({
               })
             }
           >
-            核对结果
+            {checkedUnknown === unresolved
+              ? "我已查看记录，解除等待"
+              : "核对结果"}
           </button>
         </div>
       )}
@@ -450,8 +488,49 @@ export function EngineWorkspace({
               ].map((m) => (
                 <article key={m.id} data-role={m.role}>
                   {m.text}
+                  {m.image && (
+                    <button
+                      onClick={() =>
+                        void act(async () => {
+                          const res = await call<{
+                            data: string;
+                            mime: string;
+                            name: string;
+                          }>("image.read", { sessionId: id, itemId: m.image });
+                          if (currentId.current === id)
+                            setViewing(
+                              new File(
+                                [
+                                  Uint8Array.from(atob(res.data), (c) =>
+                                    c.charCodeAt(0),
+                                  ),
+                                ],
+                                res.name,
+                                { type: res.mime },
+                              ),
+                            );
+                        }, false)
+                      }
+                    >
+                      查看图片
+                    </button>
+                  )}
                 </article>
               ))}
+            {!!snap?.subagents?.length && (
+              <details>
+                <summary>子 Agent · {snap.subagents.length}</summary>
+                {snap.subagents.map((s) => (
+                  <p key={s}>{s}</p>
+                ))}
+              </details>
+            )}
+            {viewing && (
+              <ImageSaveDialog
+                file={viewing}
+                onClose={() => setViewing(undefined)}
+              />
+            )}
             {snap?.approvals.map((a) => (
               <div key={a.id}>
                 {a.label}{" "}
@@ -494,8 +573,25 @@ export function EngineWorkspace({
                 void act(send);
               }}
             >
-              <label className="engine-image-input">{photo?photo.name:'添加图片'}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
-              {photo && <button type="button" aria-label="移除图片" disabled={busy} onClick={()=>setPhoto(undefined)}>×</button>}
+              <label className="engine-image-input">
+                {photo ? photo.name : "添加图片"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={busy}
+                  onChange={(e) => setPhoto(e.target.files?.[0])}
+                />
+              </label>
+              {photo && (
+                <button
+                  type="button"
+                  aria-label="移除图片"
+                  disabled={busy}
+                  onClick={() => setPhoto(undefined)}
+                >
+                  ×
+                </button>
+              )}
               <textarea
                 aria-label="消息"
                 value={text}
@@ -537,4 +633,5 @@ export function EngineWorkspace({
     </section>
   );
 }
-import {fileToBase64,prepareImageFile} from "./image-utils";
+import { fileToBase64, prepareImageFile } from "./image-utils";
+import { ImageSaveDialog } from "./image-save-dialog";

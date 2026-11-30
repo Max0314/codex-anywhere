@@ -19,6 +19,7 @@ export type EngineSession = {
   updatedAt: number;
 };
 export type EngineItem = {
+  image?: string;
   id: string;
   role: "user" | "assistant" | "tool";
   text: string;
@@ -30,6 +31,7 @@ export type EngineSnapshot = {
   nextCursor?: string;
   runId?: string;
   approvals: EngineApproval[];
+  subagents?: string[];
   canSend: boolean;
   canFork: boolean;
   canStop: boolean;

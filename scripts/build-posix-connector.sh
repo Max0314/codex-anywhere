@@ -33,6 +33,8 @@ if [ "${target#linux-}" != "$target" ]; then
     exit 0
 fi
 export MACOSX_DEPLOYMENT_TARGET=14.0
+cp "$repo/scripts/posix/uninstall-mac.sh" "$payload/uninstall.sh"
+chmod 700 "$payload/uninstall.sh"
 swiftc "$repo/scripts/posix/manager.swift" -o "$app/Contents/MacOS/FribenchConnector" -framework AppKit
 swiftc "$repo/scripts/posix/keychain.swift" -o "$payload/runtime/fribench-keychain" -framework Security
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -46,6 +48,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
+PLIST
 identity=${DEVELOPER_ID_APPLICATION:--}
 if [ "$identity" = "-" ] && [ "${TEST_BUILD:-0}" != 1 ]; then echo "Developer ID required" >&2; exit 1; fi
 ent="$out/node-entitlements.plist"

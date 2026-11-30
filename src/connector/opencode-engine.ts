@@ -14,6 +14,7 @@ const fromSession = (s: SessionInfo) => ({
 });
 const supported = "2.4.3";
 export class OpenCodeEngine implements EngineAdapter {
+  readonly media = new EngineMedia();
   readonly name = "opencode" as const;
   private connecting?: Promise<OpenCodeClient>;
   private abort?: AbortController;
@@ -134,6 +135,18 @@ export class OpenCodeEngine implements EngineAdapter {
     )) {
       if (m.type === "user")
         items.push({ id: m.id, role: "user", text: m.text });
+      if (m.type === "user")
+        for (const [i, file] of (m.files || []).entries()) {
+          if (!["image/png", "image/jpeg", "image/webp"].includes(file.mime))
+            continue;
+          const key = m.id + "-image-" + i;
+          items.push({
+            id: key,
+            role: "user",
+            text: "",
+            image: this.media.remember(id, key, { data: file.data }),
+          });
+        }
       if (m.type === "assistant")
         m.content.forEach((part, i) => {
           if (part.type === "text" || part.type === "tool")
@@ -165,7 +178,13 @@ export class OpenCodeEngine implements EngineAdapter {
       ).session.create({ location: { directory: cwd } })
     ).id;
   }
-  async send(id: string | undefined, _cwd: string, text: string, opId: string,image?:NativeImage) {
+  async send(
+    id: string | undefined,
+    _cwd: string,
+    text: string,
+    opId: string,
+    image?: NativeImage,
+  ) {
     if (!id) throw Error("session_required");
     this.active = true;
     try {
@@ -175,12 +194,27 @@ export class OpenCodeEngine implements EngineAdapter {
         sessionID: id,
         text,
         metadata: { fribenchOpId: opId },
-        files:image?[{uri:'data:'+image.mime+';base64,'+image.data,name:image.name}]:undefined,
+        files: image
+          ? [
+              {
+                uri: "data:" + image.mime + ";base64," + image.data,
+                name: image.name,
+              },
+            ]
+          : undefined,
       });
       return { sessionId: id };
     } finally {
       this.active = false;
     }
+  }
+  async confirmedMessage(session: string, op: string) {
+    const page = await (
+      await this.client()
+    ).message.list({ sessionID: session, order: "desc", limit: 100 });
+    return page.data.some(
+      (m) => m.type === "user" && m.metadata?.fribenchOpId === op,
+    );
   }
   async decide(id: string, approval: string, allow: boolean) {
     await (
@@ -192,6 +226,7 @@ export class OpenCodeEngine implements EngineAdapter {
     });
   }
   revoke() {
+    this.media.clear();
     this.abort?.abort();
     this.connecting = undefined;
   }
@@ -200,3 +235,4 @@ export class OpenCodeEngine implements EngineAdapter {
   }
 }
 import type { NativeImage } from "./engine-images.js";
+import { EngineMedia } from "./engine-media.js";
