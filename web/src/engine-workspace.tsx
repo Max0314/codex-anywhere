@@ -45,6 +45,7 @@ export function useEngineChoices(
   const [selection, setSelection] = useState<{
     scope: string;
     id: string;
+    engine?: EngineInfo["engine"];
   } | null>(null);
   const [failedScope, setFailedScope] = useState("");
   useEffect(() => {
@@ -77,6 +78,7 @@ export function useEngineChoices(
   const candidate = selection?.scope === scope ? selection.id : defaultId;
   const selected =
     choices.find((item) => item.instanceId === candidate) ||
+    (selection?.scope === scope ? choices.find((item) => item.engine === selection.engine) : undefined) ||
     (!windows ? choices.find((x) => x.instanceId === defaultId) : undefined);
   const selector =
     choices.length && (windows || choices.length > 1) ? (
@@ -84,7 +86,7 @@ export function useEngineChoices(
         编程工具
         <select
           value={selected?.instanceId || "desktop"}
-          onChange={(e) => setSelection({ scope, id: e.target.value })}
+          onChange={(e) => setSelection({ scope, id: e.target.value, engine: choices.find(item => item.instanceId === e.target.value)?.engine })}
         >
           {windows && <option value="desktop">Codex</option>}
           {choices.map((item) => (

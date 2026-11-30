@@ -38,6 +38,7 @@ export class EngineRouter {
   private queues = new Map<string, Promise<unknown>>();
   private revoked = false;
   private inFlight = 0;
+  private localScan?: { until: number; result: Promise<EngineInfo[]> };
   constructor(
     private policy: EnginePolicy,
     private device: string,
@@ -51,6 +52,7 @@ export class EngineRouter {
     );
   }
   setPolicy(policy: EnginePolicy) {
+    if (engineNames.some((engine) => this.policy.modes[engine] !== policy.modes[engine])) this.localScan = undefined;
     this.policy = policy;
     for (const [engine, adapter] of this.adapters) {
       if (policy.modes[engine] !== "off") continue;
@@ -80,6 +82,15 @@ export class EngineRouter {
   }
   private change(engine: Engine, id: string, kind: string, detail?: string) {
     if (this.revoked) return;
+    if (kind === "instance") {
+      this.refreshTools();
+      for (const [client, target] of this.selections)
+        if (target.engine === engine) this.selections.delete(client);
+      for (const key of this.clocks.keys())
+        if (key.startsWith(engine + "/")) this.clocks.delete(key);
+      this.emit({ type: "event", event: "engine.inventory.changed", payload: {} });
+      return;
+    }
     if (id === "*") {
       for (const [key, clock] of this.clocks) {
         if (key.startsWith(engine + "/")) {
@@ -131,6 +142,7 @@ export class EngineRouter {
                 ? "CLAUDE_CONFIG_DIR"
                 : "XDG_STATE_HOME"
           ] || "",
+          ...(e === "opencode" ? [this.adapters.get(e)?.nativeInstance?.() || ""] : []),
         ]),
       )
       .digest("hex")
@@ -169,35 +181,29 @@ export class EngineRouter {
     for (const a of this.adapters.values()) a.revoke();
     if (!this.inFlight) this.store.close();
   }
+  private async inventory(): Promise<EngineInfo[]> {
+    const enabled = engineNames.filter((e) => this.policy.modes[e] !== "off" && !(e === "codex" && process.platform === "win32"));
+    return Promise.all(enabled.map(async (engine) => {
+      let info;
+      try {
+        info = await this.adapter(engine).info();
+      } catch {
+        info = { installed: false, writable: false, reason: "电脑上的工具暂不可用" };
+      }
+      return { engine, instanceId: this.instance(engine), ...info, writable: info.writable && this.policy.modes[engine] === "enabled" };
+    }));
+  }
+  async localTools() {
+    if (!this.localScan || this.localScan.until <= Date.now())
+      this.localScan = { until: Date.now() + 30000, result: this.inventory() };
+    return this.localScan.result;
+  }
+  refreshTools() {
+    this.localScan = undefined;
+  }
   async handle(client: string, action: string, p: Frame) {
     if (this.revoked) throw Error("authorization_changed");
-    if (action === "engine.list") {
-      const rows: EngineInfo[] = [];
-      for (const e of engineNames) {
-        if (
-          this.policy.modes[e] === "off" ||
-          (e === "codex" && process.platform === "win32")
-        )
-          continue;
-        let info;
-        try {
-          info = await this.adapter(e).info();
-        } catch {
-          info = {
-            installed: false,
-            writable: false,
-            reason: "电脑上的工具暂不可用",
-          };
-        }
-        rows.push({
-          engine: e,
-          instanceId: this.instance(e),
-          ...info,
-          writable: info.writable && this.policy.modes[e] === "enabled",
-        });
-      }
-      return { items: rows };
-    }
+    if (action === "engine.list") return { items: await this.inventory() };
     if (!isEngine(p.engine) || p.instanceId !== this.instance(p.engine))
       throw Error("engine_target_changed");
     const e: Engine = p.engine,
@@ -283,6 +289,7 @@ export class EngineRouter {
         cursor,
         limit,
       );
+      if (instance !== this.instance(e)) throw Error("engine_target_changed");
       if (action === "engine.projects")
         return {
           items: [...new Set(page.items.map((s) => s.cwd).filter(Boolean))],
@@ -307,6 +314,7 @@ export class EngineRouter {
         watermark = clock.seq,
         revision = clock.revision;
       const snapshot = await a.read(id, cursor, limit);
+      if (instance !== this.instance(e)) throw Error("engine_target_changed");
       return {
         ...snapshot,
         nextCursor: wrapCursor(snapshot.nextCursor),
@@ -326,6 +334,8 @@ export class EngineRouter {
         if (replay) return replay;
         let dispatched = false;
         const dispatch = () => {
+          if (instance !== this.instance(e) || (a.nativeInstance && !a.nativeInstance()))
+            throw Error("engine_target_changed");
           if (this.revoked || this.policy.modes[e] === "off")
             throw Error("authorization_changed");
           if (
@@ -433,7 +443,7 @@ export class EngineRouter {
         } catch (error) {
           const failure = engineFailure(error, op);
           const uncertain = dispatched && !["session_readonly", "engine_setup_required", "engine_not_installed",
-            "engine_busy", "turn_changed", "permission_settled", "engine_version_unsupported"].includes(failure.code);
+            "engine_busy", "turn_changed", "permission_settled", "engine_version_unsupported", "engine_target_changed"].includes(failure.code);
           if (!uncertain) this.store.release(op);
           return this.store.settle(op, uncertain ? "unknown" : "failed", {
             code: failure.code, failure,

@@ -123,6 +123,13 @@ $update = Add-Action '检查更新'
 $login.BackColor = [Drawing.ColorTranslator]::FromHtml('#254e78')
 $login.ForeColor = [Drawing.Color]::White
 $update.Enabled = $false
+$choose = New-Object Windows.Forms.LinkLabel
+$choose.Text = '选择工具位置…'
+$choose.AutoSize = $true
+$choose.Visible = $false
+$layout.Controls.Add($choose)
+$toolsMenu = New-Object Windows.Forms.ContextMenuStrip
+$toolNames = @{opencode='OpenCode';claude='Claude Code';codex='Codex CLI'}
 $view = @{probe=$null; action=$null; kind=''; nextProbe=[datetime]::MinValue; install=$false; online=$false}
 function Start-WindowCommand($File,$Arguments) {
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -138,6 +145,27 @@ function Start-WindowCommand($File,$Arguments) {
     return @{process=$child; output=$child.StandardOutput.ReadToEndAsync(); errors=$child.StandardError.ReadToEndAsync()}
 }
 $settingsFile = $PSCommandPath
+$choose.Add_LinkClicked({
+    $toolsMenu.Items.Clear()
+    foreach ($tool in $view.tools) {
+        $item=$toolsMenu.Items.Add($toolNames[$tool.engine])
+        $item.Tag=[string]$tool.engine
+        $item.Add_Click({
+            param($sender,$eventArgs)
+            $dialog=New-Object Windows.Forms.OpenFileDialog
+            $dialog.Title='选择 '+$sender.Text+' 可执行文件'
+            $dialog.Filter='应用程序 (*.exe)|*.exe'
+            try {
+                if ($dialog.ShowDialog($form) -ne [Windows.Forms.DialogResult]::OK) { return }
+                $current=(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Fribench/CodexConnector/current.json') -Raw | ConvertFrom-Json).current
+                $view.kind='configure'
+                $view.action=Start-WindowCommand (Join-Path $current 'runtime/node.exe') ('"'+(Join-Path $current 'build/connector/owner-cli.js')+'" configure '+$sender.Tag+' --bin "'+$dialog.FileName+'"')
+                $detail.Text='正在读取工具位置…'
+            } finally { $dialog.Dispose() }
+        })
+    }
+    $toolsMenu.Show($choose,0,$choose.Height)
+})
 $login.Add_Click({
     $ps=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $view.kind='bind'
@@ -166,6 +194,8 @@ $timer.Add_Tick({
         $view.action=$null
         if($view.kind -eq 'bind'){
             $detail.Text=if($ok){'这台电脑已绑定，可以从手机选择。'}else{'登录未完成，请点击登录重试。'}
+        }elseif($view.kind -eq 'configure'){
+            $detail.Text=if($ok){'已保存，正在重新检测工具。'}else{'无法使用这个文件，请选择工具的可执行文件。'}
         }else{
             $detail.Text=$message
             $view.install=$ok -and $view.kind -eq 'check' -and $message.StartsWith('可更新至 ')
@@ -178,12 +208,16 @@ $timer.Add_Tick({
         $view.probe.process.Dispose()
         $view.probe=$null
         $view.online=$state -and $state.connected
-        $statusLabel.Text=if($view.online -and $state.desktopReady){'已连接 · 手机可访问'}elseif($view.online){'已登录 · 等待 Codex Desktop'}elseif($state.needsLogin){'等待登录 Fribench'}else{'正在连接 Fribench…'}
+        $installed=@($state.tools | Where-Object { $_ -and $_.installed })
+        $view.tools=@($state.tools | Where-Object { $_ -and ($_.chooseExecutable -or -not $_.installed) })
+        $choose.Visible=$view.online -and $view.tools.Count -gt 0
+        $statusLabel.Text=if($view.online -and ($state.desktopReady -or $installed.Count)){'已连接 · 手机可访问'}elseif($view.online -and $view.tools.Count){'已连接 · 等待电脑上的编程工具'}elseif($view.online){'已登录 · 等待 Codex Desktop'}elseif($state.needsLogin){'等待登录 Fribench'}else{'正在连接 Fribench…'}
         $login.Text=if($view.online){'已登录 Fribench'}else{'登录 Fribench'}
         if($state.version){$versionLabel.Text='Codex Connector   ·   '+$state.version}
         $view.nextProbe=[datetime]::UtcNow.AddSeconds(5)
     }
     $login.Enabled=-not $view.action -and -not $view.online
+    $choose.Enabled=-not $view.action
     $update.Enabled=-not $view.action -and $view.online
     if(-not $view.probe -and [datetime]::UtcNow -ge $view.nextProbe){
         # The running version can change while this window stays open.
@@ -193,4 +227,4 @@ $timer.Add_Tick({
     }
 })
 $timer.Start()
-try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }
+try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $toolsMenu.Dispose(); $form.Dispose() }

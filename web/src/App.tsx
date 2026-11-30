@@ -688,7 +688,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [refreshSessions, replayPendingRequests]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
-    if(message.type==='event' && message.event==='engine.policy.changed'){setResumeEpoch(n=>n+1);return;}
+    if(message.type==='event' && (message.event==='engine.policy.changed' || message.event==='engine.inventory.changed')){setResumeEpoch(n=>n+1);return;}
     if(message.type==='event' && message.event==='engine.event'){
       engineBus.dispatchEvent(new CustomEvent('update',{detail:message.payload}));return;
     }

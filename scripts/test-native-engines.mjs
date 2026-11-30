@@ -107,7 +107,17 @@ try {
   const snapshot = await engine.read(id, undefined, 20);
   assert.equal(snapshot.session.cwd, project);
   assert(snapshot.items.some(m => m.role === "assistant" && m.text.includes(answer)), "OpenCode reply missing after reconnect");
-  console.log("OpenCode native external session/send/reconnect/history passed");
+  const originalService = engine.nativeInstance();
+  assert(originalService, "The registered service supplied no native identity");
+  await Service.stop();
+  await Service.ensure({ version: "2.4.3", command: [process.env.OPENCODE_BIN, "serve", "--service"] });
+  await assert.rejects(engine.send(id, project, "stale target", crypto.randomUUID()), /engine_target_changed/);
+  assert.equal((await engine.info()).writable, true);
+  assert.notEqual(engine.nativeInstance(), originalService);
+  const reopened = await engine.read(id, undefined, 20);
+  assert(reopened.items.some(m => m.text.includes(answer)));
+  assert(!reopened.items.some(m => m.text.includes("stale target")));
+  console.log("OpenCode native external session/send/reconnect/history and service replacement passed");
 } finally {
   engine.revoke();
   if (await Service.discover()) await Service.stop();

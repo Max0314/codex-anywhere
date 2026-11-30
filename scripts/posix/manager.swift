@@ -36,6 +36,8 @@ final class Settings:NSObject,NSApplicationDelegate {
     let status=NSTextField(wrappingLabelWithString:"正在连接…")
     let login=NSButton(title:"登录 Fribench",target:nil,action:nil)
     let update=NSButton(title:"检查更新",target:nil,action:nil)
+    let selectTool=NSButton(title:"选择工具位置…",target:nil,action:nil)
+    var missing:[String]=[], connected=false, working=false
     var install=false
     func applicationDidFinishLaunching(_ n:Notification) {
         if Bundle.main.bundleURL.standardizedFileURL != expected.standardizedFileURL {
@@ -52,40 +54,77 @@ final class Settings:NSObject,NSApplicationDelegate {
         app.mainMenu=bar
         let title=NSTextField(labelWithString:Host.current().localizedName ?? "我的 Mac");title.font = .boldSystemFont(ofSize:20)
         login.target=self;login.action=#selector(connectFribench);update.target=self;update.action=#selector(check)
-        let buttons=NSStackView(views:[login,update]);buttons.spacing=12
+        selectTool.target=self;selectTool.action=#selector(chooseTool);selectTool.isHidden=true
+        let buttons=NSStackView(views:[login,update,selectTool]);buttons.spacing=12
         let stack=NSStackView(views:[title,status,buttons]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=16;stack.frame=NSRect(x:26,y:25,width:398,height:150)
         window.contentView!.addSubview(stack);window.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
-        do {try register();invoke(["status"])}catch {status.stringValue=error.localizedDescription}
+        do {
+            try register();invoke(["status","--display"])
+            Timer.scheduledTimer(withTimeInterval:8,repeats:true) { [weak self] _ in
+                guard let self=self, self.window.isVisible, !self.working else { return }
+                self.invoke(["status","--display"])
+            }
+        } catch {status.stringValue=error.localizedDescription}
     }
     @objc func connectFribench(){invoke(["login"])}
     @objc func uninstall() {
+        guard !working else { return }
         let alert=NSAlert()
         alert.messageText="从这台 Mac 卸载 Connector？"
         alert.informativeText="将移除应用和登录时启动的后台。设备身份、项目和编程工具会话会保留。"
         alert.addButton(withTitle:"取消");alert.addButton(withTitle:"卸载")
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        login.isEnabled=false;update.isEnabled=false;status.stringValue="正在卸载…"
+        working=true;login.isEnabled=false;update.isEnabled=false;selectTool.isEnabled=false;status.stringValue="正在卸载…"
         DispatchQueue.global().async {
             let result=run("/bin/sh",[data.appendingPathComponent("uninstall.sh").path])
             DispatchQueue.main.async {
                 if result.0 == 0 { app.terminate(nil); return }
                 self.status.stringValue=result.1.trimmingCharacters(in:.whitespacesAndNewlines)
-                self.login.isEnabled=true;self.update.isEnabled=true
+                self.working=false;self.login.isEnabled = !self.connected;self.update.isEnabled=true;self.selectTool.isEnabled=true
             }
         }
     }
     @objc func check(){invoke(install ? ["update","--install"] : ["update"])}
+    @objc func chooseTool() {
+        let menu=NSMenu()
+        let names=["claude":"Claude Code","opencode":"OpenCode","codex":"Codex CLI"]
+        for id in missing {
+            let item=menu.addItem(withTitle:names[id] ?? id,action:#selector(pickBinary(_:)),keyEquivalent:"")
+            item.target=self;item.representedObject=id
+        }
+        menu.popUp(positioning:nil,at:NSPoint(x:0,y:selectTool.bounds.height),in:selectTool)
+    }
+    @objc func pickBinary(_ item:NSMenuItem) {
+        guard let id=item.representedObject as? String else { return }
+        let panel=NSOpenPanel()
+        panel.title="选择 "+item.title+" 可执行文件"
+        panel.canChooseDirectories=false
+        guard panel.runModal() == .OK, let url=panel.url else { return }
+        invoke(["configure",id,"--bin",url.path])
+    }
     func invoke(_ args:[String]) {
-        login.isEnabled=false;update.isEnabled=false
+        guard !working else { return }; working=true
+        if args[0] != "status" { login.isEnabled=false;update.isEnabled=false;selectTool.isEnabled=false }
         DispatchQueue.global().async {
             let r=run(node,[cli]+args)
             DispatchQueue.main.async {
+                self.working=false
                 if args[0]=="status" {
                     let obj=(try? JSONSerialization.jsonObject(with:Data(r.1.utf8))) as? [String:Any]
-                    self.status.stringValue=obj?["connected"] as? Bool == true ? "已连接 · 手机可访问" : "请登录 Fribench 连接这台 Mac"
-                } else if args[0]=="login" {self.status.stringValue=r.0==0 ? "已连接 · 手机可访问" : "登录未完成，请重试"}
+                    self.connected=obj?["connected"] as? Bool == true
+                    let tools=obj?["tools"] as? [[String:Any]] ?? []
+                    self.missing=tools.filter { $0["installed"] as? Bool != true || $0["chooseExecutable"] as? Bool == true }.compactMap { $0["engine"] as? String }
+                    self.selectTool.isHidden=self.missing.isEmpty
+                    if !self.install {
+                        self.status.stringValue=self.connected ? (tools.contains { $0["installed"] as? Bool == true } ? "已连接 · 手机可访问" : "已连接 · 等待电脑上的编程工具") : (obj?["needsLogin"] as? Bool == true ? "请登录 Fribench 连接这台 Mac" : "正在连接 Fribench…")
+                    }
+                } else if args[0]=="login" || args[0]=="configure" {
+                    if r.0==0 {self.invoke(["status","--display"]);return}
+                    self.status.stringValue=args[0]=="login" ? "登录未完成，请重试" : "无法使用这个文件，请选择工具的可执行文件。"
+                }
                 else {self.status.stringValue=r.1.trimmingCharacters(in:.whitespacesAndNewlines);self.install=r.0==0 && r.1.contains("可更新至");self.update.title=self.install ? "安装更新" : "检查更新"}
-                self.login.isEnabled=true;self.update.isEnabled=true
+                self.login.title=self.connected ? "已登录 Fribench" : "登录 Fribench"
+                self.login.isEnabled = !self.connected;self.update.isEnabled=self.connected;self.selectTool.isEnabled=true
             }
         }
     }

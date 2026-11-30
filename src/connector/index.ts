@@ -188,8 +188,10 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
     const version = process.env.BRIDGE_INSTALL_VERSION || 'source';
     const desktopReady = command === 'display-status' && connectorAuthenticated
       ? (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
-    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, maintenance, version, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
+    const tools = command === 'display-status' && connectorAuthenticated && engines?.offered ? await engines.localTools() : undefined;
+    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, tools, maintenance, version, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
   }
+  if (command === 'refresh-tools') { engines?.refreshTools(); return {}; }
   if (command === 'resume') { maintenance = false; return { maintenance }; }
   if (command === 'prepare') { if (busy) throw Error('任务正在运行，请稍后更新。'); maintenance = true; return { ready: true }; }
   if (command === 'stop') { if (!maintenance || busy) throw Error('任务正在运行，请稍后更新。'); setTimeout(() => void shutdown(), 100); return { stopping: true }; }
@@ -254,7 +256,7 @@ function connect() {
         try {
           const {EngineRouter}=await import('./engine-router.js');
           if(socket!==current || generation!==policyGeneration)return;
-          engines=new EngineRouter(value,deviceId,codex,frame=>secureChannels.sendEvent(frame));
+          engines=new EngineRouter(value,deviceId,codex,frame=>frame.event==='engine.inventory.changed' ? secureChannels.broadcastEvent(frame) : secureChannels.sendEvent(frame));
         } catch { return; }
       }
       engines?.setPolicy(value);

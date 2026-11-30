@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   existsSync,
+  accessSync,
+  constants,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -69,27 +71,31 @@ async function main() {
       statSync(value).isFile()
     ) {
       const file = join(dir, "tools.json");
+      accessSync(value, constants.X_OK);
       const tools = existsSync(file)
         ? JSON.parse(readFileSync(file, "utf8"))
         : {};
       tools[engine] = value;
       writeConfig(file, tools);
+      await ownerCommand("refresh-tools").catch(() => {});
       return;
     }
     if (engine === "claude" && flag === "--api-key") {
       const key = await secretPrompt();
       if (!key) throw Error("凭据为空");
       await vault("put", "claude", key);
+      await ownerCommand("refresh-tools").catch(() => {});
       return;
     }
     if (engine === "claude" && flag === "--clear-key") {
       await vault("clear", "claude");
+      await ownerCommand("refresh-tools").catch(() => {});
       return;
     }
     throw Error("使用 --bin <绝对路径>、--api-key 或 --clear-key");
   }
   if (action === "status") {
-    console.log(JSON.stringify(await ownerCommand("display-status")));
+    console.log(JSON.stringify(await ownerCommand(engine === "--display" ? "display-status" : "status")));
     return;
   }
   if (action === "update") {

@@ -44,11 +44,13 @@ export class CodexEngine implements EngineAdapter {
   };
   async info() {
     const binary = findEngineBinary("codex");
+    if (!this.codex.child && binary) this.codex.bin = binary;
     const version = binary ? await probeEngineVersion(binary) : "";
     return {
       installed: !!binary,
       version,
       writable: version === "0.130.0",
+      chooseExecutable: version !== "0.130.0",
       reason: !binary ? "请在电脑安装 Codex CLI" : version === "0.130.0" ? undefined : "此版本可查看历史。写入已验证的 Codex CLI 版本为 0.130.0。",
     };
   }

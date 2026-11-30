@@ -11,6 +11,7 @@ export type EngineInfo = {
   installed: boolean;
   version?: string;
   writable: boolean;
+  chooseExecutable?: boolean;
   reason?: string;
 };
 export type EngineSession = {

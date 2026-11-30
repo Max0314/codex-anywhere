@@ -19,6 +19,8 @@ import type { EngineInfo, EnginePolicy } from "../src/shared/engines.js";
 
 test("two phones serialize approvals, replay after reconnect and isolate same-name sessions across engines", async t => {
   const ready = async () => ({ installed: true, writable: true });
+  let nativeId = "first-service";
+  t.mock.method(OpenCodeEngine.prototype, "nativeInstance", () => nativeId);
   t.mock.method(OpenCodeEngine.prototype, "info", ready);
   t.mock.method(ClaudeEngine.prototype, "info", ready);
   let pending = true;
@@ -63,6 +65,9 @@ test("two phones serialize approvals, replay after reconnect and isolate same-na
     assert.equal(send.mock.callCount(), 1);
     assert.equal(desktop.mock.callCount(), 0);
     assert.deepEqual(events, ["a", "b"]);
+    nativeId = "replacement-service";
+    await assert.rejects(call("a", "send", { ...target, text: "stale", opId: newOperationId() }), /engine_target_changed/);
+    assert.equal(send.mock.callCount(), 1);
   } finally { router.close(); }
 });
 

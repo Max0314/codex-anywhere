@@ -99,6 +99,7 @@ export class ClaudeEngine implements EngineAdapter {
       installed: !!binary,
       version,
       writable,
+      chooseExecutable: !compatible,
       reason: !binary
         ? "请在电脑安装 Claude Code"
         : !compatible ? (expected ? "此版本可查看历史。写入需要 Claude Code " + expected : "当前安装包仅支持查看 Claude 历史。")

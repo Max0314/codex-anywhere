@@ -686,7 +686,7 @@ export class OwnerAccess {
         response.end(
           page(
             "连接电脑",
-            `<h1>连接 ${escapeHtml(intent.label)}</h1><p>设备指纹 ${intent.idKey.slice(-12)}</p>${account}<p>确认允许此电脑接入你的 Codex。</p><button id="approve" data-intent="${intent.id}" data-account="${this.multiAccount ? this.accountKey(session.sub) : ""}">确认连接这台电脑</button>${switchAccount}<p id="status" role="status"></p><script src="/owner-connect.js"></script>`,
+            `<h1>连接 ${escapeHtml(intent.label)}</h1><p>设备指纹 ${intent.idKey.slice(-12)}</p>${account}<p>确认后，你可以用这个 Fribench 账号从手机查看和操作这台电脑上已接入的编程会话。</p><button id="approve" data-intent="${intent.id}" data-account="${this.multiAccount ? this.accountKey(session.sub) : ""}">确认连接这台电脑</button>${switchAccount}<p id="status" role="status"></p><script src="/owner-connect.js"></script>`,
           ),
         );
         return true;

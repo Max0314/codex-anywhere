@@ -70,6 +70,8 @@ The native-package workflow runs on Windows x64, Intel and Apple Silicon Macs, U
 
 Linux serializes installation with the user’s `flock` and keeps the last healthy version until the new process reports its version and install directory. The macOS LaunchAgent uses a launcher outside the application bundle. If an update is interrupted, the next background start restores the previous installation before accepting commands. Account and device records are separate from the version being replaced.
 
+If an enabled tool cannot be found, the Windows and Mac settings windows offer **选择工具位置…**. Choosing the executable refreshes local tool discovery without signing in again. OpenCode operations are scoped to the registered service’s native instance ID. Replacing that service refreshes the tool selector and invalidates old approval and send targets.
+
 Production promotion also requires target-specific login, reconnect, update and distribution-signature checks. Record the source commit, package hash, tool versions and verified scenarios in the ops receipt.
 
 Starting with the multi-engine installer, Windows registers **Fribench Codex Connector** under Settings → Apps → Installed apps. On Mac, open the app and choose **卸载 Fribench Connector…** in the application menu. On Linux run `~/.local/bin/fribench-connector uninstall`. Each entry removes the application and login startup. An active Connector task or transfer finishes before removal. Reinstallation can reuse the saved device identity. To withdraw the computer’s account authorization, use the existing device-management page. Projects and the native tools’ histories remain on the computer.
