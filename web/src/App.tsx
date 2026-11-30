@@ -592,8 +592,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     recoveryKey: `${connectionEpoch}:${resumeEpoch}` });
   const engineScope=JSON.stringify([account?.key || '',environmentId]);
   const engineBus=useMemo(()=>new EventTarget(),[]);
-  const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,connectorStatus?.platform==='win32',online,resumeEpoch);
-  const nativeEngineDevice = !!account && ['darwin','linux'].includes(connectorStatus?.platform || '');
+  const offersDesktop = connectorStatus?.platform==='win32' && connectorStatus.legacyCodex!==false;
+  const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,offersDesktop,online,resumeEpoch);
+  const nativeEngineDevice = !!account && (['darwin','linux'].includes(connectorStatus?.platform || '') || connectorStatus?.legacyCodex===false);
   const canOpenSessionOnDesktop = Boolean(online && threadId && connectorStatus?.mode === 'desktop'
     && connectorStatus.desktopTools?.includes('navigate_to_codex_page'));
 

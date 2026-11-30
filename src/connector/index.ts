@@ -24,8 +24,10 @@ import {
 import {
   MAX_FRAME_BYTES, parseFrame, safeSend,
 } from '../shared/protocol.js';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { resolveCodexExecutable } from './codex-executable.js';
 import { startOwnerControl } from './owner-control.js';
 import { controlPipe } from './owner-control.js';
 import { removeStaleSocket } from './posix-control.js';
@@ -144,7 +146,16 @@ const secureChannels = new ConnectorSecureChannels({
     if (writing) requestsInFlight++;
     try {
       const response=await handleRequest(request);
-      if(request.action==='connector.status' && response.ok && engines?.offered && response.data) return {...response,data:{...response.data,enginesV1:1}};
+      if(request.action==='connector.status' && response.ok && engines?.offered && response.data) {
+        let legacyCodex;
+        if(process.platform==='win32') {
+          const binary=await resolveCodexExecutable(codex.bin);
+          const home=process.env.CODEX_HOME || resolve(homedir(),'.codex');
+          legacyCodex=Boolean(response.data.desktopOnline || response.data.desktopInputOnline || response.data.codexOnline ||
+            (isAbsolute(binary) && existsSync(binary)) || existsSync(resolve(home,'sessions')) || existsSync(resolve(home,'state_5.sqlite')));
+        }
+        return {...response,data:{...response.data,enginesV1:1,legacyCodex}};
+      }
       return response;
     } finally { if (writing) requestsInFlight--; }
   },

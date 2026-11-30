@@ -11,6 +11,10 @@ param(
     [string]$TimestampUrl='http://timestamp.digicert.com'
 )
 $ErrorActionPreference='Stop'
+if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:[-.][A-Za-z0-9.-]+)?$') { throw 'Invalid package version' }
+$parts=@([int]$Matches[1],[int]$Matches[2],[int]$Matches[3],$ReleaseSequence)
+if ($ReleaseSequence -lt 1 -or ($parts | Where-Object { $_ -gt 65535 })) { throw 'Version exceeds Windows file-version limits' }
+$numericVersion=$parts -join '.'
 $root=Split-Path -Parent $PSScriptRoot
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if($output.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Use a build directory outside the source checkout'}
@@ -33,7 +37,7 @@ $metadata=@{version=$Version;releaseSeq=$ReleaseSequence;sourceSha=$sha;protocol
 [IO.File]::WriteAllText((Join-Path $output 'connector.nsi'),[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'connector.nsi')),[Text.UTF8Encoding]::new($true))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $output -Recurse
 Push-Location $output
-try { & $MakeNsis ('/DVERSION='+$Version) 'connector.nsi'; if($LASTEXITCODE -ne 0){throw 'NSIS compilation failed'} } finally {Pop-Location}
+try { & $MakeNsis ('/DVERSION='+$Version) ('/DNUMERIC_VERSION='+$numericVersion) 'connector.nsi'; if($LASTEXITCODE -ne 0){throw 'NSIS compilation failed'} } finally {Pop-Location}
 if($SigningCertificateThumbprint){
     if(-not $SignTool){throw 'Provide SignTool when selecting a signing certificate'}
     & $SignTool sign /sha1 $SigningCertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 (Join-Path $output 'Fribench-Codex-Connector-x64.exe')

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, macos-26, macos-15-intel]
+        runner: [windows-2025, ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -21,6 +21,16 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - name: Check core contracts
         run: node --import tsx --test test/engine-core.test.ts
+      - name: Check out the released Windows Codex baseline
+        if: matrix.runner == 'windows-2025'
+        uses: actions/checkout@v7
+        with:
+          ref: fribench-pre-multi-engine-20261130
+          path: .ci-baseline
+          persist-credentials: false
+      - name: Verify mixed browser and Connector versions
+        if: matrix.runner == 'windows-2025'
+        run: node --import tsx scripts/test-engine-compatibility.mjs .ci-baseline
       - name: Create disposable verification key
         shell: bash
         run: |
@@ -65,7 +75,12 @@ jobs:
           test ! -L "$base/pending-previous"
           test "$(sha256sum "$device")" = "$identity"
           node --import tsx scripts/test-headless-bind.mjs
+          identity=$(sha256sum "$device")
           "$HOME/.local/bin/fribench-connector" uninstall
+          test ! -e "$base"
+          test ! -e "$HOME/.local/bin/fribench-connector"
+          test ! -e "$HOME/.config/systemd/user/fribench-connector.service"
+          test "$(sha256sum "$device")" = "$identity"
       - name: Start the Mac app from its disk image and verify its background agent
         if: runner.os == 'macOS'
         shell: bash
@@ -107,6 +122,8 @@ jobs:
           sh "$agent/uninstall.sh"
           test ! -e "$app"
           test ! -e "$HOME/Library/LaunchAgents/cn.fribench.connector.plist"
+          test ! -e "$state/launch-agent.sh"
+          test "$(shasum -a 256 "$state/device.json")" = "$identity"
       - name: Build and check Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -136,6 +153,8 @@ jobs:
           $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FribenchCodexConnector'
           if (Test-Path -LiteralPath $base) { throw 'Expected a fresh runner profile' }
           $installer = Join-Path $env:RUNNER_TEMP 'package-test/Fribench-Codex-Connector-x64.exe'
+          $fileVersion = (Get-Item -LiteralPath $installer).VersionInfo
+          if ($fileVersion.FileMinorPart -ne 6 -or $fileVersion.FilePrivatePart -ne 5) { throw 'Wrong Windows file version' }
           $executable = Join-Path $base 'versions/0.6.0-fribench.1/runtime/node.exe'
           New-NetFirewallRule -DisplayName 'Fribench installer fixture' -Direction Outbound -Program $executable -Action Block | Out-Null
           $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru

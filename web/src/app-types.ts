@@ -42,6 +42,7 @@ export type SessionModelConfig = {
 export type ModelConfigDraft = Pick<SessionModelConfig, 'model' | 'reasoningEffort' | 'fastMode'>;
 export type ConnectorStatus = {
   enginesV1?: 1;
+  legacyCodex?: boolean;
   desktopInputTransport?: 'owner' | 'appTools' | 'unavailable';
   desktopTools?: string[];
   deviceId: string;

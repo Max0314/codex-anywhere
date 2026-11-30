@@ -4,14 +4,17 @@ Unicode True
 Name "Fribench Codex Connector"
 OutFile "Fribench-Codex-Connector-x64.exe"
 !ifndef VERSION
-!define VERSION "0.5.0-fribench.4"
+!define VERSION "0.6.0-fribench.1"
+!endif
+!ifndef NUMERIC_VERSION
+!define NUMERIC_VERSION "0.6.0.5"
 !endif
 InstallDir "$LOCALAPPDATA\Fribench\CodexConnector\versions\${VERSION}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "Fribench"
 SetFont "Microsoft YaHei UI" 9
-VIProductVersion "0.5.0.4"
+VIProductVersion "${NUMERIC_VERSION}"
 VIAddVersionKey /LANG=2052 "ProductName" "Fribench Codex Connector"
 VIAddVersionKey /LANG=2052 "FileDescription" "Fribench Codex Connector 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "Fribench"
@@ -20,8 +23,8 @@ VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 !define MUI_ICON "assets\connector.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "assets\welcome.bmp"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "连接电脑上的 Codex"
-!define MUI_WELCOMEPAGE_TEXT "从手机继续你的 Codex 会话。$\r$\n$\r$\n安装包内置运行环境。登录 Windows 后自动连接，更新保留设备身份。$\r$\n$\r$\n请先在这台电脑安装并登录 Codex Desktop。"
+!define MUI_WELCOMEPAGE_TITLE "连接这台电脑"
+!define MUI_WELCOMEPAGE_TEXT "从手机访问这台电脑上的编程会话。$\r$\n$\r$\n使用 Codex 时，请打开并登录 Codex Desktop。使用 OpenCode 或 Claude Code 时，请在本机安装对应工具，并按账号已开放的功能接入。$\r$\n$\r$\n登录 Windows 后自动连接。更新保留已有设备身份。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_HEADER_TEXT "正在安装 Connector"
 !define MUI_PAGE_HEADER_SUBTEXT "安装文件准备完成后，才会安全切换正在运行的版本。"
