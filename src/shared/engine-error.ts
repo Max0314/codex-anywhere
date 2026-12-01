@@ -22,6 +22,8 @@ const labels: Record<string, string> = {
   cursor_expired: "历史记录已经变化，请重新读取。",
   project_directory_required: "请填写电脑上已有项目的完整目录。",
   image_expired: "这张图片已不可用，请重新选择。",
+  image_changed: "电脑上的原图已经变化，请重新打开。",
+  image_needs_chunked_read: "请刷新网页，用新版图片查看器打开原图。",
   engine_request_failed: "电脑上的工具未能完成操作。",
 };
 export function engineFailure(error: unknown, opId?: string): EngineFailure {

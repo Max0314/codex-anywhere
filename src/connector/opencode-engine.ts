@@ -197,11 +197,15 @@ export class OpenCodeEngine implements EngineAdapter {
           if (!["image/png", "image/jpeg", "image/webp"].includes(file.mime))
             continue;
           const key = m.id + "-image-" + i;
+          const messageID = m.id;
           items.push({
             id: key,
             role: "user",
             text: "",
-            image: this.media.remember(id, key, { data: file.data }),
+            image: this.media.remember(id, key, { data: file.data }, async () => {
+              const row = await client.session.message.get({ sessionID: id, messageID });
+              return row.type === "user" ? row.files?.[i]?.data : undefined;
+            }),
           });
         }
       if (m.type === "assistant")

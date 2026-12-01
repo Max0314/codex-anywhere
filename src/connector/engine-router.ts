@@ -29,7 +29,7 @@ import { engineFailure } from "../shared/engine-error.js";
 
 type Frame = Record<string, any>;
 type Subscription = { engine: Engine; id: string; epoch: number };
-type Clock = { seq: number; revision: number; epoch: string };
+type Clock = { seq: number; revision: number; historySeq: number; epoch: string };
 export class EngineRouter {
   private readonly store: EngineStore;
   private adapters = new Map<Engine, EngineAdapter>();
@@ -75,7 +75,7 @@ export class EngineRouter {
   private clock(key: string) {
     let c = this.clocks.get(key);
     if (!c) {
-      c = { seq: 0, revision: 0, epoch: randomUUID() };
+      c = { seq: 0, revision: 0, historySeq: 0, epoch: randomUUID() };
       this.clocks.set(key, c);
     }
     return c;
@@ -109,7 +109,10 @@ export class EngineRouter {
     }
     const c = this.clock(engine + "/" + id);
     c.seq++;
-    if (kind !== "message") c.revision++;
+    if (kind !== "partial") {
+      c.historySeq = c.seq;
+      if (kind !== "message") c.revision++;
+    }
     for (const [client, s] of this.selections)
       if (s.engine === engine && s.id === id)
         this.emit({
@@ -173,7 +176,7 @@ export class EngineRouter {
     else this.selections.clear();
   }
   busy() {
-    return !!this.inFlight || [...this.adapters.values()].some((a) => a.busy());
+    return !!this.inFlight || [...this.adapters.values()].some((a) => a.busy() || a.media.hasTransfers());
   }
   close() {
     this.revoked = true;
@@ -221,6 +224,8 @@ export class EngineRouter {
         target = this.store.target(op);
       if (!target || target.engine !== e || target.instance !== instance)
         return { status: "expired" };
+      if (action === "engine.operation.read" && p.locate === true)
+        return { session: target.session, action: target.action };
       const existing = this.store.operation(op);
       if (
         existing?.status === "unknown" &&
@@ -272,6 +277,18 @@ export class EngineRouter {
         throw Error("cursor_expired");
       cursor = Buffer.from(part, "base64url").toString();
     }
+    if (action === "engine.image.close") {
+      a.media.finish(id, String(p.itemId), String(p.token));
+      return {};
+    }
+    if (action === "engine.image.read" && p.offset !== undefined) {
+      const part = await a.media.chunk(id, String(p.itemId), p.offset, p.token);
+      if (this.revoked || instance !== this.instance(e) || this.policy.modes[e] === "off") {
+        if (part.token) a.media.finish(id, String(p.itemId), part.token);
+        throw Error("engine_target_changed");
+      }
+      return part;
+    }
     if (action === "engine.image.read")
       return a.media.read(id, String(p.itemId), p.thumbnail === true);
     if (action === "engine.subagent.read" && a.subagent) {
@@ -317,10 +334,16 @@ export class EngineRouter {
       const clock = this.clock(key),
         watermark = clock.seq,
         revision = clock.revision;
+      const historyVersion = clock.epoch + "/" + clock.historySeq;
+      if (!cursor && a.partial && p.knownHistory === historyVersion) {
+        const items = a.partial(id);
+        if (items) return { partialOnly: true, items, historyVersion, revision, streamEpoch: clock.epoch, watermark };
+      }
       const snapshot = await a.read(id, cursor, limit);
       if (instance !== this.instance(e)) throw Error("engine_target_changed");
       return {
         ...snapshot,
+        historyVersion: a.partial ? historyVersion : undefined,
         nextCursor: wrapCursor(snapshot.nextCursor),
         revision,
         streamEpoch: clock.epoch,

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { clearPending, engineDraftKey, readPending, settleEngineDraft, type PendingEngineAction } from "./engine-drafts";
 import { fileToBase64, prepareImageFile } from "./image-utils";
 import { ImageSaveDialog } from "./image-save-dialog";
 import { EngineImage } from "./engine-image";
@@ -19,6 +20,7 @@ import type { BridgeRequest } from "./bridge-request-manager";
 import "./engine-workspace.css";
 
 type Snapshot = EngineSnapshot & {
+  historyVersion?: string;
   streamEpoch: string;
   revision: number;
   watermark: number;
@@ -87,11 +89,10 @@ export function EngineWorkspace({
     [snap, setSnap] = useState<Snapshot | null>(null);
   const [creating, setCreating] = useState(false),
     [cwd, setCwd] = useState("");
-  const [text, setText] = useState(""),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [unresolved, setUnresolved] = useState(""),
-    [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [, redraw] = useReducer((value: number) => value + 1, 0);
+  const activeActions = useRef(new Set<string>());
   const [listOpen, setListOpen] = useState(!id);
   const history = useRef<HTMLDivElement>(null);
   const lastView = useRef("");
@@ -114,7 +115,12 @@ export function EngineWorkspace({
     [request, info.engine, info.instanceId],
   );
   const quotaRequest: BridgeRequest = useCallback(<T,>() => call<T>("quota"), [call]);
-  const key = "bridge.engine." + JSON.stringify([scope, info.instanceId, id]);
+  const key = engineDraftKey(scope, info.instanceId, id);
+  const text = sessionStorage.getItem(key) || "";
+  const busy = activeActions.current.has(key);
+  const currentView = useRef({ key, listOpen });
+  currentView.current = { key, listOpen };
+  const sameView = () => live.current && currentView.current.key === key && currentView.current.listOpen === listOpen;
   useLayoutEffect(() => {
     const panel = history.current;
     if (!panel || !snap || snap.session.id !== id || listOpen) return;
@@ -127,19 +133,31 @@ export function EngineWorkspace({
     } else if (followLatest.current) panel.scrollTop = panel.scrollHeight;
     prependHeight.current = 0;
   }, [snap, earlier, listOpen, id, key]);
-  const pendingKey = "bridge.op." + JSON.stringify([scope, info.instanceId]);
+  const pendingKey = key + ".pending";
+  const unresolved = readPending(sessionStorage, pendingKey);
+  const legacyKey = "bridge.op." + JSON.stringify([scope, info.instanceId]);
+  const legacyOp = sessionStorage.getItem(legacyKey);
+  const recoveryKey = listOpen ? legacyKey : pendingKey;
+  const recovery = readPending(sessionStorage, recoveryKey);
+  useEffect(() => {
+    if (!online || !legacyOp) return;
+    let active = true;
+    void call<{ session?: string; action?: string }>("operation.read", { opId: legacyOp, locate: true }).then(result => {
+      if (!active || typeof result.session !== "string" || sessionStorage.getItem(legacyKey) !== legacyOp) return;
+      const slot = engineDraftKey(scope, info.instanceId, result.session) + ".pending";
+      if (sessionStorage.getItem(slot)) return;
+      sessionStorage.setItem(slot, JSON.stringify({ opId: legacyOp, action: result.action?.replace(/^engine\./, "") }));
+      sessionStorage.removeItem(legacyKey);
+      redraw();
+    }).catch(() => { /* The original operation can still be checked from the list. */ });
+    return () => { active = false; };
+  }, [online, legacyOp, legacyKey, scope, info.instanceId, call]);
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
     };
   }, []);
-  useEffect(() => {
-    setText(sessionStorage.getItem(key) || "");
-  }, [key]);
-  useEffect(() => {
-    setUnresolved(sessionStorage.getItem(pendingKey) || "");
-  }, [pendingKey]);
   useEffect(() => {
     let mounted = true;
     if (online && info.installed)
@@ -164,6 +182,8 @@ export function EngineWorkspace({
       dirty = false,
       timer: ReturnType<typeof setTimeout> | undefined;
     const epoch = ++epochSequence;
+    let previous: Snapshot | undefined;
+    let forceHistory = true;
     const load = async () => {
       if (!mounted || pending) {
         dirty = true;
@@ -172,8 +192,23 @@ export function EngineWorkspace({
       pending = true;
       dirty = false;
       try {
-        const latest = await call<Snapshot>("read", { sessionId: id });
-        if (mounted) setSnap(latest);
+        const knownHistory = forceHistory ? undefined : previous?.historyVersion;
+        forceHistory = false;
+        const page = await call<Snapshot | (Pick<Snapshot, "items" | "revision" | "watermark" | "streamEpoch" | "historyVersion"> & { partialOnly: true })>(
+          "read", { sessionId: id, knownHistory },
+        );
+        if (mounted) {
+          if ("partialOnly" in page) {
+            if (!previous || page.historyVersion !== previous.historyVersion) {
+              forceHistory = true;
+              dirty = true;
+              return;
+            }
+            previous = { ...previous, items: [...previous.items.filter(item => !item.partial), ...page.items],
+              revision: page.revision, watermark: page.watermark, streamEpoch: page.streamEpoch };
+          } else previous = page;
+          setSnap(previous);
+        }
       } catch {
         if (mounted) setError("会话同步失败，请重试。");
       } finally {
@@ -207,7 +242,7 @@ export function EngineWorkspace({
         if (mounted) setError("无法订阅此会话");
       });
     const visible = () => {
-      if (!document.hidden) schedule();
+      if (!document.hidden) { forceHistory = true; schedule(); }
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -229,15 +264,17 @@ export function EngineWorkspace({
     setCreating(false);
     setListOpen(false);
   };
-  async function write(action: string, p: Record<string, unknown>) {
+  async function write(action: string, p: Record<string, unknown>, draft?: Pick<PendingEngineAction, "submittedEdit" | "newSession">) {
+    if (!live.current) throw Error("selection_changed");
+    if (readPending(sessionStorage, pendingKey)) throw Error("请先核对这次操作。");
     const opId = newOperationId();
-    sessionStorage.setItem(pendingKey, opId);
-    setUnresolved(opId);
+    sessionStorage.setItem(pendingKey, JSON.stringify({ opId, action, ...draft, cwd: action === "create" ? p.cwd : undefined }));
+    if (live.current) redraw();
     const r = await call<Operation>(action, { ...p, opId });
     if (r.status === "unknown" || r.status === "pending")
       throw Error("发送结果待核对，请先查看会话记录。");
-    sessionStorage.removeItem(pendingKey);
-    setUnresolved("");
+    if (!clearPending(sessionStorage, pendingKey, opId)) throw Error("这次操作已经核对。");
+    if (live.current) redraw();
     if (r.status !== "accepted")
       throw Error(
         r.code === "revision_conflict"
@@ -247,17 +284,19 @@ export function EngineWorkspace({
     return r;
   }
   async function act(fn: () => Promise<void>, reload = true) {
-    if (busy || !online) return;
-    setBusy(true);
+    if (activeActions.current.has(key) || !online) return;
+    activeActions.current.add(key);
+    redraw();
     setError("");
     try {
       await fn();
     } catch (e) {
-      if (live.current) setError((e as Error).message);
+      if (sameView()) setError((e as Error).message);
     } finally {
+      activeActions.current.delete(key);
       if (live.current) {
-        setBusy(false);
-        if (reload) setRefresh((n) => n + 1);
+        redraw();
+        if (reload && sameView()) setRefresh((n) => n + 1);
       }
     }
   }
@@ -270,19 +309,15 @@ export function EngineWorkspace({
   const [checkedUnknown, setCheckedUnknown] = useState("");
   const [viewing, setViewing] = useState<File>();
   useEffect(() => setViewing(undefined), [id]);
-  const provisional = useRef<{
-    cwd: string;
-    sessionId?: string;
-    draftId?: string;
-  } | null>(null);
   useEffect(() => {
     setPhoto(undefined);
-    provisional.current = null;
   }, [key]);
   const send = async () => {
     if ((!text.trim() && !photo) || unresolved) return;
-    const value = text,
-      previousKey = key;
+    const value = text;
+    const submittedEdit = sessionStorage.getItem(key + ".edit") || "";
+    const submission = { submittedEdit, newSession: creating };
+    let destination = key;
     async function message(targetSession: {
       sessionId?: string;
       draftId?: string;
@@ -302,17 +337,18 @@ export function EngineWorkspace({
       return { text: value, imageHandle: handle };
     }
     if (creating) {
-      let first = provisional.current;
+      const saved = sessionStorage.getItem(key + ".provisional");
+      let first: { cwd: string; sessionId?: string; draftId?: string } | null = saved && JSON.parse(saved);
       if (!first || first.cwd !== cwd) {
         first = { cwd, ...(await write("create", { cwd })) };
-        provisional.current = first;
+        sessionStorage.setItem(key + ".provisional", JSON.stringify(first));
       }
       let result;
       if (first.draftId)
         result = await write("send", {
           draftId: first.draftId,
           ...(await message({ draftId: first.draftId })),
-        });
+        }, submission);
       else {
         const fresh = await call<Snapshot>("read", {
           sessionId: first.sessionId,
@@ -322,15 +358,18 @@ export function EngineWorkspace({
           expectedRevision: fresh.revision,
           streamEpoch: fresh.streamEpoch,
           ...(await message({ sessionId: first.sessionId })),
-        });
+        }, submission);
       }
-      if (result.sessionId) open(result.sessionId);
+      if (result.sessionId) {
+        destination = engineDraftKey(scope, info.instanceId, result.sessionId);
+        if (sameView()) open(result.sessionId);
+      }
     } else
-      await write("send", { ...target, ...(await message({ sessionId: id })) });
-    setPhoto(undefined);
-    provisional.current = null;
-    sessionStorage.removeItem(previousKey);
-    setText("");
+      await write("send", { ...target, ...(await message({ sessionId: id })) }, submission);
+    settleEngineDraft(sessionStorage, key, submittedEdit, destination);
+    sessionStorage.removeItem(key + ".provisional");
+    if (sameView()) setPhoto(undefined);
+    if (live.current) redraw();
   };
   const projects = new Map<string, EngineSession[]>();
   for (const session of sessions) {
@@ -368,40 +407,53 @@ export function EngineWorkspace({
       </header>
       {!online && <p role="status">正在重新连接电脑…</p>}
       {error && <p role="alert">{error}</p>}
-      {unresolved && !busy && (
+      {recovery && !busy && (
         <div role="status">
-          上次操作待核对。
+          {listOpen ? "旧版本留下了一次待核对的操作。" : "本会话上次操作待核对。"}
           <button
             onClick={() =>
               void act(async () => {
                 const r = await call<Operation>("operation.read", {
-                  opId: unresolved,
+                  opId: recovery.opId,
                 });
+                if (!sameView()) return;
                 if (r.status === "pending") {
                   setError("电脑仍在处理");
                   return;
                 }
                 if (r.status === "unknown") {
-                  if (checkedUnknown !== unresolved) {
-                    setCheckedUnknown(unresolved);
+                  if (checkedUnknown !== recovery.opId) {
+                    setCheckedUnknown(recovery.opId);
                     setError(
                       "未能从工具历史确认这次发送。请先查看会话记录，再决定是否解除等待。",
                     );
                     return;
                   }
                   await call("operation.resolve", {
-                    opId: unresolved,
+                    opId: recovery.opId,
                     decision: "acknowledge",
                   });
-                  setError("已记录核对，请查看对话后决定是否再次发送。");
+                  if (sameView()) setError("已记录核对，请查看对话后决定是否再次发送。");
                 }
-                if (r.sessionId) open(r.sessionId);
-                sessionStorage.removeItem(pendingKey);
-                setUnresolved("");
+                if (!clearPending(sessionStorage, recoveryKey, recovery.opId)) return;
+                if (r.status === "accepted" && recovery.action === "send" && recovery.submittedEdit !== undefined) {
+                  const destination = recovery.newSession && r.sessionId ? engineDraftKey(scope, info.instanceId, r.sessionId) : key;
+                  settleEngineDraft(sessionStorage, key, recovery.submittedEdit, destination);
+                  sessionStorage.removeItem(key + ".provisional");
+                  if (sameView()) setPhoto(undefined);
+                }
+                if (r.status === "accepted" && recovery.action === "create" && (r.sessionId || r.draftId)) {
+                  const project = recovery.cwd ?? cwd;
+                  setCwd(project);
+                  sessionStorage.setItem(key + ".provisional", JSON.stringify({ cwd: project, draftId: r.draftId, sessionId: r.sessionId }));
+                }
+                if (r.status === "accepted" && r.sessionId && recovery.action !== "create" && sameView()) open(r.sessionId);
+                if (r.status === "failed" || r.status === "expired") setError(engineFailureText(r.failure || { code:r.code || (r.status === "expired" ? "operation_expired" : "engine_request_failed") }));
+                redraw();
               })
             }
           >
-            {checkedUnknown === unresolved
+            {checkedUnknown === recovery.opId
               ? "我已查看记录，解除等待"
               : "核对结果"}
           </button>
@@ -411,7 +463,7 @@ export function EngineWorkspace({
       {listOpen ? (
         <div className="engine-list">
           <button
-            disabled={!info.writable || !online || busy}
+            disabled={!info.writable || !online}
             onClick={() => {
               setId("");
               setSnap(null);
@@ -463,6 +515,7 @@ export function EngineWorkspace({
                 项目目录
                 <input
                   value={cwd}
+                  disabled={busy || !!unresolved}
                   list="engine-projects"
                   onChange={(e) => setCwd(e.target.value)}
                   placeholder="输入电脑上的完整目录"
@@ -595,8 +648,9 @@ export function EngineWorkspace({
                 aria-label="消息"
                 value={text}
                 onChange={(e) => {
-                  setText(e.target.value);
                   sessionStorage.setItem(key, e.target.value);
+                  sessionStorage.setItem(key + ".edit", newOperationId());
+                  redraw();
                 }}
                 placeholder="给当前会话发送消息…"
               />

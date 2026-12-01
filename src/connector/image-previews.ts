@@ -75,9 +75,12 @@ export async function readRasterImagePreview({
 }
 
 export function makePreview(bytes: Buffer, maxDimension: number, quality: number) {
-  return sharp(bytes, { animated: false })
+  return previewTransform(maxDimension, quality, bytes).toBuffer();
+}
+
+export function previewTransform(maxDimension: number, quality: number, bytes?: Buffer) {
+  return (bytes ? sharp(bytes, { animated: false }) : sharp())
     .rotate()
     .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
-    .webp({ quality })
-    .toBuffer();
+    .webp({ quality });
 }

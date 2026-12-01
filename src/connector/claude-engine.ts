@@ -129,7 +129,7 @@ export class ClaudeEngine implements EngineAdapter {
       nextCursor: rows.length > limit ? String(offset + limit) : undefined,
     };
   }
-  private renderMessages(id: string, rows: SessionMessage[]) {
+  private renderMessages(id: string, rows: SessionMessage[], agentId?: string) {
     const items: EngineItem[] = [];
     for (const r of rows) {
       if (r.type === "system") continue;
@@ -153,12 +153,19 @@ export class ClaudeEngine implements EngineAdapter {
           b.source?.type === "base64" &&
           b.source.data
         ) {
-          const key = r.uuid + "-" + i;
+          const uuid = r.uuid;
+          const key = (agentId ? agentId + "/" : "") + uuid + "-" + i;
           items.push({
             id: key,
             role: r.type,
             text: "",
-            image: this.media.remember(id, key, { data: b.source.data }),
+            image: this.media.remember(id, key, { data: b.source.data }, async () => {
+              const sdk = await import("@anthropic-ai/claude-agent-sdk");
+              const history = agentId ? await sdk.getSubagentMessages(id, agentId) : await sdk.getSessionMessages(id);
+              const message = history.find(row => row.uuid === uuid)?.message as typeof msg | undefined;
+              const block = Array.isArray(message?.content) ? message.content[i] : undefined;
+              return block?.type === "image" ? block.source?.data : undefined;
+            }),
           });
         }
         if (b.type === "text" && b.text)
@@ -175,7 +182,14 @@ export class ClaudeEngine implements EngineAdapter {
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error("cursor_expired");
     if (!(await sdk.listSubagents(id)).includes(agentId)) throw Error("session_not_found");
     const rows = await sdk.getSubagentMessages(id, agentId, { offset, limit:limit + 1 });
-    return { items:this.renderMessages(id, rows.slice(0,limit)), nextCursor:rows.length > limit ? String(offset + limit) : undefined };
+    return { items:this.renderMessages(id, rows.slice(0,limit), agentId), nextCursor:rows.length > limit ? String(offset + limit) : undefined };
+  }
+  partial(id: string): EngineItem[] | undefined {
+    const live = this.live.get(id);
+    if (!live?.run) return undefined;
+    return Array.from(live.partial, ([index, text]) => ({
+      id: live.run + "-partial-" + index, role: "assistant", text, partial: true,
+    }));
   }
   async read(id: string, cursor: string | undefined, limit: number) {
     const sdk = await import("@anthropic-ai/claude-agent-sdk");
@@ -187,13 +201,7 @@ export class ClaudeEngine implements EngineAdapter {
     if (end < 0) throw Error("cursor_expired");
     const start = Math.max(0, end - limit);
     const items = this.renderMessages(id, rows.slice(start, end));
-    if (!cursor && live?.run)
-      for (const [index, text] of live.partial)
-        items.push({
-          id: live.run + "-partial-" + index,
-          role: "assistant",
-          text,
-        });
+    if (!cursor) items.push(...(this.partial(id) || []));
     return {
       session: meta
         ? summary(meta)
@@ -333,20 +341,21 @@ export class ClaudeEngine implements EngineAdapter {
             if (
               block.type === "content_block_delta" &&
               block.delta.type === "text_delta"
-            )
+            ) {
               live.partial.set(
                 block.index,
                 (
                   (live.partial.get(block.index) || "") + block.delta.text
                 ).slice(-100000),
               );
+              this.changed(id, "partial");
+            }
           }
           if (event.type === "assistant" || event.type === "result")
             live.partial.clear();
           if (
             event.type === "assistant" ||
-            event.type === "user" ||
-            event.type === "stream_event"
+            event.type === "user"
           )
             this.changed(id, "message");
           if (event.type === "result") {

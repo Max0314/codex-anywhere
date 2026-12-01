@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { readEngineOriginal } from "./engine-original";
 
 type Payload = { name: string; mime: string; data: string };
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
@@ -34,9 +35,8 @@ export function EngineImage({ sessionId, itemId, request, online, open }: {
   async function showOriginal() {
     setLoading(true); setError("");
     try {
-      const image = await request<Payload>("image.read", { sessionId, itemId });
-      const bytes = Uint8Array.from(atob(image.data), c => c.charCodeAt(0));
-      if (live.current) open(new File([bytes], image.name, { type: image.mime }));
+      const file = await readEngineOriginal(request, sessionId, itemId, () => live.current);
+      if (live.current) open(file);
     } catch {
       if (live.current) setError("原图暂不可用，请检查电脑上的文件。");
     } finally {

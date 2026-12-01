@@ -99,7 +99,10 @@ Object.assign(process.env, {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 });
 const { ClaudeEngine } = await import("../src/connector/claude-engine.ts");
-const engine = new ClaudeEngine(() => {});
+const streamed = [];
+const engine = new ClaudeEngine((id, kind) => {
+  if (kind === "partial") streamed.push(...(engine.partial(id) || []).map(item => item.text));
+});
 try {
   assert.equal((await engine.info()).writable, true);
   const op = crypto.randomUUID(),
@@ -108,6 +111,7 @@ try {
   for (let n = 0; n < 60 && engine.busy(); n++) await delay(500);
   const snapshot = await engine.read(op, undefined, 20);
   assert(requests > 0);
+  assert(streamed.some(text => text.includes(answer)), "Native Claude did not expose the in-flight text");
   assert(
     snapshot.items.some((item) => item.text.includes(answer)),
     "Native history missing provider reply",

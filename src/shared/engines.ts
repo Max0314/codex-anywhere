@@ -22,6 +22,7 @@ export type EngineSession = {
   state?: "running" | "completed" | "approval" | "failed" | "stopped";
 };
 export type EngineItem = {
+  partial?: true;
   image?: string;
   notice?: import("./timeline-notice.js").TimelineNotice;
   id: string;

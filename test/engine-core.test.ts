@@ -15,6 +15,9 @@ import { CodexAppServer } from "../src/connector/codex-app-server.js";
 import { OpenCodeEngine } from "../src/connector/opencode-engine.js";
 import { ClaudeEngine } from "../src/connector/claude-engine.js";
 import { engineFailure, engineFailureText } from "../src/shared/engine-error.js";
+import { readEngineOriginal } from "../web/src/engine-original.js";
+import { clearPending, engineDraftKey, readPending, settleEngineDraft } from "../web/src/engine-drafts.js";
+import sharp from "sharp";
 import type { EngineInfo, EnginePolicy } from "../src/shared/engines.js";
 
 test("two phones serialize approvals, replay after reconnect and isolate same-name sessions across engines", async t => {
@@ -68,6 +71,69 @@ test("two phones serialize approvals, replay after reconnect and isolate same-na
     nativeId = "replacement-service";
     await assert.rejects(call("a", "send", { ...target, text: "stale", opId: newOperationId() }), /engine_target_changed/);
     assert.equal(send.mock.callCount(), 1);
+  } finally { router.close(); }
+});
+
+test("late acknowledgements only settle the submitted draft and operation", () => {
+  const values = new Map<string, string>();
+  const storage = { getItem:(k:string) => values.get(k) ?? null, setItem:(k:string,v:string) => { values.set(k,v); },
+    removeItem:(k:string) => { values.delete(k); } };
+  const a = engineDraftKey("account/pc","tool","A"), b = engineDraftKey("account/pc","tool","B");
+  const draft = engineDraftKey("account/pc","tool","");
+  storage.setItem(a, "next text"); storage.setItem(a + ".edit", "edited");
+  storage.setItem(b, "B's draft");
+  settleEngineDraft(storage, a, "submitted");
+  assert.equal(storage.getItem(a), "next text");
+  assert.equal(storage.getItem(b), "B's draft");
+  storage.setItem(a + ".pending", JSON.stringify({opId:"new",action:"send"}));
+  assert.equal(clearPending(storage, a + ".pending", "old"), false);
+  assert.equal(readPending(storage, a + ".pending")?.opId, "new");
+  assert.equal(readPending(storage, b + ".pending"), undefined);
+  storage.setItem("legacy", "old");
+  assert.equal(clearPending(storage, "legacy", "old"), true);
+  settleEngineDraft(storage, a, "edited");
+  assert.equal(storage.getItem(a), null);
+  storage.setItem(draft, "follow-up after create"); storage.setItem(draft + ".edit", "second");
+  settleEngineDraft(storage, draft, "first", a);
+  assert.equal(storage.getItem(a), "follow-up after create");
+  assert.equal(storage.getItem(draft), null);
+});
+
+test("Claude streaming reuses the known transcript until saved history changes", async t => {
+  t.mock.method(ClaudeEngine.prototype, "info", async () => ({ installed: true, writable: true }));
+  const history = t.mock.method(ClaudeEngine.prototype, "read", async (id: string) => ({
+    session: { id, title: "long conversation", cwd: tmpdir(), updatedAt: 1 },
+    items: Array.from({ length: 1200 }, (_, i) => ({ id: String(i), role: "assistant" as const, text: "saved message" })),
+    canSend: false, canStop: true, canFork: false, approvals: [{id:"pending",label:"Run"}], runId: "current",
+  }));
+  let text = "";
+  t.mock.method(ClaudeEngine.prototype, "decide", async () => {});
+  t.mock.method(ClaudeEngine.prototype, "partial", () => [{ id:"current-partial-0", role:"assistant" as const, text, partial:true as const }]);
+  const router = new EngineRouter({ binding:"account", modes:{ claude:"enabled", codex:"off", opencode:"off" } },
+    "pc", new CodexAppServer(), () => {}, ":memory:");
+  try {
+    const { items } = await router.handle("phone", "engine.list", {}) as { items: EngineInfo[] };
+    const target = { engine:"claude", instanceId:items[0].instanceId, sessionId:"long" };
+    const read = (extras = {}) => router.handle("phone","engine.read",{ ...target, ...extras }) as Promise<Record<string, any>>;
+    const snapshot = await read();
+    for (let i = 0; i < 50; i++) {
+      text += "x";
+      const partial = await read({ knownHistory: snapshot.historyVersion });
+      assert.equal(partial.partialOnly, true);
+      assert.equal(partial.items.length, 1);
+      assert.equal(partial.items[0].text, text);
+    }
+    assert.equal(history.mock.callCount(), 1);
+    const other = await read({ sessionId:"other", knownHistory:snapshot.historyVersion });
+    assert.equal(other.partialOnly, undefined);
+    assert.equal((await read()).items.length, 1200, "reconnect without a base gets authoritative history");
+    assert.equal(history.mock.callCount(), 3);
+    const result = await router.handle("phone", "engine.decide", { ...target, allow:false, approvalId:"pending",
+      opId:newOperationId(), expectedRevision:snapshot.revision, streamEpoch:snapshot.streamEpoch }) as {status:string};
+    assert.equal(result.status,"accepted");
+    const afterDecision = await read({ knownHistory:snapshot.historyVersion });
+    assert.equal(afterDecision.partialOnly, undefined);
+    assert.notEqual(afterDecision.historyVersion, snapshot.historyVersion);
   } finally { router.close(); }
 });
 
@@ -180,6 +246,49 @@ test("image previews reject another session and outgoing image handles reject an
     /scope/,
   );
 });
+test("large inline and file images provide small previews and replayable original chunks", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "engine-original-"));
+  const media = new EngineMedia();
+  try {
+    const png = await sharp(randomBytes(1800 * 1800 * 3), { raw:{ width:1800, height:1800, channels:3 } }).png().toBuffer();
+    assert(png.length > 8 * 1024 * 1024);
+    const path = join(dir, "原图.png");
+    writeFileSync(path, png);
+    const base64 = png.toString("base64");
+    let reloads = 0;
+    media.remember("s", "inline", { data:base64 }, async () => { reloads++; return base64; });
+    for (let i = 0; i < 3; i++) media.remember("other", String(i), { data:base64 }, async () => base64);
+    media.remember("s", "file", { path });
+    for (const itemId of ["inline","file"]) {
+      const preview = await media.read("s", itemId, true);
+      assert.equal(preview.mime, "image/webp");
+      assert.equal((await sharp(Buffer.from(preview.data, "base64")).metadata()).width, 320);
+      let requests = 0;
+      const file = await readEngineOriginal(async <T>(action: string, p: Record<string, unknown>) => {
+        assert.equal(p.sessionId, "s");
+        assert.equal(p.itemId, itemId);
+        if (action === "image.close") { media.finish("s", itemId, String(p.token)); return {} as T; }
+        const chunk = await media.chunk("s", itemId, Number(p.offset), p.token as string | undefined);
+        if (++requests === 2) {
+          assert.equal(media.hasTransfers(), true);
+          assert.deepEqual(await media.chunk("s", itemId, chunk.offset, chunk.token), chunk);
+          await assert.rejects(media.chunk("other", itemId, chunk.offset, chunk.token), /expired/);
+        }
+        assert(chunk.data.length <= 512 * 1024);
+        return chunk as T;
+      }, "s", itemId, () => true);
+      assert(requests > 20);
+      assert.equal(file.type, "image/png");
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
+      assert.equal(media.hasTransfers(), false);
+    }
+    assert(reloads > 0, "evicted inline data is read from the original session");
+    const ticket = await media.chunk("s", "file", 0);
+    writeFileSync(path, png.subarray(0, 1024));
+    await assert.rejects(media.chunk("s", "file", ticket.nextOffset, ticket.token), /image_changed/);
+  } finally { media.clear(); rmSync(dir, { recursive:true, force:true }); }
+});
+
 test("catalog separates pilot accounts, ignores altered metadata, and selects the newest authorized package", () => {
   const dir = mkdtempSync(join(tmpdir(), "engine-catalog-"));
   const prior = process.env.ENGINE_POLICY_FILE;

@@ -124,17 +124,19 @@ const secureChannels = new ConnectorSecureChannels({
   send: (frame) => safeSend(socket, frame),
   handleRequest: async request => {
     const writing = changesConnectorState(request.action) || engineWriteActions.has(request.action);
-    if (maintenance && writing) {
+    const imageChunk = request.action === 'engine.image.read' && request.payload?.offset !== undefined;
+    if (maintenance && (writing || imageChunk)) {
       return { type: 'response', clientId: request.clientId, requestId: request.requestId, ok: false, error: 'connector_update_waiting' };
     }
     if (request.action.startsWith('engine.')) {
       const base = {type:'response',clientId:request.clientId,requestId:request.requestId};
       if (!engines || !connectorAuthenticated || Date.now()-policyTime>60000) return {...base,ok:false,error:'engine_unavailable'};
+      if (imageChunk) requestsInFlight++;
       try {return {...base,ok:true,data:await engines.handle(String(request.clientId),request.action,request.payload || {})};}
       catch (error) {
         const failure = engineFailure(error, typeof request.payload?.opId === 'string' ? request.payload.opId : undefined);
         return {...base,ok:false,error:failure.code,failure};
-      }
+      } finally { if (imageChunk) requestsInFlight--; }
     }
     if (ownerMode && process.platform !== 'win32' && request.action !== 'connector.status' && !request.action.startsWith('file.')) {
       return {type:'response',clientId:request.clientId,requestId:request.requestId,ok:false,error:'engine_selection_required'};

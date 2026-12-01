@@ -91,13 +91,14 @@ export async function probeEngineVersion(binary: string) {
 export type Page<T> = { items: T[]; nextCursor?: string };
 export type Change = (
   sessionId: string,
-  kind: "message" | "state" | "approval" | "error" | "instance",
+  kind: "partial" | "message" | "state" | "approval" | "error" | "instance",
   detail?: string,
 ) => void;
 export interface EngineAdapter {
   media: import("./engine-media.js").EngineMedia;
   readonly name: Engine;
   nativeInstance?(): string;
+  partial?(id: string): import("../shared/engines.js").EngineItem[] | undefined;
   info(): Promise<Omit<EngineInfo, "instanceId" | "engine">>;
   sessions(
     cwd: string | undefined,
