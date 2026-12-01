@@ -1,45 +1,40 @@
-import { useCallback, useEffect, useState, type SetStateAction } from 'react';
-import type { PendingAttachment } from './app-types';
-import { prepareAttachment } from './file-upload';
+import { useCallback, useState, type SetStateAction } from 'react';
+import { MAX_UPLOAD_BYTES } from '../../src/shared/file-upload';
+import { isUploadImage } from './image-utils';
+import { t } from './i18n';
 
-function discardAttachment(attachment: PendingAttachment) {
-  if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
-}
+export const MAX_ATTACHMENTS = 5;
+export type DraftAttachment = { id: string; file: File };
+type Draft = { items: DraftAttachment[]; error: string };
 
-/** Only the latest selection may publish a result or an error. */
-export function createAttachmentPreparation(
-  prepare = prepareAttachment,
-  discard = discardAttachment,
-) {
-  let generation = 0;
-  return {
-    invalidate() { generation++; },
-    async choose(file: File | undefined, apply: (value: PendingAttachment) => void,
-      onError: (error: unknown) => void, isCurrent = () => true) {
-      if (!file) return;
-      const version = ++generation;
-      const current = () => version === generation && isCurrent();
-      try {
-        const result = await prepare(file);
-        if (current()) apply(result);
-        else discard(result);
-      } catch (error) {
-        if (current()) onError(error);
-      }
-    },
-  };
+export function appendAttachments(items: DraftAttachment[], choices: DraftAttachment[]): Draft {
+  const next = [...items];
+  const errors: string[] = [];
+  for (const choice of choices) {
+    if (next.length >= MAX_ATTACHMENTS) {
+      errors.push(t('每条消息最多 5 个附件，其余未添加。', 'Up to 5 attachments per message. The remaining files were skipped.'));
+      break;
+    }
+    if (!isUploadImage(choice.file) && choice.file.size > MAX_UPLOAD_BYTES) {
+      errors.push(t(`${choice.file.name} 超过 100 MiB。`, `${choice.file.name} exceeds 100 MiB.`));
+      continue;
+    }
+    next.push(choice);
+  }
+  return { items: next, error: errors.join(' ') };
 }
 
 export function useAttachmentDraft() {
-  const [attachment, setValue] = useState<PendingAttachment | null>(null);
-  const [preparation] = useState(createAttachmentPreparation);
-  const setAttachment = useCallback((value: SetStateAction<PendingAttachment | null>) => {
-    preparation.invalidate();
-    setValue(value);
-  }, [preparation]);
-  const choose = useCallback((file: File | undefined, onError: (error: unknown) => void, isCurrent?: () => boolean) =>
-    preparation.choose(file, setValue, onError, isCurrent), [preparation]);
-  useEffect(() => () => preparation.invalidate(), [preparation]);
-  useEffect(() => () => { if (attachment) discardAttachment(attachment); }, [attachment]);
-  return { attachment, setAttachment, choose, invalidate: preparation.invalidate };
+  const [draft, setDraft] = useState<Draft>({ items: [], error: '' });
+  const setItems = useCallback((value: SetStateAction<DraftAttachment[]>) => {
+    setDraft(current => ({ items: typeof value === 'function' ? value(current.items) : value, error: '' }));
+  }, []);
+  const add = useCallback((files: File[]) => {
+    if (!files.length) return;
+    const choices = files.map(file => ({ id: crypto.randomUUID(), file }));
+    setDraft(current => appendAttachments(current.items, choices));
+  }, []);
+  const remove = useCallback((id: string) => setItems(items => items.filter(item => item.id !== id)), [setItems]);
+  const setError = useCallback((error: string) => setDraft(current => ({ ...current, error })), []);
+  return { ...draft, setItems, add, remove, setError };
 }

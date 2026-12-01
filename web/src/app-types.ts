@@ -124,7 +124,7 @@ export type HistoryPage = {
   contextUsage?: ContextUsage;
 };
 export type TurnStartResult = { threadId: string; delivery?: 'desktop' | 'appServer' };
-export type PendingAttachment = { file: File; kind: 'image' | 'file'; transferPreview?: File; previewUrl: string };
+export type PendingAttachment = { file: File; kind: 'image' | 'file'; transferPreview?: File };
 export type DownloadedImage = { path: string; mimeType: string; size: number; data: string };
 export type VisualizationDocument = { name: string; size: number; content?: string };
 export type TextPreviewDocument = {

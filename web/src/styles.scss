@@ -1369,6 +1369,15 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
 .image-preview img { width: 48px; height: 48px; flex: 0 0 auto; border-radius: 9px; object-fit: cover; background: var(--c-090d14, #090d14); }
 .attachment-file-icon { display: grid; place-items: center; width: 48px; height: 48px; flex: 0 0 auto; border-radius: 9px; background: var(--c-202a3b, #202a3b); color: var(--c-aeb9c9, #aeb9c9); font-size: 28px; }
 .image-preview-details { width: 0; min-width: 0; flex: 1 1 0; }
+.attachment-tray {
+  width: 100%; min-width: 0; max-width: $content-width; margin: 0 auto 6px;
+  > small, .attachment-transfer > small { font-size: 11px; color: var(--c-aeb9c9, #aeb9c9); }
+  ul { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 0; padding: 0 0 2px; list-style: none; }
+  .image-preview { flex: 0 0 min(190px, 70%); margin: 0; gap: 6px; padding: 4px 5px; }
+  .image-preview img, .attachment-file-icon { width: 32px; height: 32px; }
+  .image-preview button { flex: none; width: 36px; height: 36px; }
+  .attachment-transfer, .new-session-error { margin: 4px 0 0; overflow-wrap: anywhere; }
+}
 .image-preview strong, .image-preview small { display: block; @include truncate; }
 .image-preview strong { color: var(--c-dbe4f3, #dbe4f3); font-size: 12px; }
 .image-preview small { margin-top: 3px; color: var(--c-738198, #738198); font-size: 10px; }

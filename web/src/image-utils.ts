@@ -12,14 +12,14 @@ export type UploadedImage = {
   hasPreview?: boolean;
 };
 
-export function getClipboardImage(clipboard: DataTransfer): File | undefined {
-  // Read the user-triggered paste event; no clipboard permission is needed.
-  for (const item of Array.from(clipboard.items)) {
-    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
-    const file = item.getAsFile();
-    if (file) return file;
-  }
-  return Array.from(clipboard.files).find((file) => file.type.startsWith('image/'));
+export function isUploadImage(file: File) {
+  return ACCEPTED_IMAGE_TYPES.has(file.type);
+}
+
+export function clipboardFiles(clipboard: DataTransfer): File[] {
+  if (clipboard.files.length) return Array.from(clipboard.files);
+  return Array.from(clipboard.items, item => item.kind === 'file' ? item.getAsFile() : null)
+    .filter((file): file is File => file !== null);
 }
 
 export function isValidImagePayload(mimeType: string, data: string) {

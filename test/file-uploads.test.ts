@@ -25,7 +25,7 @@ test('Web chunks preserve arbitrary binary bytes beyond a secure frame and produ
   const prepared = await prepareAttachment(file);
   assert.equal(prepared.kind, 'file');
   assert.equal(prepared.file, file);
-  assert.equal(prepared.previewUrl, '');
+  assert.equal(prepared.transferPreview, undefined);
   const progress: number[] = [];
   let chunks = 0;
   const result = await uploadFile(file, async <T>(action: string, payload: Record<string, unknown>): Promise<T> => {
