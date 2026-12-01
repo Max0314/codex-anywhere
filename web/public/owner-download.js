@@ -33,7 +33,10 @@ document
 
 const platforms = document.getElementById('platform');
 const results = document.getElementById('platform-results');
-const mobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
+const mac = /Mac/i.test(navigator.platform);
+const linux = /Linux/i.test(navigator.platform);
+const mobile = /iPhone|iPad|Android/i.test(navigator.userAgent) || (mac && navigator.maxTouchPoints > 1);
+let manuallySelected = false;
 let releases = [];
 let needsLogin = false;
 let failed = false;
@@ -43,6 +46,7 @@ function renderPlatform() {
   document.getElementById('windows-stable').style.display = windows ? '' : 'none';
   document.getElementById('windows-help').hidden = !windows;
   results.replaceChildren();
+  if (!target) return;
   const rows = releases.filter(row => row.platform === target);
   for (const row of rows) {
     const card = document.createElement('div');
@@ -85,13 +89,28 @@ function renderPlatform() {
 }
 document.getElementById('platform-picker').hidden = false;
 document.getElementById('phone-tip').hidden = !mobile;
-if (!mobile && /Mac/i.test(navigator.platform)) platforms.value = 'darwin-arm64';
-if (!mobile && /Linux/i.test(navigator.platform)) platforms.value = 'linux-x64';
+if (mobile || mac || linux) {
+  const prompt = new Option(mobile ? '选择要连接的电脑' : mac ? '选择 Mac 芯片（见「关于本机」）' : '选择 Ubuntu 处理器架构', '');
+  prompt.disabled = true;
+  platforms.prepend(prompt);
+  platforms.value = '';
+  // Safari can report MacIntel even on Apple Silicon. Only select an architecture the browser confirms.
+  if (!mobile && navigator.userAgentData?.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness']).then(({ architecture, bitness }) => {
+      if (manuallySelected || bitness !== '64' || !['arm', 'x86'].includes(architecture)) return;
+      platforms.value = (mac ? 'darwin-' : 'linux-') + (architecture === 'arm' ? 'arm64' : 'x64');
+      renderPlatform();
+    }).catch(() => {});
+  }
+}
 document.getElementById('copy-url').addEventListener('click', async event => {
   try { await navigator.clipboard.writeText(location.origin + '/download'); event.target.textContent = '已复制'; }
   catch { event.target.textContent = location.origin + '/download'; }
 });
-platforms.addEventListener('change', renderPlatform);
+platforms.addEventListener('change', () => {
+  manuallySelected = true;
+  renderPlatform();
+});
 fetch('/api/releases/catalog', { cache: 'no-store' }).then(async response => {
   if (response.status === 401) needsLogin = true;
   else if (response.ok) releases = (await response.json()).items;
