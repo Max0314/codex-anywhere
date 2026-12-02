@@ -1,7 +1,17 @@
 const DETAIL_LIMIT = 140;
+const COMMAND_LIMIT = 4_096;
+const PATH_LIMIT = 2_048;
 
 type ActivityValue = Record<string, any>;
-export type RunStep = { id: string; detail: string; status: 'running' | 'completed' | 'failed' | 'stopped'; at?: number };
+type StepActivity =
+  | { kind: 'command'; command: string }
+  | { kind: 'image'; path: string }
+  | { kind: 'agent'; action: string; names: string[]; count: number }
+  | { kind: 'files'; paths: string[] };
+export type RunStep = {
+  id: string; detail: string; status: 'running' | 'completed' | 'failed' | 'stopped';
+  at?: number; activity?: StepActivity;
+};
 export const MAX_RUN_STEPS = 60;
 
 export function runStep(value: ActivityValue, completed: boolean, at?: number): RunStep | undefined {
@@ -10,21 +20,26 @@ export function runStep(value: ActivityValue, completed: boolean, at?: number): 
   if (!detail) return undefined;
   const code = numericValue(item.exitCode, item.exit_code, value.exitCode, value.exit_code);
   const outcome = String(item.status?.type || item.status || value.status || '');
-  const failed = (code != null && code !== 0) || /fail|error|declin|reject/i.test(outcome) || item.success === false;
+  const failed = (code != null && code !== 0) || /fail|error|declin|reject/i.test(outcome) || item.success === false
+    || value.success === false;
   const stopped = /abort|cancel|interrupt/i.test(outcome);
+  const activity = stepActivity(value, item);
   return {
     id: String(item.id || item.call_id || item.callId || value.call_id || `${at || ''}:${detail.split(' · ')[0]}`).slice(0, 160),
     detail,
     status: stopped ? 'stopped' : failed ? 'failed' : completed ? 'completed' : 'running',
     ...(at && Number.isFinite(at) ? { at } : {}),
+    ...(activity ? { activity } : {}),
   };
 }
 
 export function mergeRunSteps(current: RunStep[], incoming: RunStep[]) {
   const items = new Map(current.map(step => [step.id, step]));
   for (const step of incoming) {
-    if (step.status === 'running' && items.has(step.id) && items.get(step.id)?.status !== 'running') continue;
-    items.set(step.id, step);
+    const previous = items.get(step.id);
+    const latest = previous && previous.status !== 'running' && step.status === 'running' ? previous : step;
+    const activity = latest.activity || previous?.activity || step.activity;
+    items.set(step.id, activity && !latest.activity ? { ...latest, activity } : latest);
   }
   return [...items.values()].slice(-MAX_RUN_STEPS);
 }
@@ -34,9 +49,61 @@ export function normalizeRunSteps(value: unknown): RunStep[] {
   return value.slice(-MAX_RUN_STEPS).flatMap(entry => {
     if (!entry || typeof entry.id !== 'string' || !entry.id || typeof entry.detail !== 'string' ||
       !['running', 'completed', 'failed', 'stopped'].includes(entry.status)) return [];
+    const activity = normalizeStepActivity(entry.activity);
     return [{ id: entry.id.slice(0, 160), detail: entry.detail.slice(0, DETAIL_LIMIT), status: entry.status,
-      ...(typeof entry.at === 'number' && Number.isFinite(entry.at) ? { at: entry.at } : {}) }];
+      ...(typeof entry.at === 'number' && Number.isFinite(entry.at) ? { at: entry.at } : {}),
+      ...(activity ? { activity } : {}) }];
   });
+}
+
+function stepActivity(outer: ActivityValue, item: ActivityValue): StepActivity | undefined {
+  const type = String(item.type || outer.type || '');
+  const name = String(item.name || item.toolName || outer.name || outer.toolName || '');
+  const input = String(item.input || item.arguments || outer.input || outer.arguments || '');
+  if (/command.?execution|exec_command_(?:begin|end)/i.test(type) || name === 'exec_command') {
+    const command = commandText(item.command, outer.command, item.parsed_cmd, outer.parsed_cmd)
+      || extractedString(input, 'cmd');
+    return normalizeStepActivity({ kind: 'command', command });
+  }
+  if (/view.?image|image.?view/i.test(type + name)) {
+    return normalizeStepActivity({ kind: 'image', path: firstText(item.path, outer.path, extractedString(input, 'path')) });
+  }
+  if (/collab.?agent|sub.?agent|spawn.?agent/i.test(type + name)) {
+    const receivers = item.receiverAgents || item.receiver_agents || [];
+    const ids = item.receiverThreadIds || item.receiver_thread_ids || [];
+    const names = Array.isArray(receivers) ? receivers.map(agent => firstText(agent?.nickname, agent?.agentNickname,
+      agent?.agent_nickname, agent?.name, agent?.role)) : [];
+    names.push(firstText(item.agentName, item.agentNickname, item.agent_nickname, item.receiver_agent_nickname,
+      item.new_agent_nickname, outer.agentName));
+    const action = firstText(item.tool, outer.tool, type.replace(/^collab_agent_|_(?:begin|end)$/g, ''), name);
+    return normalizeStepActivity({ kind: 'agent', action, names, count: Array.isArray(ids) ? ids.length : 0 });
+  }
+  if (/patch_apply|file.?change/i.test(type) || /apply.?patch/i.test(name)) {
+    return normalizeStepActivity({ kind: 'files', paths: patchPaths(input, item.changes || outer.changes) });
+  }
+}
+
+function normalizeStepActivity(value: unknown): StepActivity | undefined {
+  if (!value || typeof value !== 'object') return;
+  const item = value as ActivityValue;
+  if (item.kind === 'command' && typeof item.command === 'string' && item.command.trim()) {
+    const command = item.command.replace(/\0/g, '').trim();
+    if (command) return { kind: 'command', command: command.length > COMMAND_LIMIT ? command.slice(0, COMMAND_LIMIT - 1) + '…' : command };
+  }
+  if (item.kind === 'image' && typeof item.path === 'string' && item.path.trim() &&
+    item.path.length <= PATH_LIMIT && !/[\x00-\x1f]/.test(item.path)) {
+    return { kind: 'image', path: item.path };
+  }
+  if (item.kind === 'agent') {
+    const action = firstText(item.action).slice(0, 80);
+    const names = Array.isArray(item.names) ? [...new Set(item.names.map(name => firstText(name).slice(0, 120)).filter(Boolean))].slice(0, 12) : [];
+    const count = Number.isSafeInteger(item.count) && item.count > 0 ? item.count : names.length;
+    if (action || names.length || count) return { kind: 'agent', action, names, count };
+  }
+  if (item.kind === 'files' && Array.isArray(item.paths)) {
+    const paths = item.paths.filter(path => typeof path === 'string' && path && path.length <= 512).slice(0, 12);
+    if (paths.length) return { kind: 'files', paths };
+  }
 }
 
 export function summarizeToolActivity(value: ActivityValue) {
@@ -58,7 +125,9 @@ export function summarizeToolActivity(value: ActivityValue) {
   if (/image.?generation/i.test(type) || /image.?gen/i.test(name)) {
     return joinDetail(toolLabel(name || 'image_generation'));
   }
-  if (/view.?image|image.?view/i.test(type + name)) return 'view_image';
+  if (/view.?image|image.?view/i.test(type + name)) {
+    return joinDetail('view_image', basename(firstText(item.path, outer.path, extractedString(input, 'path'))));
+  }
   if (/collab.?agent|sub.?agent|spawn.?agent/i.test(type + name)) {
     return joinDetail('subagent', toolLabel(firstText(item.agentName, item.tool, outer.agentName, name)));
   }
@@ -86,14 +155,18 @@ export function summarizeToolActivity(value: ActivityValue) {
   return '';
 }
 
-function patchDetail(input: string, changes?: unknown) {
-  const paths = [...String(input || '').matchAll(/^\*{3} (?:Update|Add|Delete) File:\s*(.+)$/gm)]
-    .map((match) => basename(match[1].trim()))
-    .filter(Boolean);
+function patchPaths(input: string, changes?: unknown) {
+  const paths = [...String(input || '').matchAll(/^\*{3} (?:Update|Add|Delete) File:\s*(.+)$/gm)].map(match => match[1].trim());
   if (!paths.length && changes && typeof changes === 'object') {
-    paths.push(...Object.keys(changes as Record<string, unknown>).map(basename).filter(Boolean));
+    paths.push(...(Array.isArray(changes)
+      ? changes.map(change => firstText(change?.path, change?.filePath, change?.file_path)).filter(Boolean)
+      : Object.keys(changes)));
   }
-  const unique = [...new Set(paths)];
+  return [...new Set(paths)];
+}
+
+function patchDetail(input: string, changes?: unknown) {
+  const unique = [...new Set(patchPaths(input, changes).map(basename).filter(Boolean))];
   const visible = unique.slice(0, 2).join(', ');
   const remainder = unique.length > 2 ? ` +${unique.length - 2}` : '';
   return joinDetail('apply_patch', `${visible}${remainder}`);

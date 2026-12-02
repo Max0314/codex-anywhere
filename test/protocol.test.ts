@@ -2379,7 +2379,8 @@ test('history mapping keeps user-visible messages and summarizes internal tools'
   assert.equal(turns[0].items[1].text, 'visible update');
   assert.deepEqual(turns[0].items[2].notice, {
     kind: 'toolSummary', total: 1, commands: 1,
-    steps: [{ id: 'cmd-1', detail: 'command · npm test · exit 2', status: 'failed' }],
+    steps: [{ id: 'cmd-1', detail: 'command · npm test · exit 2', status: 'failed',
+      activity: { kind: 'command', command: 'npm test private-argument' } }],
   });
   assert.equal(turns[0].items[3].text, 'world');
 });
@@ -2476,7 +2477,7 @@ test('a stop requested while a turn is starting interrupts it once its id arrive
     && params.threadId === 'thread-1' && params.turnId === 'turn-1'), true);
 });
 
-test('live tool activity forwards a bounded useful summary without raw arguments or output', () => {
+test('live tool activity exposes the recorded command while omitting tool output', () => {
   const { step, ...activity } = internals.summarizeItem({
     id: 'command-1', type: 'commandExecution', name: 'exec', command: 'private command',
     path: 'C:\\private', aggregatedOutput: 'private output', status: 'completed',
@@ -2484,6 +2485,7 @@ test('live tool activity forwards a bounded useful summary without raw arguments
   assert.deepEqual(activity, { type: 'commandExecution', status: 'completed', detail: 'command' });
   assert.deepEqual({ ...step, at: typeof step?.at }, {
     id: 'command-1', detail: 'command', status: 'completed', at: 'number',
+    activity: { kind: 'command', command: 'private command' },
   });
   const summary = summarizeToolActivity({
     type: 'custom_tool_call', name: 'exec', input: String.raw`const r = await tools.exec_command({ cmd: "git status; npm run check; echo secret-token" });`,
@@ -2494,6 +2496,31 @@ test('live tool activity forwards a bounded useful summary without raw arguments
     type: 'custom_tool_call', name: 'exec',
     input: 'const patch = `*** Begin Patch\n*** Update File: D:\\project\\src\\app.ts\n*** End Patch`; await tools.apply_patch(patch);',
   }), 'apply_patch · app.ts');
+});
+
+test('native rollout activity preserves commands, image paths and agent names through history mapping', () => {
+  const path = 'D:/workspace/captures/status.png';
+  const command = 'git diff -- src/app.ts';
+  const event = (type, item) => ({ type: 'event_msg', payload: { type, item } });
+  const items = rolloutInternals.mapRolloutRows([
+    { type: 'event_msg', payload: { type: 'task_started', turn_id: 'run-1' } },
+    event('item_started', { type: 'CommandExecution', id: 'command-1',
+      command: ['pwsh', '-NoProfile', '-Command', command] }),
+    event('item_completed', { type: 'CommandExecution', id: 'command-1',
+      status: 'failed', exit_code: 1, aggregated_output: 'private tool output' }),
+    event('item_completed', { type: 'ImageView', id: 'image-1', path }),
+    event('item_completed', { type: 'CollabAgentToolCall', id: 'agent-1', tool: 'spawn_agent',
+      receiver_agents: [{ nickname: 'Layout' }], receiver_thread_ids: ['internal-id'] }),
+    { type: 'event_msg', payload: { type: 'agent_message', phase: 'final_answer', message: 'Done' } },
+  ]);
+  const displayed = historyItems([{ id: 'run-1', items }]).find(item => item.notice?.kind === 'toolSummary')?.notice;
+  assert.equal(displayed?.kind, 'toolSummary');
+  assert.deepEqual(displayed.steps?.map(step => [step.id, step.status, step.activity]), [
+    ['command-1', 'failed', { kind: 'command', command }],
+    ['image-1', 'completed', { kind: 'image', path }],
+    ['agent-1', 'completed', { kind: 'agent', action: 'spawn_agent', names: ['Layout'], count: 1 }],
+  ]);
+  assert.doesNotMatch(JSON.stringify(displayed), /private tool output|internal-id/);
 });
 
 test('app-server forwards only aggregate plan and diff progress', async () => {

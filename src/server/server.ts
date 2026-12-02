@@ -281,6 +281,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         if (clients.get(meta.id) !== socket) return;
         clients.delete(meta.id);
         for (const connector of connectors.values()) {
+          const recipient = leases.get(connector);
+          if (owner?.multiAccount && (!sub || recipient?.device.sub !== sub || recipient.legacy)) continue;
           safeSend(connector, { type: 'client.disconnected', clientId: meta.id });
         }
       }

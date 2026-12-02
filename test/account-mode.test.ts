@@ -90,7 +90,7 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
       send({ type: 'auth.device', role, ...(route && { deviceId: route }), protocol: createProtocolOffer(undefined, true),
         ...(role === 'client' && { clientAccountVersion: 1, accountKey: key }),
         device: createDeviceAuthProof(identity, { role, challenge: challenge.challenge, routeDeviceId: route, authProof: DEVICE_KEY_AUTH_CONTEXT }) });
-      return { admitted: await take('auth.ok'), events, send, take };
+      return { admitted: await take('auth.ok'), events, send, take, close: () => socket.close() };
     }
 
     const leftPc = await connect('connector', pcA, '', '', 'shared-name');
@@ -118,6 +118,13 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     rightPc.send({ type: 'channel.ready', clientId: right.admitted.clientId, channelId: 'own' });
     assert.equal((await right.take('channel.ready')).channelId, 'own');
     assert.ok(!left.events.some(event => event.type === 'channel.ready'));
+
+    left.close();
+    assert.equal((await leftPc.take('client.disconnected')).clientId, left.admitted.clientId);
+    // Frames already sent to the other PC precede its reply to this ping.
+    rightPc.send({ type: 'ping' });
+    await rightPc.take('pong');
+    assert.ok(!rightPc.events.some(event => event.type === 'client.disconnected'));
   } finally {
     for (const socket of sockets) socket.terminate();
     await relay.close();

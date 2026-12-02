@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { t } from './i18n';
 import { TypewriterText } from './ui-components';
+import { localFileName, isRasterImageFilePath } from './file-utils';
 import type { ExecutionState, LiveActivityKind } from './app-types';
+import type { OpenMessageImages } from './image-save-dialog';
 import type { TurnProgress } from '../../src/shared/turn-progress';
 import type { RunStep } from '../../src/shared/activity-detail';
 
@@ -152,6 +154,7 @@ export function RunDetailsSheet({
   stopping,
   onClose,
   onStop,
+  onOpenImages,
 }: {
   open: boolean;
   state: ExecutionState;
@@ -166,6 +169,7 @@ export function RunDetailsSheet({
   stopping: boolean;
   onClose: () => void;
   onStop: () => void;
+  onOpenImages?: OpenMessageImages;
   onOpenDesktop?: () => Promise<void>;
 }) {
   const [clock, setClock] = useState(Date.now());
@@ -235,9 +239,9 @@ export function RunDetailsSheet({
           </dl>
           {!!steps?.length && <section className="run-steps">
             <h3>{t('本轮活动', 'Run activity')}</h3>
-            <RunStepList steps={steps.slice(-5)} />
+            <RunStepList steps={steps.slice(-5)} onOpenImages={onOpenImages} />
             {steps.length > 5 && <details><summary>{t('查看较早活动', 'Earlier activity')}</summary>
-              <RunStepList steps={steps.slice(0, -5)} /></details>}
+              <RunStepList steps={steps.slice(0, -5)} onOpenImages={onOpenImages} /></details>}
           </section>}
           {!canStop && (
             <p className="run-stop-unavailable">
@@ -275,15 +279,56 @@ export function RunDetailsSheet({
   );
 }
 
-export function RunStepList({ steps }: { steps: RunStep[] }) {
+export function RunStepList({ steps, onOpenImages }: { steps: RunStep[]; onOpenImages?: OpenMessageImages }) {
   return <ol className="run-step-list">
     {steps.map(step => <li key={step.id} data-state={step.status}>
       <span aria-hidden="true">{({ running: '○', completed: '✓', failed: '×', stopped: '–' })[step.status]}</span>
-      <span>{step.detail}</span>
+      <RunStepContent step={step} onOpenImages={onOpenImages} />
       <small>{({ running: t('运行中', 'Running'), completed: t('完成', 'Completed'),
         failed: t('失败', 'Failed'), stopped: t('已停止', 'Stopped') })[step.status]}</small>
     </li>)}
   </ol>;
+}
+
+function RunStepContent({ step, onOpenImages }: { step: RunStep; onOpenImages?: OpenMessageImages }) {
+  const activity = step.activity;
+  if (activity?.kind === 'command') {
+    const title = step.detail.replace(/^(?:command|exec_command)(?= · |$)/, t('执行命令', 'Run command'));
+    return <details className="run-step-detail"><summary>{title}</summary>
+      <pre><code>{activity.command}</code></pre>
+    </details>;
+  }
+  if (activity?.kind === 'image') {
+    const path = activity.path;
+    const name = localFileName(path);
+    return <div className="run-step-image">
+      <span>{t('查看图片', 'Viewed image')}</span>
+      {onOpenImages && isRasterImageFilePath(path)
+        ? <button type="button" title={path} onClick={() => onOpenImages([{ path, name }], path)}>{name}</button>
+        : <span title={path}>{name}</span>}
+    </div>;
+  }
+  if (activity?.kind === 'agent') {
+    const labels: Record<string, [string, string]> = {
+      spawn: ['启动子 Agent', 'Spawn subagent'], spawnagent: ['启动子 Agent', 'Spawn subagent'],
+      wait: ['等待子 Agent', 'Wait for subagent'], waitforagent: ['等待子 Agent', 'Wait for subagent'],
+      sendinput: ['向子 Agent 发送消息', 'Message subagent'], close: ['关闭子 Agent', 'Close subagent'],
+      resume: ['恢复子 Agent', 'Resume subagent'],
+    };
+    const label = labels[activity.action.replace(/[_ -]/g, '').toLowerCase()];
+    const names = activity.names.join('、') || (activity.count ? t(`${activity.count} 个子 Agent`, `${activity.count} subagents`) : '');
+    return <span>{[label ? t(...label) : t('子 Agent', 'Subagent'), names].filter(Boolean).join(' · ')}</span>;
+  }
+  if (activity?.kind === 'files') {
+    return <details className="run-step-detail">
+      <summary>{t('查看改动文件', 'View edited files')}</summary>
+      <ul>{activity.paths.map(path => <li key={path}>{path}</li>)}</ul>
+    </details>;
+  }
+  const label = step.detail.replace(/^view_image(?= · |$)/, t('查看图片', 'Viewed image'))
+    .replace(/^subagent(?= · |$)/, t('子 Agent', 'Subagent'))
+    .replace(/^(?:command|exec_command)(?= · |$)/, t('执行命令', 'Run command'));
+  return <span>{label}</span>;
 }
 
 function ToolActivityDetail({ detail, kind }: { detail: string; kind: LiveActivityKind }) {

@@ -273,7 +273,7 @@ function ContextCompactionMarker({ item }: { item: TimelineItem }) {
   );
 }
 
-export function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
+export function TimelineNoticeMarker({ item, onOpenImages }: { item: TimelineItem; onOpenImages?: OpenMessageImages }) {
   const notice = item.notice!;
   const completedDateTime = dateTimeValue(item.completedAt);
   let variant: string = notice.kind;
@@ -319,7 +319,7 @@ export function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
   if (notice.kind === 'toolSummary' && notice.steps?.length) {
     return <details data-timeline-id={item.id} className="timeline-run-steps">
       <summary>{t('本轮活动', 'Run activity')}<small>{label}{badges.length ? ' · ' + badges.join(' · ') : ''}</small></summary>
-      <RunStepList steps={notice.steps} />
+      <RunStepList steps={notice.steps} onOpenImages={onOpenImages} />
     </details>;
   }
   return (
@@ -609,7 +609,7 @@ function MessageBubbleComponent({
         </div>;
   if (hiddenInternalContext(item)) return null;
   if (item.kind === 'system' && (item.compaction || item.compactionProgress)) return <ContextCompactionMarker item={item} />;
-  if (item.kind === 'system' && item.notice) return <TimelineNoticeMarker item={item} />;
+  if (item.kind === 'system' && item.notice) return <TimelineNoticeMarker item={item} onOpenImages={onOpenImages} />;
   if (item.kind === 'progress' && !item.attachment && !item.visualization) {
     return (
       <details data-timeline-id={item.id} className={`progress-card${active ? ' live' : ''}`} open>

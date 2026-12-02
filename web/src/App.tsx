@@ -2632,6 +2632,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
       <RunDetailsSheet
         steps={runSteps}
+        onOpenImages={openMessageImages}
         key={`${environmentId}:${threadId || ''}:${activeTurnIdRef.current || desktopState?.turnId || ''}`}
         open={runDetailsOpen && executionActive}
         state={executionState}
