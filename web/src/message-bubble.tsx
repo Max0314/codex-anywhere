@@ -5,9 +5,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { formatDate, friendlyError } from './app-utils';
 import {
+  attachmentFileType,
   localTextPreviewInfo,
   localFileName,
   isRasterImageFilePath,
@@ -15,8 +15,10 @@ import {
 import { CodePreview } from './code-preview';
 import { isSvgFilePath, SvgPreview } from './svg-preview';
 import { isHtmlFilePath, HtmlPreview } from './html-preview';
-import { SpreadsheetPreview, type SpreadsheetSheet } from './spreadsheet-preview';
+import { SpreadsheetPreview, parseDelimitedTable, type SpreadsheetSheet } from './spreadsheet-preview';
 import { MessageMarkdown } from './message-markdown';
+import { ImageViewer, type MessageImage, type OpenMessageImages } from './image-save-dialog';
+import { FilePreviewWindow } from './file-preview-window';
 import { QuestionReplyContent } from './question-reply-content';
 import { AgentInstructionsCard } from './agent-instructions-card';
 import { parseAgentInstructions } from '../../src/shared/agent-instructions';
@@ -36,8 +38,11 @@ export type MessageBubbleProps = {
   item: TimelineItem;
   active?: boolean;
   imageSource?: string;
+  imageOnline?: boolean;
+  attachmentPreview?: boolean;
+  onObserveImage?: (path: string, node: Element) => (() => void) | undefined;
   onDownloadFile: (path: string) => void;
-  onSaveImage?: (path: string) => void;
+  onOpenImages?: OpenMessageImages;
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
   onReadTurnDiff?: (turnId: string) => Promise<TurnDiffDocument>;
   onReadVisualization: (path: string) => Promise<string>;
@@ -49,25 +54,12 @@ type FilePreviewState = {
   path: string;
   name: string;
   content: string;
-  kind: 'markdown' | 'code' | 'text' | 'image' | 'workbook';
+  kind: 'markdown' | 'code' | 'text' | 'workbook' | 'pdf' | 'file';
   sheets?: SpreadsheetSheet[];
   language: string;
   status: 'loading' | 'ready' | 'failed';
   error?: string;
 };
-
-function imagePreviewFailure(error: unknown) {
-  const code = error instanceof Error ? error.message : '';
-  if (/^(?:local|generated)_image_path_not_allowed$/.test(code)) {
-    return t('该图片所在目录未获当前设备授权。请在电脑端将该项目目录加入连接器允许目录，再重试。',
-      'This image folder is not allowed on the selected device. Add the project folder to the connector’s allowed directories on that computer, then retry.');
-  }
-  if (/^(?:local|generated)_image_not_found$/.test(code)) {
-    return t('预览失败：图片不存在或无法读取，可能已被移动或删除。',
-      'Preview failed: the image is missing or unreadable. It may have been moved or deleted.');
-  }
-  return t('预览失败，请重试，或尝试下载原文件。', 'Preview failed. Retry or try downloading the original file.');
-}
 
 type TurnDiffPreviewState = {
   turnId: string;
@@ -354,8 +346,11 @@ function MessageBubbleComponent({
   item,
   active = false,
   imageSource,
+  imageOnline,
+  attachmentPreview,
+  onObserveImage,
   onDownloadFile: download,
-  onSaveImage: saveImage,
+  onOpenImages,
   onReadTextFile,
   onReadTurnDiff,
   onReadVisualization,
@@ -363,25 +358,40 @@ function MessageBubbleComponent({
   onReadWorkbook,
   onRetryImage, onEditMessage, editDisabled,
 }: MessageBubbleProps) {
-  const [imageExpanded, setImageExpanded] = useState(false);
+  const [localGallery, setLocalGallery] = useState<{ images: MessageImage[]; path: string } | null>(null);
+  const messageContent = useRef<HTMLDivElement>(null);
   const [visualizationOpen, setVisualizationOpen] = useState(false);
   const [visualizationSource, setVisualizationSource] = useState('');
   const [visualizationStatus, setVisualizationStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
   const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null);
-  const [transferError, setTransferError] = useState<{ path: string; image: boolean; message: string } | null>(null);
-  const transfer = useCallback(async (path: string, image: boolean) => {
+  const [transferError, setTransferError] = useState<{ path: string; message: string } | null>(null);
+  const transfer = useCallback(async (path: string) => {
     setTransferError(null);
     try {
-      await (image ? saveImage : download)?.(path);
+      await download(path);
     } catch (error) {
-      setImageExpanded(false);
       setFilePreview(null);
-      setTransferError({ path, image, message: friendlyError(error) });
+      setTransferError({ path, message: friendlyError(error) });
     }
-  }, [download, saveImage]);
-  const onDownloadFile = useCallback((path: string) => void transfer(path, false), [transfer]);
-  const save = useCallback((path: string) => void transfer(path, true), [transfer]);
-  const onSaveImage = saveImage ? save : undefined;
+  }, [download]);
+  const onDownloadFile = useCallback((path: string) => void transfer(path), [transfer]);
+  const attachmentPath = item.attachment?.path;
+  const observeImage = useCallback((node: HTMLElement | null) => {
+    if (node && attachmentPath) return onObserveImage?.(attachmentPath, node);
+  }, [attachmentPath, onObserveImage]);
+  const openImages = useCallback((path: string) => {
+    const images = new Map<string, MessageImage>();
+    const attachment = item.attachment;
+    if (attachment) images.set(attachment.path, { ...attachment, preview: imageSource });
+    // The rendered links already use the Markdown renderer's source and path rules.
+    for (const link of messageContent.current?.querySelectorAll<HTMLElement>('[data-preview-image-path]') || []) {
+      const imagePath = link.dataset.previewImagePath!;
+      if (imagePath && !images.has(imagePath)) images.set(imagePath, { path: imagePath, name: localFileName(imagePath) });
+    }
+    if (!images.has(path)) images.set(path, { path, name: localFileName(path) });
+    if (onOpenImages) onOpenImages([...images.values()], path);
+    else setLocalGallery({ images: [...images.values()], path });
+  }, [imageSource, item.attachment, onOpenImages]);
   const [filePreviewHistory, setFilePreviewHistory] = useState<FilePreviewState[]>([]);
   const [turnDiffPreview, setTurnDiffPreview] = useState<TurnDiffPreviewState | null>(null);
   const visualizationHistoryEntry = useRef(false);
@@ -396,7 +406,6 @@ function MessageBubbleComponent({
   const finalReplyArriving = item.kind === 'assistant' && Boolean(item.transient && item.completedAt);
   const instructions = item.kind === 'user' ? parseAgentInstructions(item.text) : null;
 
-  useEffect(() => { setImageExpanded(false); }, [item.attachment?.path]);
   useEffect(() => {
     visualizationRequestRef.current += 1;
     setVisualizationOpen(false);
@@ -416,18 +425,16 @@ function MessageBubbleComponent({
     if (visualizationSource.startsWith('blob:')) URL.revokeObjectURL(visualizationSource);
   }, [visualizationSource]);
   useEffect(() => {
-    if (!imageExpanded && !visualizationOpen && !filePreview && !turnDiffPreview) return undefined;
+    if (!visualizationOpen && !turnDiffPreview) return undefined;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setImageExpanded(false);
         if (visualizationOpen) closeVisualization();
-        if (filePreview) closeFilePreview();
         if (turnDiffPreview) closeTurnDiff();
       }
     };
     document.addEventListener('keydown', closeOnEscape);
     return () => document.removeEventListener('keydown', closeOnEscape);
-  }, [filePreview, imageExpanded, turnDiffPreview, visualizationOpen]);
+  }, [turnDiffPreview, visualizationOpen]);
   useEffect(() => {
     if (!visualizationOpen) return undefined;
     const closeOnBack = () => {
@@ -489,7 +496,17 @@ function MessageBubbleComponent({
   }
 
   const openLocalFile = useCallback(async (path: string) => {
+    if (isRasterImageFilePath(path) && onReadPreviewImage) {
+      openImages(path);
+      return;
+    }
     workbookTransfer.current?.abort();
+    const attachment = attachmentPreview && attachmentFileType(path);
+    if (attachment) {
+      filePreviewRequestRef.current += 1;
+      setFilePreview({ path, name: localFileName(path), content: '', kind: attachment.kind, language: '', status: 'ready' });
+      return;
+    }
     if (/\.xlsx$/i.test(path) && onReadWorkbook) {
       filePreviewRequestRef.current += 1;
       const transfer = new AbortController();
@@ -507,20 +524,6 @@ function MessageBubbleComponent({
       }
       return;
     }
-    if (isRasterImageFilePath(path) && onReadPreviewImage) {
-      const requestVersion = ++filePreviewRequestRef.current;
-      const preview = { path, name: localFileName(path), content: '', kind: 'image' as const, language: '' };
-      setFilePreview({ ...preview, status: 'loading' });
-      try {
-        const content = await onReadPreviewImage(path);
-        if (requestVersion !== filePreviewRequestRef.current) return;
-        setFilePreview({ ...preview, content, status: 'ready' });
-      } catch (error) {
-        if (requestVersion !== filePreviewRequestRef.current) return;
-        setFilePreview({ ...preview, status: 'failed', error: imagePreviewFailure(error) });
-      }
-      return;
-    }
     const previewInfo = localTextPreviewInfo(path);
     if (!onReadTextFile || !previewInfo) {
       onDownloadFile(path);
@@ -533,11 +536,15 @@ function MessageBubbleComponent({
     try {
       const document = await onReadTextFile(path);
       if (requestVersion !== filePreviewRequestRef.current) return;
+      const table = /\.(?:csv|tsv)$/i.test(path)
+        ? parseDelimitedTable(document.content, document.name || localFileName(path), /\.tsv$/i.test(path) ? '\t' : ',')
+        : null;
       setFilePreview({
         path,
         name: document.name || localFileName(path),
         content: document.content,
-        kind: document.kind,
+        kind: table ? 'workbook' : document.kind,
+        ...(table ? { sheets: [table] } : {}),
         language: document.language,
         status: 'ready',
       });
@@ -547,13 +554,21 @@ function MessageBubbleComponent({
         path, name: localFileName(path), content: '', status: 'failed', ...previewInfo,
       });
     }
-  }, [onDownloadFile, onReadTextFile, onReadPreviewImage, onReadWorkbook]);
+  }, [attachmentPreview, onDownloadFile, onReadTextFile, onReadPreviewImage, onReadWorkbook, openImages]);
 
   function closeFilePreview() {
     workbookTransfer.current?.abort();
     filePreviewRequestRef.current += 1;
     setFilePreview(null);
     setFilePreviewHistory([]);
+  }
+
+  function openFromPreview(path: string) {
+    if (filePreview && path !== filePreview.path && (localTextPreviewInfo(path)
+      || (/\.xlsx$/i.test(path) && onReadWorkbook) || (attachmentPreview && attachmentFileType(path)))) {
+      setFilePreviewHistory(history => [...history.slice(-19), filePreview]);
+    }
+    void openLocalFile(path);
   }
 
   async function openTurnDiff() {
@@ -583,7 +598,7 @@ function MessageBubbleComponent({
 
   const transferNotice = transferError && <div className="attachment-transfer-error" role="status">
           <span>{localFileName(transferError.path)} · {transferError.message}</span>
-          <button type="button" onClick={() => void transfer(transferError.path, transferError.image)}>{t('重试', 'Retry')}</button>
+          <button type="button" onClick={() => void transfer(transferError.path)}>{t('重试', 'Retry')}</button>
           <button type="button" onClick={() => setTransferError(null)} aria-label={t('关闭提示', 'Dismiss')}>×</button>
         </div>;
   if (hiddenInternalContext(item)) return null;
@@ -602,7 +617,7 @@ function MessageBubbleComponent({
   }
   return (
     <div data-timeline-id={item.id} className={`message-block ${item.kind}${copyable ? ' copyable' : ''}`}>
-      <div className={`message ${item.kind}${instructions ? ' agent-instructions' : ''}${copyable ? ' copyable' : ''}${active ? ' live' : ''}${finalReplyArriving ? ' final-arriving' : ''}`}>
+      <div ref={messageContent} className={`message ${item.kind}${instructions ? ' agent-instructions' : ''}${copyable ? ' copyable' : ''}${active ? ' live' : ''}${finalReplyArriving ? ' final-arriving' : ''}`}>
         <MessageContexts item={item} />
         {item.kind === 'user' && item.questionReplies?.length ? <QuestionReplyContent
           replies={item.questionReplies}
@@ -618,8 +633,9 @@ function MessageBubbleComponent({
           onDownloadFile={openLocalFile}
         />}
         {item.attachment && (
-          <figure className="message-image">
-            {imageSource === undefined && <div className="message-image-state">{t('正在加载图片…', 'Loading image…')}</div>}
+          <figure className="message-image" ref={observeImage}>
+            {imageSource === undefined && <div className="message-image-state">{imageOnline === false
+              ? t('电脑暂未连接', 'Computer offline') : t('正在加载图片…', 'Loading image…')}</div>}
             {imageSource === '' && <div className="message-image-state">
               <span>{t('图片暂时无法读取', 'Image temporarily unavailable')}</span>
               {onRetryImage && <button type="button" onClick={onRetryImage}>{t('重新加载', 'Retry')}</button>}
@@ -628,23 +644,17 @@ function MessageBubbleComponent({
               <button
                 className="message-image-preview"
                 type="button"
-                onClick={() => setImageExpanded(true)}
-                aria-label={t('放大图片', 'Expand image')}
+                onClick={() => openImages(item.attachment!.path)}
+                aria-label={t('查看图片', 'View image')}
               >
                 <img src={imageSource} alt={item.attachment.name} loading="lazy" />
               </button>
             )}
             <figcaption>
               <span>{item.attachment.name}</span>
-              {onSaveImage && (
-                <button type="button" onClick={() => onSaveImage(item.attachment!.path)}>{t('保存图片', 'Save image')}</button>
-              )}
-              {(item.attachment.source === 'generated' || item.attachment.source === 'local') && (
-                <button type="button" onClick={() => onDownloadFile(item.attachment!.path)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14" /></svg>
-                  {t('下载原图', 'Download original')}
-                </button>
-              )}
+              {!imageSource && <button type="button" onClick={() => openImages(item.attachment!.path)}>
+                {t('查看图片', 'View image')}
+              </button>}
             </figcaption>
           </figure>
         )}
@@ -668,31 +678,14 @@ function MessageBubbleComponent({
             </div>
           </section>
         )}
-        {imageExpanded && imageSource && item.attachment && (
-          <div
-            className="image-lightbox"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('图片预览', 'Image preview')}
-            onClick={() => setImageExpanded(false)}
-          >
-            {onSaveImage && (
-              <button type="button" className="image-lightbox-save" onClick={event => {
-                event.stopPropagation();
-                onSaveImage(item.attachment!.path);
-              }}>{t('保存图片', 'Save image')}</button>
-            )}
-            <button
-              className="image-lightbox-close"
-              type="button"
-              onClick={() => setImageExpanded(false)}
-              aria-label={t('关闭图片预览', 'Close image preview')}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-            </button>
-            <img src={imageSource} alt={item.attachment.name} onClick={(event) => event.stopPropagation()} />
-          </div>
-        )}
+        {localGallery && <ImageViewer key={localGallery.path}
+          images={localGallery.images.map(({ path, name, preview }) => ({
+            key: path, name, preview,
+            readPreview: onReadPreviewImage ? () => onReadPreviewImage(path) : undefined,
+            downloadFile: () => onDownloadFile(path),
+          }))}
+          initialIndex={localGallery.images.findIndex(image => image.path === localGallery.path)}
+          onClose={() => setLocalGallery(null)} />}
         {visualizationOpen && visualizationSource && item.visualization && (
           <div
             className="visualization-lightbox"
@@ -714,33 +707,18 @@ function MessageBubbleComponent({
             />
           </div>
         )}
-        {filePreview && createPortal(
-          <div
-            className="markdown-lightbox"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('文件预览', 'File preview')}
-          >
-            <header>
-              <span title={filePreview.path}>{filePreview.name}</span>
-              <div className="markdown-lightbox-actions">
-                {onSaveImage && filePreview.kind === 'image' && <button type="button" onClick={() => onSaveImage(filePreview.path)}>
-                  {t('保存图片', 'Save image')}
-                </button>}
-                {filePreviewHistory.length > 0 && <button type="button" onClick={() => {
-                  filePreviewRequestRef.current += 1;
-                  setFilePreview(filePreviewHistory.at(-1)!);
-                  setFilePreviewHistory(history => history.slice(0, -1));
-                }}>{t('返回', 'Back')}</button>}
-                <button type="button" onClick={() => onDownloadFile(filePreview.path)}>
-                  {filePreview.kind === 'image' ? t('下载原图', 'Download original') : t('下载', 'Download')}
-                </button>
-                <button type="button" onClick={closeFilePreview} aria-label={t('关闭预览', 'Close preview')}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-                </button>
-              </div>
-            </header>
-            <main className={isHtmlFilePath(filePreview.path) ? 'html-preview-container' : undefined} aria-busy={filePreview.status === 'loading'}>
+        {filePreview && <FilePreviewWindow
+            key={filePreview.path} path={filePreview.path} name={filePreview.name}
+            kind={filePreview.kind === 'pdf' || filePreview.kind === 'file' ? filePreview.kind : 'content'}
+            fileType={attachmentFileType(filePreview.path)?.label}
+            html={isHtmlFilePath(filePreview.path)} loading={filePreview.status === 'loading'}
+            onClose={closeFilePreview} onDownload={() => onDownloadFile(filePreview.path)}
+            onBack={filePreviewHistory.length ? () => {
+              workbookTransfer.current?.abort();
+              filePreviewRequestRef.current += 1;
+              setFilePreview(filePreviewHistory.at(-1)!);
+              setFilePreviewHistory(history => history.slice(0, -1));
+            } : undefined}>
               {filePreview.status === 'ready' && filePreview.sheets && <SpreadsheetPreview key={filePreview.path} sheets={filePreview.sheets} />}
               {filePreview.status === 'loading' && (
                 <div className="markdown-preview-state">{t('正在读取文件…', 'Loading file…')}</div>
@@ -755,31 +733,18 @@ function MessageBubbleComponent({
               )}
               {filePreview.status === 'ready' && filePreview.kind === 'markdown' && (
                 <article className="message assistant markdown-preview-content">
-                  <MessageMarkdown filePreview text={filePreview.content} basePath={filePreview.path} onReadTextFile={onReadTextFile} onDownloadFile={openLocalFile} onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
+                  <MessageMarkdown filePreview text={filePreview.content} basePath={filePreview.path} onReadTextFile={onReadTextFile} onDownloadFile={openFromPreview} onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
                 </article>
-              )}
-              {filePreview.status === 'ready' && filePreview.kind === 'image' && (
-                <div className="linked-image-preview">
-                  <img src={filePreview.content} alt={filePreview.name} onError={() => {
-                    setFilePreview(current => current === filePreview ? { ...current, content: '', status: 'failed' } : current);
-                  }} />
-                  <small>{t('此处为压缩预览，下载原图可查看完整画质。', 'This is a compressed preview. Download the original for full quality.')}</small>
-                </div>
               )}
               {filePreview.status === 'ready' && (filePreview.kind === 'text' || filePreview.kind === 'code') && (
                 isHtmlFilePath(filePreview.path)
                   ? <HtmlPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} path={filePreview.path}
-                    onReadImage={onReadPreviewImage} onOpen={(path) => {
-                      if (localTextPreviewInfo(path)) setFilePreviewHistory(history => [...history.slice(-19), filePreview]);
-                      void openLocalFile(path);
-                    }} />
+                    onReadImage={onReadPreviewImage} onOpen={openFromPreview} />
                   : isSvgFilePath(filePreview.path)
                   ? <SvgPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} />
                   : <CodePreview content={filePreview.content} language={filePreview.language} />
               )}
-            </main>
-          </div>, document.body
-        )}
+          </FilePreviewWindow>}
       </div>
       {copyable && (
         <MessageMetadata
@@ -875,8 +840,11 @@ function messageBubblePropsEqual(left: MessageBubbleProps, right: MessageBubbleP
     && left.editDisabled === right.editDisabled
     && left.active === right.active
     && left.imageSource === right.imageSource
+    && left.imageOnline === right.imageOnline
+    && left.attachmentPreview === right.attachmentPreview
     && left.onDownloadFile === right.onDownloadFile
-    && left.onSaveImage === right.onSaveImage
+    && left.onOpenImages === right.onOpenImages
+    && left.onObserveImage === right.onObserveImage
     && left.onReadTextFile === right.onReadTextFile
     && left.onReadTurnDiff === right.onReadTurnDiff
     && left.onReadVisualization === right.onReadVisualization

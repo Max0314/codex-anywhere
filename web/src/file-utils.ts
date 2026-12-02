@@ -42,6 +42,15 @@ export function isRasterImageFilePath(path: string) {
   return /\.(?:png|jpe?g|webp)$/i.test(path);
 }
 
+export function attachmentFileType(path: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(localFileName(path))?.[1].toLowerCase();
+  if (extension === 'pdf') return { kind: 'pdf', label: 'PDF' } as const;
+  if (extension && /^(?:docx?|docm|odt|rtf)$/.test(extension)) return { kind: 'file', label: 'Word · ' + extension.toUpperCase() } as const;
+  if (extension && /^(?:pptx?|pptm|odp|ppsx?)$/.test(extension)) return { kind: 'file', label: 'PowerPoint · ' + extension.toUpperCase() } as const;
+  if (extension && /^(?:zip|rar|7z|tar|gz|bz2|xz)$/.test(extension)) return { kind: 'file', label: extension.toUpperCase() } as const;
+  return null;
+}
+
 export type LocalTextPreviewInfo = TextPreviewDescriptor;
 
 export function localTextPreviewInfo(path: string): LocalTextPreviewInfo | null {

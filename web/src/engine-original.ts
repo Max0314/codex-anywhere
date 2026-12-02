@@ -3,7 +3,10 @@ import { imageFileFromDownload } from "./image-save";
 type Chunk = { data: string; name: string; mime: string; token?: string; size?: number; offset?: number; nextOffset?: number };
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 
-export async function readEngineOriginal(request: Request, sessionId: string, itemId: string, active: () => boolean) {
+export async function readEngineOriginal(
+  request: Request, sessionId: string, itemId: string, active: () => boolean,
+  onProgress?: (received: number, size: number) => void,
+) {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   const target = { sessionId, itemId };
   let token: string | undefined, size: number | undefined, offset = 0;
@@ -22,6 +25,7 @@ export async function readEngineOriginal(request: Request, sessionId: string, it
       token = chunk.token;
       parts.push(bytes);
       offset = chunk.nextOffset;
+      onProgress?.(offset, size);
       if (offset === size) return imageFileFromDownload(new Blob(parts), chunk.name);
       if (!token) throw Error("image_transfer_changed");
     }

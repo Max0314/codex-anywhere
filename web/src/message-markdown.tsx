@@ -69,7 +69,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
           <a {...props} href={href} onClick={(event) => {
             event.preventDefault(); onPreviewImage(localPath);
           }}>{children}</a>
-          <button type="button" className="local-image-preview-button" onClick={() => onPreviewImage(localPath)}
+          <button type="button" className="local-image-preview-button" data-preview-image-path={localPath} onClick={() => onPreviewImage(localPath)}
             aria-label={t(`预览图片：${localFileName(localPath)}`, `Preview image: ${localFileName(localPath)}`)}>{t('预览', 'Preview')}</button>
         </span>;
       }
@@ -87,7 +87,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       if (!localPath) return <img {...props} src={src} alt={alt || ''} loading="lazy" />;
       if (attachmentPath === localPath) return null;
       if (isRasterImageFilePath(localPath) && onPreviewImage) {
-        return <button type="button" className="local-image-preview-button" onClick={() => onPreviewImage(localPath)}>
+        return <button type="button" className="local-image-preview-button" data-preview-image-path={localPath} onClick={() => onPreviewImage(localPath)}>
           {alt || localFileName(localPath)} · {t('预览', 'Preview')}
         </button>;
       }

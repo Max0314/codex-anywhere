@@ -22,11 +22,16 @@ type FileTransferOptions = {
   secureChannelRef: RefObject<{ isReady(): boolean } | null>;
 };
 
+type ReadOptions = {
+  signal?: AbortSignal;
+  byteLimit?: number;
+  onDetails?: (info: { name: string; size: number }) => void;
+};
+
 export function useFileTransfer({
   online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
 }: FileTransferOptions) {
   const [fileDownload, setFileDownload] = useState<FileDownloadState | null>(null);
-  const [imageToSave, setImageToSave] = useState<File | null>(null);
   const fileDownloadRef = useRef(false);
   const fileDownloadCancelRef = useRef(false);
   const fileDownloadAbortRef = useRef<AbortController | null>(null);
@@ -92,25 +97,33 @@ export function useFileTransfer({
     return () => document.removeEventListener('visibilitychange', syncDownloadVisibility);
   }, [acquireDownloadWakeLock]);
 
-  const transferLocalFile = useCallback(async (path: string, destination: 'download' | 'image') => {
-    if (fileDownloadRef.current) return;
+  const transferLocalFile = useCallback(async (path: string, destination: FileDownloadState['destination'], {
+    signal, byteLimit, onDetails,
+  }: ReadOptions = {}) => {
+    if (signal?.aborted) return;
+    if (fileDownloadRef.current) {
+      if (destination !== 'download') throw new Error(t('另一文件正在下载，完成后可重试。', 'Another file is downloading. Retry when it finishes.'));
+      return;
+    }
     const sourceEnvironmentId = environmentIdRef.current;
     const selectionVersion = selectedRequestRef.current;
     const sourceName = environmentShortName(environmentIdRef.current);
     if (destination === 'download' && !window.confirm(t(
       `从${sourceName}下载 ${localFileName(path)}？`, `Download ${localFileName(path)} from ${sourceName}?`,
     ))) return;
-    setImageToSave(null);
     fileDownloadRef.current = true;
     fileDownloadCancelRef.current = false;
     const abortController = new AbortController();
     fileDownloadAbortRef.current = abortController;
+    const abortTransfer = () => abortController.abort();
+    signal?.addEventListener('abort', abortTransfer, { once: true });
     const initiallyPaused = !downloadCanContinue({
       visible: document.visibilityState === 'visible',
       online,
       channelReady: Boolean(secureChannelRef.current?.isReady()),
     });
     setFileDownload({
+      path, destination,
       name: localFileName(path),
       size: 0,
       received: 0,
@@ -120,7 +133,7 @@ export function useFileTransfer({
         : undefined,
       protection: 'checking',
     });
-    void acquireDownloadWakeLock();
+    if (!onDetails) void acquireDownloadWakeLock();
     let opened: OpenedDownload | null = null;
     try {
       const isReady = () => downloadCanContinue({
@@ -155,7 +168,13 @@ export function useFileTransfer({
         { path, confirmed: true },
       );
       validateDownloadCapability(opened);
+      if (onDetails) {
+        onDetails({ name: opened.name, size: opened.size });
+        return;
+      }
+      if (byteLimit !== undefined && opened.size > byteLimit) throw Error('file_preview_too_large');
       setFileDownload((current) => ({
+        path, destination,
         name: opened!.name,
         size: opened!.size,
         received: 0,
@@ -203,12 +222,18 @@ export function useFileTransfer({
       resumeDownload();
       const original = new Blob(parts, { type: 'application/octet-stream' });
       if (destination === 'image') {
-        const image = await imageFileFromDownload(original, opened.name);
+        let image: File;
+        try {
+          image = await imageFileFromDownload(original, opened.name);
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'image_save_format_not_supported') throw error;
+          image = new File([original], safeDownloadName(opened.name), { type: original.type });
+        }
         if (abortController.signal.aborted || environmentIdRef.current !== sourceEnvironmentId
           || selectedRequestRef.current !== selectionVersion) throw new Error('download_cancelled');
-        setImageToSave(image);
-        return;
+        return image;
       }
+      if (destination === 'viewer') return new File([original], safeDownloadName(opened.name), { type: original.type });
       const url = URL.createObjectURL(original);
       const link = document.createElement('a');
       link.href = url;
@@ -224,6 +249,7 @@ export function useFileTransfer({
           && selectedRequestRef.current === selectionVersion) throw error;
       }
     } finally {
+      signal?.removeEventListener('abort', abortTransfer);
       const ownsDownload = fileDownloadAbortRef.current === abortController;
       if (opened && environmentIdRef.current === sourceEnvironmentId) {
         void request('file.download.close', {
@@ -241,12 +267,20 @@ export function useFileTransfer({
     }
   }, [acquireDownloadWakeLock, online, releaseDownloadWakeLock, request]);
 
-  const downloadLocalFile = useCallback((path: string) => transferLocalFile(path, 'download'), [transferLocalFile]);
-  const saveLocalImage = useCallback((path: string) => transferLocalFile(path, 'image'), [transferLocalFile]);
-  const closeImageSave = useCallback(() => setImageToSave(null), []);
+  const downloadLocalFile = useCallback(async (path: string) => {
+    await transferLocalFile(path, 'download');
+  }, [transferLocalFile]);
+  const readImageOriginal = useCallback((path: string, signal: AbortSignal) =>
+    transferLocalFile(path, 'image', { signal }), [transferLocalFile]);
+  const readViewerFile = useCallback((path: string, signal: AbortSignal, byteLimit?: number) =>
+    transferLocalFile(path, 'viewer', { signal, byteLimit }), [transferLocalFile]);
+  const readFileDetails = useCallback(async (path: string, signal: AbortSignal) => {
+    let details: { name: string; size: number } | undefined;
+    await transferLocalFile(path, 'viewer', { signal, onDetails: value => { details = value; } });
+    return details;
+  }, [transferLocalFile]);
 
   const cancelFileDownload = useCallback(() => {
-    setImageToSave(null);
     fileDownloadCancelRef.current = true;
     fileDownloadAbortRef.current?.abort();
   }, []);
@@ -256,5 +290,5 @@ export function useFileTransfer({
     fileDownloadAbortRef.current?.abort();
     void releaseDownloadWakeLock();
   }, [releaseDownloadWakeLock]);
-  return { fileDownload, downloadLocalFile, cancelFileDownload, imageToSave, saveLocalImage, closeImageSave };
+  return { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails };
 }

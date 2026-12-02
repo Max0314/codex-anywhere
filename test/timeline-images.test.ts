@@ -55,3 +55,58 @@ test('image hook retries failures on reconnect/wake while retaining successful i
     }
   }
 });
+
+test('history images request only thumbnails near the viewport and keep the existing concurrency limit', async () => {
+  const keys = ['window', 'document', 'IntersectionObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
+  let intersection: (entries: { target: Element; isIntersecting: boolean }[]) => void = () => {};
+  let observedRoot: Element | Document | null | undefined;
+  class Observer {
+    constructor(callback: typeof intersection, options: IntersectionObserverInit) {
+      intersection = callback;
+      observedRoot = options.root;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  for (const [key, value] of [['window', window], ['document', document], ['IntersectionObserver', Observer],
+    ['IS_REACT_ACT_ENVIRONMENT', true]] as const) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const attachments = [1, 2, 3, 4, 5].map(number => ({ path: `/${number}.png`, name: `${number}.png` }));
+  const calls: string[] = [];
+  const settle: (() => void)[] = [];
+  const request = (async (_action, payload) => {
+    calls.push(String(payload.path));
+    await new Promise<void>(resolve => settle.push(resolve));
+    return { mimeType: 'image/png', data: 'aA==' };
+  }) as BridgeRequest;
+  let result: ReturnType<typeof useTimelineImages> | undefined;
+  function Harness() {
+    result = useTimelineImages('history', attachments, true, 1, request);
+    return createElement('div', { className: 'message-list' }, attachments.map(({ path }) =>
+      createElement('figure', { key: path, ref: (node: HTMLElement | null) => node ? result!.observeImage(path, node) : undefined })));
+  }
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    assert.equal(observedRoot, document.querySelector('.message-list'));
+    assert.deepEqual(calls, []);
+    const figures = [...document.querySelectorAll('figure')];
+    await act(async () => intersection(figures.map((target, index) => ({ target, isIntersecting: index > 0 }))));
+    assert.deepEqual(calls, ['/2.png', '/3.png', '/4.png']);
+    await act(async () => settle[0]());
+    assert.deepEqual(calls, ['/2.png', '/3.png', '/4.png', '/5.png']);
+    await act(async () => settle.slice(1).forEach(resolve => resolve()));
+    assert.equal(result!.attachmentUrls['/1.png'], undefined);
+    assert.ok(result!.attachmentUrls['/5.png']);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

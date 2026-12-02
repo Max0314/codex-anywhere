@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseHTML } from 'linkedom';
 import { MessageBubble } from '../web/src/message-bubble.js';
+import { ImageViewer } from '../web/src/image-save-dialog.js';
 import { MessageMarkdown } from '../web/src/message-markdown.js';
 import { isRasterImageFilePath } from '../web/src/file-utils.js';
 import { readLinkedImagePreview } from '../web/src/file-preview-client.js';
@@ -98,46 +99,43 @@ test('image links preview on demand, preserve original downloads, retry failures
     assert.equal(pending[0].path, '/root/a.png');
     assert.equal(document.querySelector('[role="dialog"]')?.parentElement, document.body,
       'the preview must escape the scrolling/animated message bubble');
-    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /正在读取文件/);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /正在读取图片/);
     await act(async () => pending[0].resolve('data:image/webp;base64,YQ=='));
-    assert.equal(document.querySelector('.linked-image-preview img')?.getAttribute('src'), 'data:image/webp;base64,YQ==');
-    await click('.markdown-lightbox-actions button');
+    assert.equal(document.querySelector('.image-viewer-canvas img')?.getAttribute('src'), 'data:image/webp;base64,YQ==');
+    assert.match(document.querySelector('.image-viewer-header')!.textContent!, /1 \/ 2/);
+    await click('.image-viewer-actions button');
     assert.deepEqual(downloads, ['/root/a.png']);
-    await click('[aria-label="关闭预览"]');
+    await click('[aria-label="关闭图片预览"]');
     await click('[aria-label="预览图片：b.png"]');
     await act(async () => pending[1].reject(new Error('local_image_not_found')));
-    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /预览失败/);
     assert.match(document.querySelector('[role="dialog"]')!.textContent!, /图片不存在或无法读取/);
     assert.doesNotMatch(document.querySelector('[role="dialog"]')!.textContent!, /仍可下载/);
-    await click('.markdown-preview-state button');
+    await click('.image-viewer-empty button');
     assert.equal(pending[2].path, '/root/b.png');
-    await click('[aria-label="关闭预览"]');
+    await click('[aria-label="关闭图片预览"]');
     await act(async () => pending[2].resolve('data:image/webp;base64,Yg=='));
     assert.equal(document.querySelector('[role="dialog"]'), null);
     await click('[aria-label="预览图片：a.png"]');
-    await click('[aria-label="预览图片：b.png"]');
+    await click('[aria-label="下一张"]');
     await act(async () => pending[3].resolve('data:image/webp;base64,YQ=='));
-    assert.equal(document.querySelector('.linked-image-preview img'), null);
+    assert.equal(document.querySelector('.image-viewer-canvas img'), null);
     await act(async () => pending[4].resolve('data:image/webp;base64,Yg=='));
-    assert.equal(document.querySelector('.linked-image-preview img')?.getAttribute('alt'), 'b.png');
+    assert.equal(document.querySelector('.image-viewer-canvas img')?.getAttribute('alt'), 'b.png');
     await act(async () => {
-      const event = new window.Event('keydown');
-      Object.defineProperty(event, 'key', { value: 'Escape' });
-      document.dispatchEvent(event);
+      document.querySelector('dialog')!.dispatchEvent(new window.Event('cancel', { bubbles: true, cancelable: true }));
     });
     assert.equal(document.querySelector('[role="dialog"]'), null);
     for (const error of ['local_image_path_not_allowed', 'generated_image_path_not_allowed']) {
       await click('[aria-label="预览图片：a.png"]');
       await act(async () => pending.at(-1)!.reject(new Error(error)));
-      const failure = document.querySelector('.markdown-preview-state.failed')!;
-      assert.match(failure.textContent!, /该图片所在目录未获当前设备授权/);
-      assert.match(failure.textContent!, /连接器允许目录/);
+      const failure = document.querySelector('.image-viewer-empty')!;
+      assert.match(failure.textContent!, /这台电脑无法访问此图片/);
       assert.doesNotMatch(failure.textContent!, /仍可下载|path_not_allowed/);
-      await click('.markdown-preview-state button');
+      await click('.image-viewer-empty button');
       await act(async () => pending.at(-1)!.resolve('data:image/webp;base64,YQ=='));
-      assert.equal(document.querySelector('.markdown-preview-state.failed'), null);
-      assert.ok(document.querySelector('.linked-image-preview img'));
-      await click('[aria-label="关闭预览"]');
+      assert.equal(document.querySelector('.image-viewer-empty'), null);
+      assert.ok(document.querySelector('.image-viewer-canvas img'));
+      await click('[aria-label="关闭图片预览"]');
     }
   } finally {
     await act(async () => root.unmount());
@@ -176,11 +174,68 @@ test('inline generated-image preview button opens without starting an original d
     ));
     assert.deepEqual(requests, [{ path, source: 'local' }, { path, source: 'generated' }]);
     assert.equal(downloads, 0);
-    assert.match(document.querySelector('.linked-image-preview img')!.getAttribute('src')!, /^data:image\/png;base64,/);
-    assert.equal(document.querySelector('.markdown-lightbox')?.parentElement, document.body);
+    assert.match(document.querySelector('.image-viewer-canvas img')!.getAttribute('src')!, /^data:image\/png;base64,/);
+    assert.equal(document.querySelector('.image-viewer')?.parentElement, document.body);
   } finally {
     await act(async () => root.unmount());
-    assert.equal(document.querySelector('.markdown-lightbox'), null);
+    assert.equal(document.querySelector('.image-viewer'), null);
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('the viewer keeps progress, cancellation and retry with the image and shares original bytes only on a fresh click', async () => {
+  const keys = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
+  const root = createRoot(document.getElementById('root')!);
+  const original = new File(['original'], 'high.png', { type: 'image/png' });
+  const preview = 'data:image/png;base64,YQ==';
+  const reads: { signal: AbortSignal; resolve: (file: File) => void; reject: (error: Error) => void }[] = [];
+  const shares: File[] = [];
+  const navigator = {
+    canShare: () => true,
+    share: async ({ files }: { files: File[] }) => { shares.push(...files); },
+  };
+  for (const [key, value] of [['window', window], ['document', document], ['navigator', navigator], ['IS_REACT_ACT_ENVIRONMENT', true]] as const) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const click = (label: string) => act(async () => {
+    const button = [...document.querySelectorAll('button')].find(element => element.textContent === label);
+    assert.ok(button, label);
+    button.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
+  });
+  try {
+    await act(async () => root.render(createElement(ImageViewer, {
+      images: [{ key: '/high.png', name: 'high.png', preview, readOriginal: (signal, progress) => {
+        progress(15, 30);
+        return new Promise<File>((resolve, reject) => reads.push({ signal, resolve, reject }));
+      } }],
+      onClose() {},
+    })));
+    assert.equal(reads.length, 0);
+    assert.equal(document.querySelector('dialog img')?.getAttribute('src'), preview);
+    await click('分享图片');
+    assert.match(document.querySelector('.image-viewer-progress')!.textContent!, /50%/);
+    assert.deepEqual(shares, []);
+    await click('取消');
+    assert.equal(reads[0].signal.aborted, true);
+    await act(async () => reads[0].resolve(original));
+    assert.equal(document.querySelector('dialog img')?.getAttribute('src'), preview);
+    await click('查看原图');
+    await act(async () => reads[1].reject(new Error('download_file_not_found')));
+    assert.match(document.querySelector('.image-viewer-notice')!.textContent!, /被移动或删除/);
+    assert.equal(document.querySelector('dialog img')?.getAttribute('src'), preview);
+    await click('重试读取');
+    await act(async () => reads[2].resolve(original));
+    assert.equal(document.querySelector('a[download]')?.getAttribute('download'), 'high.png');
+    assert.match(document.querySelector('dialog img')!.getAttribute('src')!, /^blob:/);
+    await click('分享图片');
+    assert.deepEqual(shares, [original]);
+  } finally {
+    await act(async () => root.unmount());
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

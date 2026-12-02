@@ -1,30 +1,8 @@
 import { useCallback } from 'react';
 import type { BridgeRequest } from './bridge-request-manager';
-import type { DownloadFileChunk, OpenedDownload, TextPreviewDocument, TurnDiffDocument, VisualizationDocument } from './app-types';
+import type { TextPreviewDocument, TurnDiffDocument, VisualizationDocument } from './app-types';
 import type { DownloadedImage } from './app-types';
 import { isValidImagePayload } from './image-utils';
-import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
-
-export async function readSpreadsheet(request: BridgeRequest, path: string, signal: AbortSignal) {
-  const opened = validateDownloadCapability(
-    await request<OpenedDownload>('file.download.open', { path, confirmed: true }, { signal }),
-  );
-  const key = { downloadId: opened.downloadId, downloadToken: opened.downloadToken };
-  try {
-    if (opened.size > 5 * 1024 * 1024) throw new Error('spreadsheet_too_large');
-    const bytes = new Uint8Array(opened.size);
-    let offset = 0;
-    do {
-      const chunk = await request<DownloadFileChunk>('file.download.chunk', { ...key, offset }, { signal });
-      bytes.set(decodeDownloadChunk(chunk, offset, opened.size), offset);
-      offset = chunk.nextOffset;
-    } while (offset < opened.size);
-    if (signal.aborted) throw new Error('download_cancelled');
-    return await (await import('./spreadsheet-preview')).parseSpreadsheet(bytes);
-  } finally {
-    void request('file.download.close', key, { timeoutMs: 5000 }).catch(() => {});
-  }
-}
 
 export function validPreviewText(content: unknown, size: unknown, maximumBytes: number) {
   return typeof content === 'string' && !content.includes('\0')
@@ -41,24 +19,24 @@ export function validateTextPreview(result: TextPreviewDocument) {
   return result;
 }
 
-export async function readLinkedImagePreview(request: BridgeRequest, path: string) {
+export async function readLinkedImagePreview(request: BridgeRequest, path: string, signal?: AbortSignal) {
   let image: DownloadedImage;
   try {
-    image = await request<DownloadedImage>('attachment.read', { path, source: 'local' });
+    image = await request<DownloadedImage>('attachment.read', { path, source: 'local' }, { signal });
   } catch (error) {
     // Markdown links do not carry the attachment source. Generated images can
     // live outside project roots (including a custom CODEX_HOME). Ask the
     // generated-image reader, which independently checks its canonical root.
     // Never fall back on timeouts, missing files, or invalid image contents.
-    if (!(error instanceof Error) || error.message !== 'local_image_path_not_allowed') throw error;
-    image = await request<DownloadedImage>('attachment.read', { path, source: 'generated' });
+    if (signal?.aborted || !(error instanceof Error) || error.message !== 'local_image_path_not_allowed') throw error;
+    image = await request<DownloadedImage>('attachment.read', { path, source: 'generated' }, { signal });
   }
   if (!isValidImagePayload(image.mimeType, image.data)) throw new Error('attachment_content_mismatch');
   return `data:${image.mimeType};base64,${image.data}`;
 }
 
 export function useFilePreviews(request: BridgeRequest, threadId: string | null) {
-  const readPreviewImage = useCallback((path: string) => readLinkedImagePreview(request, path), [request]);
+  const readPreviewImage = useCallback((path: string, signal?: AbortSignal) => readLinkedImagePreview(request, path, signal), [request]);
   const readVisualization = useCallback(async (path: string) => {
     const result = await request<VisualizationDocument>('visualization.read', { path });
     if (!result?.content || !validPreviewText(result.content, result.size, 2 * 1024 * 1024)) {

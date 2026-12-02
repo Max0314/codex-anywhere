@@ -11,6 +11,7 @@ import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
 import type { QuestionReply } from '../../src/shared/async-questions';
 import { AsyncQuestionCard } from './async-question-card';
 import { hiddenInternalContext } from './internal-context';
+import type { OpenMessageImages } from './image-save-dialog';
 
 const MessageBubble = lazy(() => import('./message-bubble').then((module) => ({
   default: module.MessageBubble,
@@ -40,6 +41,7 @@ type ConversationTimelineProps = {
   timeline: TimelineItem[];
   knownAttachments: Record<string, KnownAttachment>;
   attachmentUrls: Record<string, string>;
+  imageOnline?: boolean;
   onRetryImages?: () => void;
   executionActive: boolean;
   progressAnimationReady: boolean;
@@ -47,7 +49,8 @@ type ConversationTimelineProps = {
   onScroll: UIEventHandler<HTMLDivElement>;
   onLoadOlder: () => void;
   onDownloadFile: (path: string) => void;
-  onSaveImage?: (path: string) => void;
+  onOpenImages?: OpenMessageImages;
+  onObserveImage?: (path: string, element: Element) => (() => void) | undefined;
   onReadTextFile: (path: string) => Promise<TextPreviewDocument>;
   onReadTurnDiff: (turnId: string) => Promise<TurnDiffDocument>;
   onReadVisualization: (path: string) => Promise<string>;
@@ -73,6 +76,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   timeline,
   knownAttachments,
   attachmentUrls,
+  imageOnline,
   onRetryImages,
   executionActive,
   progressAnimationReady,
@@ -80,7 +84,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onScroll,
   onLoadOlder,
   onDownloadFile,
-  onSaveImage,
+  onOpenImages,
+  onObserveImage,
   onReadTextFile,
   onReadTurnDiff,
   onReadVisualization,
@@ -178,9 +183,12 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 ? progressAnimationReady && item.id === liveProgressItemId
                 : Boolean(item.transient))}
               imageSource={attachment ? attachmentUrls[attachment.path] : undefined}
+              imageOnline={attachment ? imageOnline : undefined}
+              attachmentPreview
               onRetryImage={onRetryImages}
               onDownloadFile={onDownloadFile}
-              onSaveImage={onSaveImage}
+              onOpenImages={onOpenImages}
+              onObserveImage={onObserveImage}
               onReadTextFile={onReadTextFile}
               onReadTurnDiff={onReadTurnDiff}
               onReadVisualization={onReadVisualization}

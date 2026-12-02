@@ -264,6 +264,7 @@ test("large inline and file images provide small previews and replayable origina
       assert.equal(preview.mime, "image/webp");
       assert.equal((await sharp(Buffer.from(preview.data, "base64")).metadata()).width, 320);
       let requests = 0;
+      let receivedBytes = 0;
       const file = await readEngineOriginal(async <T>(action: string, p: Record<string, unknown>) => {
         assert.equal(p.sessionId, "s");
         assert.equal(p.itemId, itemId);
@@ -276,8 +277,13 @@ test("large inline and file images provide small previews and replayable origina
         }
         assert(chunk.data.length <= 512 * 1024);
         return chunk as T;
-      }, "s", itemId, () => true);
+      }, "s", itemId, () => true, (received, size) => {
+        assert.equal(size, png.length);
+        assert(received > receivedBytes);
+        receivedBytes = received;
+      });
       assert(requests > 20);
+      assert.equal(receivedBytes, png.length);
       assert.equal(file.type, "image/png");
       assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
       assert.equal(media.hasTransfers(), false);

@@ -35,6 +35,41 @@ export function useTimelineImages(
   cacheRef.current = cache;
   const [retry, setRetry] = useState(0);
   const retryImages = useCallback(() => setRetry((value) => value + 1), []);
+  const demand = useRef({ scope, paths: new Set<string>() });
+  if (demand.current.scope !== scope) demand.current = { scope, paths: new Set() };
+  const schedule = useRef<() => void>(() => {});
+  const observer = useRef<IntersectionObserver | null>(null);
+  const observed = useRef(new Map<Element, () => void>());
+  const observeImage = useCallback((path: string, node: Element) => {
+    if (typeof IntersectionObserver === 'undefined' || demand.current.paths.has(path)) return;
+    const requested = () => {
+      if (demand.current.scope !== scope) return;
+      demand.current.paths.add(path);
+    };
+    if (!observer.current) {
+      observer.current = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const start = observed.current.get(entry.target);
+          observed.current.delete(entry.target);
+          observer.current?.unobserve(entry.target);
+          start?.();
+        }
+        schedule.current();
+      }, { root: node.closest('.message-list'), rootMargin: '240px 0px' });
+    }
+    observed.current.set(node, requested);
+    observer.current.observe(node);
+    return () => {
+      observed.current.delete(node);
+      observer.current?.unobserve(node);
+    };
+  }, [scope]);
+  useEffect(() => () => {
+    observer.current?.disconnect();
+    observer.current = null;
+    observed.current.clear();
+  }, []);
   const key = JSON.stringify(attachments.map(({ path, source }) => ({ path, source })));
   const stableAttachments: ImageAttachment[] = useMemo(() => JSON.parse(key), [key]);
   const rememberImage = useCallback((path: string, url: string) => {
@@ -52,11 +87,30 @@ export function useTimelineImages(
   useEffect(() => {
     if (!online) return;
     const controller = new AbortController();
-    const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
-    // Keep successful resources across reconnects. Failed resources get another
-    // attempt on resume/reconnect or an explicit retry, not on every render.
-    void loadTimelineImages(stableAttachments.filter((item) => !urls[item.path]), request, controller.signal, rememberImage);
-    return () => controller.abort();
+    const attempted = new Set<string>();
+    const paths = demand.current.paths;
+    const eager = typeof IntersectionObserver === 'undefined';
+    let running = false;
+    async function flush() {
+      if (running) return;
+      running = true;
+      try {
+        while (!controller.signal.aborted) {
+          const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
+          const batch = stableAttachments.filter(({ path }) =>
+            (eager || paths.has(path)) && !urls[path] && !attempted.has(path));
+          if (!batch.length) return;
+          batch.forEach(({ path }) => attempted.add(path));
+          await loadTimelineImages(batch, request, controller.signal, rememberImage);
+        }
+      } finally { running = false; }
+    }
+    schedule.current = () => void flush();
+    schedule.current();
+    return () => {
+      controller.abort();
+      schedule.current = () => {};
+    };
   }, [scope, online, epoch, retry, request, stableAttachments, rememberImage]);
-  return { attachmentUrls: cache.scope === scope ? cache.urls : {}, rememberImage, retryImages };
+  return { attachmentUrls: cache.scope === scope ? cache.urls : {}, rememberImage, retryImages, observeImage };
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { clearPending, engineDraftKey, readPending, settleEngineDraft, type PendingEngineAction } from "./engine-drafts";
 import { fileToBase64, prepareImageFile } from "./image-utils";
-import { ImageSaveDialog } from "./image-save-dialog";
+import { ImageViewer, type ImageViewerEntry } from "./image-save-dialog";
 import { EngineImage } from "./engine-image";
 import { MessageMarkdown } from "./message-markdown";
 import { TimelineNoticeMarker } from "./message-bubble";
@@ -34,7 +34,7 @@ type Operation = {
 };
 const stateLabel = {running:"进行中", completed:"已完成", approval:"待审批", failed:"执行失败", stopped:"已停止"};
 function ClaudeSubagent({ sessionId, agentId, index, request, online, openImage }: {
-  sessionId: string; agentId: string; index: number; online: boolean; openImage: (file: File) => void;
+  sessionId: string; agentId: string; index: number; online: boolean; openImage: (image: ImageViewerEntry) => void;
   request: <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 }) {
   const [page, setPage] = useState<{items:EngineSnapshot["items"]; nextCursor?:string}>();
@@ -309,7 +309,7 @@ export function EngineWorkspace({
   };
   const [photo, setPhoto] = useState<File>();
   const [checkedUnknown, setCheckedUnknown] = useState("");
-  const [viewing, setViewing] = useState<File>();
+  const [viewing, setViewing] = useState<ImageViewerEntry>();
   useEffect(() => setViewing(undefined), [id]);
   useEffect(() => {
     setPhoto(undefined);
@@ -579,8 +579,9 @@ export function EngineWorkspace({
               </details>
             )}
             {viewing && (
-              <ImageSaveDialog
-                file={viewing}
+              <ImageViewer
+                key={viewing.key}
+                images={[viewing]}
                 onClose={() => setViewing(undefined)}
               />
             )}

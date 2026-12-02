@@ -1,49 +1,308 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { canShareImage, shareImage } from './image-save';
 import { formatBytes } from './image-utils';
+import { friendlyError } from './app-utils';
 import { t } from './i18n';
+import type { FileDownloadState } from './app-types';
 
-export function ImageSaveDialog({ file, onClose }: { file: File; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [url, setUrl] = useState('');
+export type ImageViewerEntry = {
+  key: string;
+  name: string;
+  preview?: string;
+  readPreview?: (signal: AbortSignal) => Promise<string>;
+  readOriginal?: (signal: AbortSignal, onProgress: (received: number, size: number) => void) => Promise<File | undefined>;
+  downloadFile?: () => void;
+};
+
+export type MessageImage = { path: string; name: string; preview?: string };
+export type OpenMessageImages = (images: MessageImage[], path: string) => void;
+
+type Icon = 'close' | 'zoom' | 'share' | 'download' | 'previous' | 'next';
+const paths: Record<Icon, string> = {
+  close: 'm6 6 12 12M18 6 6 18',
+  zoom: 'M21 21l-4.5-4.5m2-5.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zM8 11h6m-3-3v6',
+  share: 'M12 15V3m-4 4 4-4 4 4M8 11H5v10h14V11h-3',
+  download: 'M12 3v12m-4-4 4 4 4-4M5 17v4h14v-4',
+  previous: 'm15 5-7 7 7 7',
+  next: 'm9 5 7 7-7 7',
+};
+
+function ViewerIcon({ icon }: { icon: Icon }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[icon]} /></svg>;
+}
+
+function previewFailure(error: unknown) {
+  const code = error instanceof Error ? error.message : '';
+  if (/^(?:local|generated)_image_path_not_allowed$/.test(code)) {
+    return t('这台电脑无法访问此图片。', 'This computer cannot access the image.');
+  }
+  if (/^(?:local|generated)_image_not_found$/.test(code)) {
+    return t('图片不存在或无法读取，可能已被移动或删除。', 'The image may have been moved or deleted.');
+  }
+  if (/^(?:connector_offline|secure_channel_not_ready|连接未建立|连接已断开|Connection is not established|Connection closed)$/i.test(code)) {
+    return t('电脑暂未连接，恢复后可重试。', 'The computer is offline. Retry when it reconnects.');
+  }
+  return t('暂时无法预览图片。', 'The image preview is temporarily unavailable.');
+}
+
+type Position = { x: number; y: number; zoom: number };
+const fitted: Position = { x: 0, y: 0, zoom: 1 };
+
+function ImageCanvas({ src, name, previous, next, onError }: {
+  src: string; name: string; previous?: () => void; next?: () => void; onError: () => void;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState(fitted);
+  const positionRef = useRef(fitted);
+  const gesture = useRef<{ x: number; y: number; span: number; origin: Position; pinched: boolean } | null>(null);
+
+  function place(x: number, y: number, zoom: number) {
+    const width = stage.current?.clientWidth || 0;
+    const height = stage.current?.clientHeight || 0;
+    const boundX = width * (zoom - 1) / 2;
+    const boundY = height * (zoom - 1) / 2;
+    const nextPosition = { x: Math.max(-boundX, Math.min(boundX, x)), y: Math.max(-boundY, Math.min(boundY, y)), zoom };
+    positionRef.current = nextPosition;
+    setPosition(nextPosition);
+  }
+
+  function start(event: TouchEvent<HTMLDivElement>, pinched = false) {
+    const [first, second] = Array.from(event.touches);
+    if (!first) return;
+    gesture.current = {
+      x: first.clientX, y: first.clientY,
+      span: second ? Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) : 0,
+      origin: positionRef.current, pinched: Boolean(second) || pinched,
+    };
+  }
+
+  function move(event: TouchEvent<HTMLDivElement>) {
+    const tracking = gesture.current;
+    const [first, second] = Array.from(event.touches);
+    if (!tracking || !first) return;
+    if (second && tracking.span > 0) {
+      const span = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+      place(tracking.origin.x, tracking.origin.y, Math.min(4, Math.max(1, tracking.origin.zoom * span / tracking.span)));
+    } else if (tracking.origin.zoom > 1) {
+      place(tracking.origin.x + first.clientX - tracking.x, tracking.origin.y + first.clientY - tracking.y, tracking.origin.zoom);
+    }
+  }
+
+  function end(event: TouchEvent<HTMLDivElement>) {
+    const tracking = gesture.current;
+    if (!tracking) return;
+    if (event.touches.length) {
+      start(event, tracking.pinched);
+      return;
+    }
+    gesture.current = null;
+    const touch = event.changedTouches[0];
+    if (!touch || tracking.pinched || tracking.origin.zoom !== 1) return;
+    const dx = touch.clientX - tracking.x;
+    const dy = touch.clientY - tracking.y;
+    if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0) next?.();
+      else previous?.();
+    }
+  }
+
+  return <>
+    <div className="image-viewer-canvas" ref={stage}
+      onTouchStart={event => start(event)} onTouchMove={move} onTouchEnd={end}
+      onTouchCancel={() => { gesture.current = null; }}>
+      <img src={src} alt={name} draggable={false} onError={onError}
+        style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${position.zoom})` }} />
+    </div>
+    <button type="button" className="image-viewer-zoom" onClick={() => place(0, 0, position.zoom > 1 ? 1 : 2)}
+      aria-label={position.zoom > 1 ? t('还原大小', 'Reset zoom') : t('放大图片', 'Zoom in')}
+      aria-pressed={position.zoom > 1}>
+      <ViewerIcon icon="zoom" />
+    </button>
+  </>;
+}
+
+function ImageViewerContent({ image, progress, previous, next }: {
+  image: ImageViewerEntry; progress?: FileDownloadState | null; previous?: () => void; next?: () => void;
+}) {
+  const [preview, setPreview] = useState(image.preview || '');
+  const [attempt, retryPreview] = useState(0);
+  const [previewError, setPreviewError] = useState('');
+  const [original, setOriginal] = useState<File>();
+  const [originalUrl, setOriginalUrl] = useState('');
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [originalProgress, setOriginalProgress] = useState<{ received: number; size: number }>();
+  const [preparing, setPreparing] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [originalError, setOriginalError] = useState('');
   const [sharing, setSharing] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const supported = canShareImage(file);
+  const transfer = useRef<AbortController | null>(null);
+
   useEffect(() => {
-    const imageUrl = URL.createObjectURL(file);
-    setUrl(imageUrl);
-    dialog.current?.showModal();
-    return () => URL.revokeObjectURL(imageUrl);
-  }, [file]);
-  const save = () => {
+    if (!image.readPreview || (image.preview && !attempt)) return;
+    const controller = new AbortController();
+    void image.readPreview(controller.signal).then(url => { if (!controller.signal.aborted) setPreview(url); })
+      .catch(error => { if (!controller.signal.aborted) setPreviewError(previewFailure(error)); });
+    return () => controller.abort();
+  }, [attempt, image]);
+
+  useEffect(() => {
+    if (!original) return;
+    const url = URL.createObjectURL(original);
+    setOriginalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [original]);
+
+  useEffect(() => () => transfer.current?.abort(), []);
+
+  async function prepare(action: 'view' | 'share' | 'download') {
+    if (original) {
+      if (action === 'view') setShowOriginal(value => !value);
+      return;
+    }
+    if (!image.readOriginal || transfer.current) return;
+    const controller = new AbortController();
+    transfer.current = controller;
+    setOriginalError('');
+    setNotice('');
+    setOriginalProgress(undefined);
+    setPreparing(true);
+    try {
+      const file = await image.readOriginal(controller.signal, (received, size) => {
+        if (transfer.current === controller) setOriginalProgress({ received, size });
+      });
+      if (controller.signal.aborted) return;
+      if (!file) throw Error(t('原图读取已中断，请重试。', 'Reading the original was interrupted. Retry.'));
+      setOriginal(file);
+      const canView = file.type.startsWith('image/');
+      setShowOriginal(canView);
+      if (!canView) {
+        setNotice(t('当前格式可下载原文件。', 'Download the original file to open this format.'));
+      } else if (action === 'share') setNotice(canShareImage(file)
+        ? t('原图已就绪，点击「分享图片」打开系统菜单。', 'Original ready. Tap Share image to open the system menu.')
+        : t('此浏览器无法分享该文件，可以长按保存或下载原图。', 'This browser cannot share this file. Touch and hold to save or download the original.'));
+      else if (action === 'download') setNotice(t('原图已就绪，点击「下载原图」开始下载。', 'Original ready. Tap Download original to download it.'));
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setOriginalError(error instanceof Error && error.message === 'image_transfer_changed'
+          ? t('图片在读取时发生变化，请重试。', 'The image changed while reading it. Retry.')
+          : friendlyError(error));
+      }
+    } finally {
+      if (transfer.current === controller) {
+        transfer.current = null;
+        if (!controller.signal.aborted) setPreparing(false);
+      }
+    }
+  }
+
+  function cancel() {
+    transfer.current?.abort();
+    transfer.current = null;
+    setPreparing(false);
+    setNotice(t('已取消读取原图。', 'Reading the original was cancelled.'));
+  }
+
+  function share() {
+    if (!original) { void prepare('share'); return; }
     setSharing(true);
-    setFailed(false);
-    // Invoke synchronously inside the user's fresh click, after the transfer has finished.
-    void shareImage(file).then(result => {
-      if (result === 'unavailable') setFailed(true);
-    }).catch(() => setFailed(true)).finally(() => setSharing(false));
-  };
-  return createPortal(
-    <dialog ref={dialog} className="image-save-dialog" aria-labelledby="image-save-title"
-      onCancel={event => { event.preventDefault(); onClose(); }}>
-      <header>
-        <div><strong id="image-save-title">{t('保存图片', 'Save image')}</strong><small>{file.name} · {formatBytes(file.size)}</small></div>
-        <button type="button" onClick={onClose} aria-label={t('关闭保存图片', 'Close save image')}>×</button>
+    setNotice('');
+    void shareImage(original).then(result => {
+      if (result === 'unavailable') setNotice(t('系统分享不可用，可以下载或长按原图。', 'System sharing is unavailable. Download or touch and hold the original.'));
+    }).catch(() => setNotice(t('无法打开系统分享，可以下载或长按原图。', 'Sharing could not open. Download or touch and hold the original.')))
+      .finally(() => setSharing(false));
+  }
+
+  const supportsShare = original ? original.type.startsWith('image/') && canShareImage(original) : typeof navigator !== 'undefined'
+    && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+  const source = showOriginal && originalUrl ? originalUrl : preview;
+  const reading = progress || originalProgress;
+  const percent = reading?.size ? Math.min(100, Math.floor(reading.received / reading.size * 100)) : null;
+
+  return <>
+    <div className="image-viewer-body">
+      {source ? <ImageCanvas key={source} src={source} name={image.name} previous={previous} next={next}
+        onError={() => {
+          if (showOriginal && originalUrl) {
+            setShowOriginal(false);
+            setOriginalError(t('浏览器无法显示原图，可以下载原文件。', 'This browser cannot display the original. You can download the file.'));
+          } else {
+            setPreview('');
+            setPreviewError(previewFailure(undefined));
+          }
+        }} />
+        : <div className="image-viewer-empty" role="status">
+          <p>{previewError || (image.readPreview
+            ? t('正在读取图片…', 'Loading image…') : t('图片预览暂不可用。', 'Image preview is unavailable.'))}</p>
+          {previewError && image.readPreview && <button type="button" onClick={() => {
+            setPreviewError('');
+            retryPreview(attempt + 1);
+          }}>{t('重试预览', 'Retry preview')}</button>}
+        </div>}
+      {previous && <button className="image-viewer-arrow previous" type="button" aria-label={t('上一张', 'Previous image')} onClick={previous}><ViewerIcon icon="previous" /></button>}
+      {next && <button className="image-viewer-arrow next" type="button" aria-label={t('下一张', 'Next image')} onClick={next}><ViewerIcon icon="next" /></button>}
+    </div>
+    <footer className="image-viewer-footer">
+      {preparing && <div className="image-viewer-progress" role="status">
+        <span>{progress?.paused
+          ? t('连接或页面已暂停，恢复后继续', 'Paused. Resumes when the connection and page are active.')
+          : percent === null ? t('正在读取原图…', 'Reading original…') : t(`正在读取原图 ${percent}%`, `Reading original ${percent}%`)}</span>
+        <button type="button" onClick={cancel}>{t('取消', 'Cancel')}</button>
+        <progress value={percent ?? undefined} max={100} aria-label={t('原图读取进度', 'Original image progress')} />
+      </div>}
+      {!!originalError && <div className="image-viewer-notice" role="status">
+        <span>{originalError}</span>
+        {!original && <button type="button" onClick={() => void prepare('view')}>{t('重试读取', 'Retry original')}</button>}
+      </div>}
+      {notice && <p className="image-viewer-note" role="status">{notice}</p>}
+      {!preparing && !notice && !originalError && <p className="image-viewer-note">{showOriginal && originalUrl
+        ? [t('原图', 'Original'), formatBytes(original!.size), !supportsShare ? t('可长按保存', 'Touch and hold to save') : ''].filter(Boolean).join(' · ')
+        : source ? t('压缩预览', 'Compressed preview') : ''}</p>}
+      <div className="image-viewer-actions">
+        {image.readOriginal && (!original || (preview && original.type.startsWith('image/'))) && <button type="button" disabled={preparing}
+          onClick={() => void prepare('view')}><ViewerIcon icon="zoom" />
+          {showOriginal ? t('查看预览', 'View preview') : t('查看原图', 'View original')}</button>}
+        {supportsShare && (original || image.readOriginal) && <button type="button" disabled={preparing || sharing}
+          onClick={share}><ViewerIcon icon="share" />{t('分享图片', 'Share image')}</button>}
+        {originalUrl && original
+          ? <a href={originalUrl} download={original.name} onClick={() => setNotice('')}><ViewerIcon icon="download" />{t('下载原图', 'Download original')}</a>
+          : (image.readOriginal || image.downloadFile) && <button type="button" disabled={preparing}
+            onClick={() => image.readOriginal ? void prepare('download') : image.downloadFile?.()}>
+            <ViewerIcon icon="download" />{t('下载原图', 'Download original')}</button>}
+      </div>
+    </footer>
+  </>;
+}
+
+export function ImageViewer({ images, initialIndex = 0, progress, onClose }: {
+  images: ImageViewerEntry[]; initialIndex?: number; progress?: FileDownloadState | null; onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [index, setIndex] = useState(initialIndex);
+  const image = images[index];
+  const previous = index > 0 ? () => setIndex(index - 1) : undefined;
+  const next = index < images.length - 1 ? () => setIndex(index + 1) : undefined;
+
+  useEffect(() => {
+    if (dialog.current?.showModal) dialog.current.showModal();
+    else dialog.current?.setAttribute('open', '');
+  }, []);
+
+  return image && createPortal(
+    <dialog ref={dialog} role="dialog" className="image-viewer" aria-label={t('图片预览', 'Image preview')}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') event.stopPropagation();
+        if (event.key === 'ArrowLeft' && previous) { event.preventDefault(); previous(); }
+        if (event.key === 'ArrowRight' && next) { event.preventDefault(); next(); }
+      }}>
+      <header className="image-viewer-header">
+        <div><strong title={image.name}>{image.name}</strong>
+          {images.length > 1 && <small aria-live="polite">{index + 1} / {images.length}</small>}</div>
+        <button type="button" aria-label={t('关闭图片预览', 'Close image preview')} onClick={onClose}><ViewerIcon icon="close" /></button>
       </header>
-      <div className="image-save-preview">{url && <img src={url} alt={file.name} />}</div>
-      <footer>
-        <p>{supported && !failed
-          ? t('点击下方按钮，在系统菜单中选择「存储图像」。也可以长按原图保存。', 'Open the system menu and choose Save Image. You can also touch and hold the original image to save it.')
-          : t('请长按上方原图，选择「存储到照片」。也可以下载原文件。', 'Touch and hold the original image above and choose Save to Photos, or download the original file.')}</p>
-        {failed && <p role="status">{t('无法打开系统分享，请长按原图保存，或在 Safari 中打开本页。', 'Unable to open sharing. Touch and hold the image, or open this page in Safari.')}</p>}
-        <div className="image-save-actions">
-          {supported && <button type="button" className="image-save-primary" disabled={sharing} onClick={save}>
-            {sharing ? t('分享菜单已打开…', 'Sharing…') : t('保存到相册／分享', 'Save to Photos / Share')}
-          </button>}
-          <a href={url || undefined} download={file.name}>{t('下载原图', 'Download original')}</a>
-        </div>
-      </footer>
+      <ImageViewerContent key={image.key} image={image} progress={progress?.path === image.key ? progress : null}
+        previous={previous} next={next} />
     </dialog>, document.body,
   );
 }

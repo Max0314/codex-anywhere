@@ -145,6 +145,8 @@ export type TurnDiffDocument = {
 export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number };
 export type DownloadFileChunk = { offset: number; nextOffset: number; done: boolean; data: string };
 export type FileDownloadState = {
+  destination: 'download' | 'image' | 'viewer';
+  path: string;
   name: string;
   size: number;
   received: number;

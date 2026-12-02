@@ -39,8 +39,9 @@ import { buildAttachmentMessage, uploadAttachments, type SentAttachment, type At
 import { MAX_ATTACHMENTS, useAttachmentDraft, type DraftAttachment } from './attachment-draft';
 import { AttachmentTray } from './attachment-tray';
 import { useFileTransfer } from './file-transfer';
-import { ImageSaveDialog } from './image-save-dialog';
-import { readSpreadsheet, useFilePreviews } from './file-preview-client';
+import { ImageViewer, type ImageViewerEntry, type OpenMessageImages } from './image-save-dialog';
+import { useFilePreviews } from './file-preview-client';
+import { AttachmentAccess } from './file-preview-window';
 import { restoreOwnedTurn } from './owned-turn';
 import { t } from './i18n';
 import { adoptDeliveryThread, confirmedDelivery, useDeliveryNotice, visibleDelivery, type MessageDelivery } from './message-delivery';
@@ -581,15 +582,34 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
   };
 
-  const { fileDownload, downloadLocalFile, cancelFileDownload, imageToSave, saveLocalImage, closeImageSave } = useFileTransfer({
+  const { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails } = useFileTransfer({
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId);
-  const readWorkbook = useCallback((path: string, signal: AbortSignal) => {
-    const selection = selectedRequestRef.current;
-    return readSpreadsheet((action, payload, options) => selection === selectedRequestRef.current
-      ? request(action, payload, options) : Promise.reject(new Error('download_cancelled')), path, signal);
-  }, [request]);
+  const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
+  const [imageGallery, setImageGallery] = useState<{ scope: string; path: string; images: ImageViewerEntry[] } | null>(null);
+  const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
+    setImageGallery({
+      scope: imageScope, path,
+      images: images.map(image => ({
+        key: image.path, name: image.name, preview: image.preview,
+        readPreview: signal => readPreviewImage(image.path, signal),
+        readOriginal: signal => readImageOriginal(image.path, signal),
+      })),
+    });
+  }, [imageScope, readImageOriginal, readPreviewImage]);
+  useEffect(() => {
+    setImageGallery(current => current?.scope === imageScope ? current : null);
+  }, [imageScope]);
+  const readWorkbook = useCallback(async (path: string, signal: AbortSignal) => {
+    const original = await readViewerFile(path, signal, 5 * 1024 * 1024).catch(error => {
+      if (error instanceof Error && error.message === 'file_preview_too_large') throw Error('spreadsheet_too_large');
+      throw error;
+    });
+    if (!original || signal.aborted) throw Error('download_cancelled');
+    const { parseSpreadsheet } = await import('./spreadsheet-preview');
+    return parseSpreadsheet(new Uint8Array(await original.arrayBuffer()));
+  }, [readViewerFile]);
 
   const {
     connectorStatus,
@@ -636,7 +656,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     [sessions, threadId, openedSession],
   );
 
-  const { attachmentUrls, rememberImage, retryImages } = useTimelineImages(
+  const { attachmentUrls, rememberImage, retryImages, observeImage } = useTimelineImages(
     `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
   );
 
@@ -2701,6 +2721,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         {editTarget && editTarget.environment === environmentId && editTarget.threadId === threadId
           && editTarget.selection === selectedRequestRef.current && <MessageEditDialog
           originalText={editTarget.item.text} onPrepare={prepareMessageEdit} onSubmit={submitMessageEdit} onClose={closeMessageEditor} />}
+        <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload,
+          readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
         <ThreadReferenceContext.Provider value={{ childIds, sessions: referenceSessions, open: openReferencedThread }}><ConversationTimeline
           onEditMessage={connectorStatus?.mode === 'desktop' && connectorStatus.capabilities.desktopNativeState === false ? undefined : openMessageEditor}
           editDisabled={!online || executionActive || uploading || editingMessage}
@@ -2720,6 +2742,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           resolvedQuestionAnswers={resolvedQuestionAnswers}
           knownAttachments={knownAttachments}
           attachmentUrls={attachmentUrls}
+          imageOnline={online}
           onRetryImages={retryImages}
           executionActive={executionActive}
           progressAnimationReady={followState !== 'checking'}
@@ -2727,13 +2750,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           onScroll={handleMessageScroll}
           onLoadOlder={loadOlder}
           onDownloadFile={downloadLocalFile}
-          onSaveImage={saveLocalImage}
+          onOpenImages={openMessageImages}
+          onObserveImage={observeImage}
           onReadTextFile={readTextFile}
           onReadTurnDiff={readTurnDiff}
           onReadVisualization={readVisualization}
           onReadPreviewImage={readPreviewImage}
           onReadWorkbook={readWorkbook}
         /></ThreadReferenceContext.Provider>
+        </AttachmentAccess.Provider>
         <div className="execution-strip">
           {(deliveryReceipt || (!compactionStartedAt && executionActive)) && (
             <LiveActivityStatus
@@ -2754,8 +2779,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               </div>}
             />
           )}
-          <DownloadIndicator download={fileDownload} onCancel={cancelFileDownload} />
-          {imageToSave && <ImageSaveDialog file={imageToSave} onClose={closeImageSave} />}
+          <DownloadIndicator download={fileDownload?.destination === 'download' ? fileDownload : null} onCancel={cancelFileDownload} />
+          {imageGallery?.scope === imageScope && <ImageViewer key={imageGallery.path}
+            images={imageGallery.images}
+            initialIndex={imageGallery.images.findIndex(image => image.key === imageGallery.path)}
+            progress={fileDownload?.destination === 'image' ? fileDownload : null}
+            onClose={() => setImageGallery(null)} />}
         </div>
 
         {lastArchived?.environment === environmentId && (
