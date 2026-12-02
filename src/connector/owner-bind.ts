@@ -23,8 +23,13 @@ const post = async (path: string, body: unknown) => {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   });
-  if (!response.ok)
-    throw Error("Binding request failed (" + response.status + ")");
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: unknown } | null;
+    const reason = body?.error === "intent_expired" ? "bind_expired"
+      : response.status === 401 || response.status === 403 ? "bind_account_denied"
+      : "bind_service_unavailable";
+    throw Error(reason);
+  }
   return response.json() as Promise<any>;
 };
 let intentId = "",
@@ -69,19 +74,21 @@ const server = createServer(async (request, response) => {
     console.log("BOUND");
     server.close();
     clearTimeout(timer);
-  } catch {
+  } catch (error) {
     response.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
     response.end("连接未完成。请回到电脑客户端重新登录。");
-    server.close();
-    clearTimeout(timer);
-    process.exitCode = 1;
+    failure(error);
   }
 });
 const timer = setTimeout(() => {
-  server.close();
-  process.exitCode = 1;
-  console.error("Binding timed out");
+  failure(new Error("bind_expired"));
 }, 300000);
+function failure(error: unknown) {
+  server.close();
+  clearTimeout(timer);
+  process.exitCode = 1;
+  console.error(error instanceof Error && /^bind_[a-z_]+$/.test(error.message) ? error.message : "bind_service_unavailable");
+}
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
 if (!address || typeof address === "string")
@@ -123,12 +130,10 @@ try {
     const windows=process.platform==='win32';
     const child=spawn(windows?'rundll32.exe':process.platform==='darwin'?'/usr/bin/open':'xdg-open',
       windows?['url.dll,FileProtocolHandler',intent.url]:[intent.url],{windowsHide:true,stdio:'ignore'});
-    child.once('error',()=>console.log('请在本机浏览器打开 '+intent.url));
+    child.once('error', () => failure(new Error("bind_browser_failed")));
+    child.once('exit', code => { if (code && !completing) failure(new Error("bind_browser_failed")); });
     child.unref();
   }
-} catch {
-  server.close();
-  clearTimeout(timer);
-  process.exitCode = 1;
-  console.error("无法连接 Fribench，请重试。");
+} catch (error) {
+  failure(error);
 }

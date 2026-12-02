@@ -95,7 +95,7 @@ function setSecurityHeaders(response: ServerResponse, request: IncomingMessage, 
   response.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
   response.setHeader('permissions-policy', 'camera=(self), microphone=(), geolocation=()');
   const webSocketSource = currentWebSocketSource(request, trustProxy);
-  response.setHeader('content-security-policy', `default-src 'self'; connect-src 'self'${['owner', 'account'].includes(process.env.ACCESS_MODE || '') ? ' https://auth.fribench.cn' : ''}${webSocketSource ? ` ${webSocketSource}` : ''}; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors ${embeddingOrigin || "'none'"}`);
+  response.setHeader('content-security-policy', `default-src 'self'; connect-src 'self'${['owner', 'account'].includes(process.env.ACCESS_MODE || '') ? ' https://auth.fribench.cn' : ''}${webSocketSource ? ` ${webSocketSource}` : ''}; style-src 'self'; script-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors ${embeddingOrigin || "'none'"}`);
 }
 
 export function currentWebSocketSource(request: IncomingMessage | undefined, trustProxy: boolean) {

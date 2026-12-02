@@ -99,6 +99,8 @@ export function friendlyError(error: unknown) {
   if (message === 'file_upload_too_large') return t('单个文件不能超过 100 MB。', 'Each file must be 100 MB or smaller.');
   if (message === 'file_upload_unsupported') return t('当前执行端尚不支持文件上传，请更新连接器。', 'Update this environment’s connector to enable file uploads.');
   if (message === 'file_upload_limit') return t('正在上传的文件过多，请稍后重试。', 'Too many uploads are in progress. Try again shortly.');
+  if (message === 'heic_too_large') return t('这张 HEIC 照片超过 40 MiB，请转成 JPEG 后再发送。', 'This HEIC photo exceeds 40 MiB. Convert it to JPEG and try again.');
+  if (message === 'heic_conversion_failed') return t('无法打开这张 HEIC 照片，请转成 JPEG 后再发送。', 'This HEIC photo could not be opened. Convert it to JPEG and try again.');
   if (/^file_upload_(expired|not_found)$/.test(message)) return t('电脑上的上传记录已失效。再次发送将重新上传此文件。', 'The upload record on the computer expired. Send again to restart this file.');
   if (/^file_upload_(expired|not_found|offset_mismatch|changed|protocol_error|write_failed|busy)$/.test(message)) return t('文件上传未完成，请重新发送。', 'The file upload did not complete. Please send it again.');
   if (message === 'attachment_too_large') return t('图片处理后仍超过 4 MB，请换一张更小的图片。', 'The processed image is still larger than 4 MB. Choose a smaller image.');

@@ -193,7 +193,11 @@ $timer.Add_Tick({
         $view.action.process.Dispose()
         $view.action=$null
         if($view.kind -eq 'bind'){
-            $detail.Text=if($ok){'这台电脑已绑定，可以从手机选择。'}else{'登录未完成，请点击登录重试。'}
+            $detail.Text=if($ok){'这台电脑已绑定。从手机打开 Codex Anywhere，选择这台电脑。'}
+                elseif($message -match 'bind_expired'){'浏览器确认已超时。请重新点击「登录 Fribench」并完成确认。'}
+                elseif($message -match 'bind_account_denied'){'当前账号未完成授权。请在浏览器里确认使用与手机相同的 Fribench 账号。'}
+                elseif($message -match 'bind_browser_failed'){'未能打开默认浏览器。请检查 Windows 默认浏览器后重试。'}
+                else{'暂时无法完成连接。请检查这台电脑能访问 codex.fribench.cn，再点击登录。'}
         }elseif($view.kind -eq 'configure'){
             $detail.Text=if($ok){'已保存，正在重新检测工具。'}else{'无法使用这个文件，请选择工具的可执行文件。'}
         }else{

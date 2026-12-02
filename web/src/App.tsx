@@ -40,7 +40,7 @@ import { MAX_ATTACHMENTS, useAttachmentDraft, type DraftAttachment } from './att
 import { AttachmentTray } from './attachment-tray';
 import { useFileTransfer } from './file-transfer';
 import { ImageSaveDialog } from './image-save-dialog';
-import { useFilePreviews } from './file-preview-client';
+import { readSpreadsheet, useFilePreviews } from './file-preview-client';
 import { restoreOwnedTurn } from './owned-turn';
 import { t } from './i18n';
 import { adoptDeliveryThread, confirmedDelivery, useDeliveryNotice, visibleDelivery, type MessageDelivery } from './message-delivery';
@@ -585,6 +585,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId);
+  const readWorkbook = useCallback((path: string, signal: AbortSignal) => {
+    const selection = selectedRequestRef.current;
+    return readSpreadsheet((action, payload, options) => selection === selectedRequestRef.current
+      ? request(action, payload, options) : Promise.reject(new Error('download_cancelled')), path, signal);
+  }, [request]);
 
   const {
     connectorStatus,
@@ -2353,11 +2358,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     return <main className="login-shell"><section className="login-card owner-login-card owner-onboarding">
       <div className="owner-login-mark" aria-hidden="true"><BrandIcon /></div>
       <h1>{empty ? '还没有连接电脑' : '选择一台电脑'}</h1>
-      <p>{empty ? '在电脑上安装 Connector，然后登录同一个 Fribench 账号。连接后，电脑会自动出现在这里。' : '你可以随时点顶部的电脑名称切换。'}</p>
-      {empty ? <><button type="button" className="owner-login-button" onClick={() => {
+      {empty ? <>
+        <ol className="owner-onboarding-steps">
+          <li>在要连接的 Windows 电脑上下载并安装 Connector。</li>
+          <li>打开 Connector，点「登录 Fribench」，在浏览器里确认这台电脑。</li>
+          <li>在电脑上打开已登录的 Codex Desktop。绑定后，电脑会自动出现在这里。</li>
+        </ol>
+        <button type="button" className="owner-login-button" onClick={() => {
         void navigator.clipboard.writeText(location.origin + '/download').then(() => setCopiedDownloadLink(true)).catch(() => location.assign('/download'));
       }}>{copiedDownloadLink ? '已复制下载页链接' : '复制下载页链接'}</button>
-      <p><a className="owner-download-link" href="/download">查看安装说明</a></p></>
+      <p><a className="owner-download-link" href="/download">打开下载与安装说明</a></p></>
       : <button type="button" className="owner-login-button" onClick={() => setDeviceChooser(true)}>选择电脑</button>}
       <p><a href="/_fribench/auth/switch?return_to=%2F">切换 Fribench 账号</a></p>
     </section>{deviceSheet}</main>;
@@ -2678,6 +2688,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           />
         </header>
 
+        {account && !threadId && !creatingNewSession && (!online || (sessionsInitialized && !sessions.length)) && (
+          <section className="owner-onboarding owner-onboarding-steps" role="status">
+            {!online ? '这台电脑的 Connector 已离线。请检查电脑是否开机、已登录 Windows 且联网。'
+              : connectorStatus?.mode === 'desktop' && connectorStatus.desktopOnline === false
+                ? '电脑已连接。请在电脑上打开并登录 Codex Desktop，等连接就绪后即可继续。'
+                : '这台电脑已连接。打开左侧列表即可新建会话。'}
+          </section>
+        )}
         <ThreadFamily family={family} onSelect={session => selectSession(session)} />
         </div>
         {editTarget && editTarget.environment === environmentId && editTarget.threadId === threadId
@@ -2714,6 +2732,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           onReadTurnDiff={readTurnDiff}
           onReadVisualization={readVisualization}
           onReadPreviewImage={readPreviewImage}
+          onReadWorkbook={readWorkbook}
         /></ThreadReferenceContext.Provider>
         <div className="execution-strip">
           {(deliveryReceipt || (!compactionStartedAt && executionActive)) && (

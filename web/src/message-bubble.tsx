@@ -15,6 +15,7 @@ import {
 import { CodePreview } from './code-preview';
 import { isSvgFilePath, SvgPreview } from './svg-preview';
 import { isHtmlFilePath, HtmlPreview } from './html-preview';
+import { SpreadsheetPreview, type SpreadsheetSheet } from './spreadsheet-preview';
 import { MessageMarkdown } from './message-markdown';
 import { QuestionReplyContent } from './question-reply-content';
 import { AgentInstructionsCard } from './agent-instructions-card';
@@ -41,13 +42,15 @@ export type MessageBubbleProps = {
   onReadTurnDiff?: (turnId: string) => Promise<TurnDiffDocument>;
   onReadVisualization: (path: string) => Promise<string>;
   onReadPreviewImage?: (path: string) => Promise<string>;
+  onReadWorkbook?: (path: string, signal: AbortSignal) => Promise<SpreadsheetSheet[]>;
 };
 
 type FilePreviewState = {
   path: string;
   name: string;
   content: string;
-  kind: 'markdown' | 'code' | 'text' | 'image';
+  kind: 'markdown' | 'code' | 'text' | 'image' | 'workbook';
+  sheets?: SpreadsheetSheet[];
   language: string;
   status: 'loading' | 'ready' | 'failed';
   error?: string;
@@ -357,6 +360,7 @@ function MessageBubbleComponent({
   onReadTurnDiff,
   onReadVisualization,
   onReadPreviewImage,
+  onReadWorkbook,
   onRetryImage, onEditMessage, editDisabled,
 }: MessageBubbleProps) {
   const [imageExpanded, setImageExpanded] = useState(false);
@@ -383,6 +387,8 @@ function MessageBubbleComponent({
   const visualizationHistoryEntry = useRef(false);
   const visualizationRequestRef = useRef(0);
   const filePreviewRequestRef = useRef(0);
+  const workbookTransfer = useRef<AbortController | null>(null);
+  useEffect(() => () => workbookTransfer.current?.abort(), []);
   const turnDiffRequestRef = useRef(0);
   const visualizationPathRef = useRef(item.visualization?.path);
   visualizationPathRef.current = item.visualization?.path;
@@ -483,6 +489,24 @@ function MessageBubbleComponent({
   }
 
   const openLocalFile = useCallback(async (path: string) => {
+    workbookTransfer.current?.abort();
+    if (/\.xlsx$/i.test(path) && onReadWorkbook) {
+      filePreviewRequestRef.current += 1;
+      const transfer = new AbortController();
+      workbookTransfer.current = transfer;
+      const preview = { path, name: localFileName(path), content: '', kind: 'workbook' as const, language: '' };
+      setFilePreview({ ...preview, status: 'loading' });
+      try {
+        const sheets = await onReadWorkbook(path, transfer.signal);
+        if (!transfer.signal.aborted) setFilePreview({ ...preview, sheets, status: 'ready' });
+      } catch (error) {
+        if (!transfer.signal.aborted) setFilePreview({ ...preview, status: 'failed',
+          error: error instanceof Error && error.message === 'spreadsheet_too_large'
+            ? t('表格过大，请下载后打开。', 'This workbook is too large to preview. Download it to open it.')
+            : t('表格暂时无法预览。可以重新打开，或下载原文件。', 'The workbook could not be previewed. Reopen it or download the original.') });
+      }
+      return;
+    }
     if (isRasterImageFilePath(path) && onReadPreviewImage) {
       const requestVersion = ++filePreviewRequestRef.current;
       const preview = { path, name: localFileName(path), content: '', kind: 'image' as const, language: '' };
@@ -523,9 +547,10 @@ function MessageBubbleComponent({
         path, name: localFileName(path), content: '', status: 'failed', ...previewInfo,
       });
     }
-  }, [onDownloadFile, onReadTextFile, onReadPreviewImage]);
+  }, [onDownloadFile, onReadTextFile, onReadPreviewImage, onReadWorkbook]);
 
   function closeFilePreview() {
+    workbookTransfer.current?.abort();
     filePreviewRequestRef.current += 1;
     setFilePreview(null);
     setFilePreviewHistory([]);
@@ -716,6 +741,7 @@ function MessageBubbleComponent({
               </div>
             </header>
             <main className={isHtmlFilePath(filePreview.path) ? 'html-preview-container' : undefined} aria-busy={filePreview.status === 'loading'}>
+              {filePreview.status === 'ready' && filePreview.sheets && <SpreadsheetPreview key={filePreview.path} sheets={filePreview.sheets} />}
               {filePreview.status === 'loading' && (
                 <div className="markdown-preview-state">{t('正在读取文件…', 'Loading file…')}</div>
               )}
@@ -740,7 +766,7 @@ function MessageBubbleComponent({
                   <small>{t('此处为压缩预览，下载原图可查看完整画质。', 'This is a compressed preview. Download the original for full quality.')}</small>
                 </div>
               )}
-              {filePreview.status === 'ready' && filePreview.kind !== 'markdown' && filePreview.kind !== 'image' && (
+              {filePreview.status === 'ready' && (filePreview.kind === 'text' || filePreview.kind === 'code') && (
                 isHtmlFilePath(filePreview.path)
                   ? <HtmlPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} path={filePreview.path}
                     onReadImage={onReadPreviewImage} onOpen={(path) => {
@@ -855,6 +881,7 @@ function messageBubblePropsEqual(left: MessageBubbleProps, right: MessageBubbleP
     && left.onReadTurnDiff === right.onReadTurnDiff
     && left.onReadVisualization === right.onReadVisualization
     && left.onReadPreviewImage === right.onReadPreviewImage
+    && left.onReadWorkbook === right.onReadWorkbook
     && left.onRetryImage === right.onRetryImage
     && messagePresentationEqual(left.item, right.item);
 }

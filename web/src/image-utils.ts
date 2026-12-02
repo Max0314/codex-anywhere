@@ -13,7 +13,31 @@ export type UploadedImage = {
 };
 
 export function isUploadImage(file: File) {
-  return ACCEPTED_IMAGE_TYPES.has(file.type);
+  return ACCEPTED_IMAGE_TYPES.has(file.type) || isHeicFile(file);
+}
+
+function isHeicFile(file: File) {
+  return /^image\/(heic|heif)(-sequence)?$/i.test(file.type)
+    || (!ACCEPTED_IMAGE_TYPES.has(file.type) && /\.hei[cf]$/i.test(file.name));
+}
+
+async function convertHeic(file: File) {
+  const jpegName = (file.name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg';
+  if (file.size > 40 * 1024 * 1024) throw new Error('heic_too_large');
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    if (bitmap) {
+      try {
+        const jpeg = await canvasToBlob(drawScaledImage(bitmap, 2048), 0.86);
+        return new File([jpeg], jpegName, { type: 'image/jpeg', lastModified: file.lastModified });
+      } finally {
+        bitmap.close();
+      }
+    }
+  }
+  const { heicTo } = await import('heic-to/csp');
+  const jpeg = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.86 });
+  return new File([jpeg], jpegName, { type: 'image/jpeg', lastModified: file.lastModified });
 }
 
 export function clipboardFiles(clipboard: DataTransfer): File[] {
@@ -29,6 +53,14 @@ export function isValidImagePayload(mimeType: string, data: string) {
 }
 
 export async function prepareImageFile(file: File): Promise<{ file: File; preview?: File }> {
+  if (isHeicFile(file)) {
+    try {
+      file = await convertHeic(file);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'heic_too_large') throw error;
+      throw new Error('heic_conversion_failed');
+    }
+  }
   if (!ACCEPTED_IMAGE_TYPES.has(file.type)) throw new Error('attachment_type_not_allowed');
   if (typeof createImageBitmap !== 'function') {
     if (file.size > MAX_IMAGE_BYTES) throw new Error('attachment_too_large');

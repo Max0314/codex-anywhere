@@ -52,6 +52,7 @@ type ConversationTimelineProps = {
   onReadTurnDiff: (turnId: string) => Promise<TurnDiffDocument>;
   onReadVisualization: (path: string) => Promise<string>;
   onReadPreviewImage: (path: string) => Promise<string>;
+  onReadWorkbook?: import('./message-bubble').MessageBubbleProps['onReadWorkbook'];
 };
 
 export const ConversationTimeline = memo(function ConversationTimeline({
@@ -84,6 +85,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onReadTurnDiff,
   onReadVisualization,
   onReadPreviewImage,
+  onReadWorkbook,
 }: ConversationTimelineProps) {
   const olderHistorySentinelRef = useRef<HTMLButtonElement | null>(null);
   const questionAnswers = useMemo(() => new Map([...timeline.flatMap((item) => (
@@ -183,6 +185,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               onReadTurnDiff={onReadTurnDiff}
               onReadVisualization={onReadVisualization}
               onReadPreviewImage={onReadPreviewImage}
+              onReadWorkbook={onReadWorkbook}
             />
           ))}
         </Suspense>

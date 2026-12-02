@@ -631,7 +631,7 @@ export function EngineWorkspace({
                 {photo ? photo.name : "添加图片"}
                 <input
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"
                   disabled={busy}
                   onChange={(e) => setPhoto(e.target.files?.[0])}
                 />

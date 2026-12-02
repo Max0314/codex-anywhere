@@ -44,6 +44,7 @@ export type ConnectorStatus = {
   enginesV1?: 1;
   legacyCodex?: boolean;
   desktopInputTransport?: 'owner' | 'appTools' | 'unavailable';
+  desktopOnline?: boolean;
   desktopTools?: string[];
   deviceId: string;
   deviceLabel: string;

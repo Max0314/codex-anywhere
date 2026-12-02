@@ -1,13 +1,23 @@
-document
-  .getElementById("download")
-  .addEventListener("click", async function () {
+const windowsDownload = document.getElementById("download");
+const pendingKey = "fribench.codex.download.pending";
+let startingDownload = false;
+async function startWindowsDownload(afterLogin = false) {
+    if (startingDownload) return;
+    startingDownload = true;
+    windowsDownload.disabled = true;
     const status = document.getElementById("status");
+    status.textContent = "正在准备下载…";
     try {
       const response = await fetch("/api/releases/stable", {
         cache: "no-store",
       });
       if (response.status === 401) {
-        location.assign("/_fribench/auth/login?return_to=%2Fdownload");
+        if (afterLogin) {
+          status.textContent = "此浏览器还未建立登录状态，请重新登录后下载。";
+        } else {
+          try { sessionStorage.setItem(pendingKey, "windows"); } catch {}
+          location.assign("/_fribench/auth/login?return_to=" + encodeURIComponent("/download?start=windows"));
+        }
         return;
       }
       if (response.status === 403) {
@@ -19,17 +29,38 @@ document
       }
       if (!response.ok) throw Error();
       const release = await response.json();
-      status.textContent =
-        release.version +
-        " · " +
-        Math.ceil(release.bytes / 1048576) +
-        " MB · SHA-256 " +
-        release.sha256;
+      if (!/^\/downloads\/(?:[a-z0-9][\w.-]*\/){1,2}[a-z0-9][\w.-]*\.exe$/i.test(release.path)) throw Error();
+      status.textContent = "正在启动下载。可在浏览器的下载列表中查看进度。";
       location.assign(release.path);
     } catch {
       status.textContent = "暂时无法下载，请稍后重试。";
+    } finally {
+      startingDownload = false;
+      windowsDownload.disabled = false;
     }
-  });
+}
+windowsDownload.addEventListener("click", () => void startWindowsDownload());
+const returnUrl = new URL(location.href);
+if (returnUrl.searchParams.get("start") === "windows") {
+  returnUrl.searchParams.delete("start");
+  history.replaceState(history.state, "", returnUrl);
+  let pending = false;
+  try {
+    pending = sessionStorage.getItem(pendingKey) === "windows";
+    sessionStorage.removeItem(pendingKey);
+  } catch {}
+  if (pending) void startWindowsDownload(true);
+}
+fetch("/api/releases/windows-info", { cache: "no-store" }).then(async response => {
+  if (!response.ok) return;
+  const info = await response.json();
+  if (typeof info.version !== "string" || !Number.isSafeInteger(info.bytes) || info.bytes <= 0) return;
+  document.getElementById("windows-version").textContent =
+    `${info.version} · ${(info.bytes / 1048576).toFixed(1)} MiB`;
+  document.getElementById("windows-signature").textContent = info.windowsPublisherSigned
+    ? "安装包含 Windows 发布者签名。"
+    : "此安装包未使用 Windows 发布者证书，下载或打开时可能出现信誉提示。";
+}).catch(() => {});
 
 const platforms = document.getElementById('platform');
 const results = document.getElementById('platform-results');
@@ -43,7 +74,7 @@ let failed = false;
 function renderPlatform() {
   const target = platforms.value;
   const windows = target === 'win32-x64';
-  document.getElementById('windows-stable').style.display = windows ? '' : 'none';
+  document.getElementById('windows-stable').hidden = !windows;
   document.getElementById('windows-help').hidden = !windows;
   results.replaceChildren();
   if (!target) return;

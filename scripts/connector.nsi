@@ -100,7 +100,9 @@ Section
   RMDir /r "$StageDirectory"
   StrCpy $StageDirectory ""
   SetRegView 64
+  ClearErrors
   WriteUninstaller "$LOCALAPPDATA\Fribench\CodexConnector\uninstall.exe"
+  IfErrors registration_failed
   !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FribenchCodexConnector"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Fribench Codex Connector"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Fribench"
@@ -109,6 +111,14 @@ Section
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$LOCALAPPDATA\Fribench\CodexConnector\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  IfErrors registration_failed
+  Goto registration_done
+registration_failed:
+  IfSilent +2
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Connector 文件已安装，但 Windows 卸载入口注册失败。请重新运行安装包以修复。"
+  SetErrorLevel 1
+  Abort
+registration_done:
 SectionEnd
 
 Section "Uninstall"

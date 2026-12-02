@@ -1,8 +1,30 @@
 import { useCallback } from 'react';
 import type { BridgeRequest } from './bridge-request-manager';
-import type { TextPreviewDocument, TurnDiffDocument, VisualizationDocument } from './app-types';
+import type { DownloadFileChunk, OpenedDownload, TextPreviewDocument, TurnDiffDocument, VisualizationDocument } from './app-types';
 import type { DownloadedImage } from './app-types';
 import { isValidImagePayload } from './image-utils';
+import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
+
+export async function readSpreadsheet(request: BridgeRequest, path: string, signal: AbortSignal) {
+  const opened = validateDownloadCapability(
+    await request<OpenedDownload>('file.download.open', { path, confirmed: true }, { signal }),
+  );
+  const key = { downloadId: opened.downloadId, downloadToken: opened.downloadToken };
+  try {
+    if (opened.size > 5 * 1024 * 1024) throw new Error('spreadsheet_too_large');
+    const bytes = new Uint8Array(opened.size);
+    let offset = 0;
+    do {
+      const chunk = await request<DownloadFileChunk>('file.download.chunk', { ...key, offset }, { signal });
+      bytes.set(decodeDownloadChunk(chunk, offset, opened.size), offset);
+      offset = chunk.nextOffset;
+    } while (offset < opened.size);
+    if (signal.aborted) throw new Error('download_cancelled');
+    return await (await import('./spreadsheet-preview')).parseSpreadsheet(bytes);
+  } finally {
+    void request('file.download.close', key, { timeoutMs: 5000 }).catch(() => {});
+  }
+}
 
 export function validPreviewText(content: unknown, size: unknown, maximumBytes: number) {
   return typeof content === 'string' && !content.includes('\0')

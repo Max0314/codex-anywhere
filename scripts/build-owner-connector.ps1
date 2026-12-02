@@ -32,7 +32,10 @@ foreach($name in @('connector-settings.ps1','connector-supervisor.ps1','install-
 }
 Copy-Item -LiteralPath $ReleasePublicKey -Destination (Join-Path $package 'release.pub')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/connector.ico') -Destination $package
-$metadata=@{version=$Version;releaseSeq=$ReleaseSequence;sourceSha=$sha;protocol=5;channel=$Channel;platform='win32-x64'}|ConvertTo-Json
+$metadata=@{version=$Version;releaseSeq=$ReleaseSequence;sourceSha=$sha;protocol=5;platform='win32-x64'}
+# The Windows stable stream also serves installed clients that predate platform catalogs.
+if ($Channel -eq 'pilot') { $metadata.channel = $Channel }
+$metadata=$metadata|ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $package 'connector-release.json'),$metadata,[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $output 'connector.nsi'),[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'connector.nsi')),[Text.UTF8Encoding]::new($true))
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $output -Recurse
