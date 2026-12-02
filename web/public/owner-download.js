@@ -44,11 +44,11 @@ fetch("/api/releases/windows-info", { cache: "no-store" }).then(async response =
   if (!response.ok) return;
   const info = await response.json();
   if (typeof info.version !== "string" || !Number.isSafeInteger(info.bytes) || info.bytes <= 0) return;
-  document.getElementById("windows-version").textContent =
-    `x64 · ${info.version} · ${(info.bytes / 1048576).toFixed(1)} MiB`;
-  document.getElementById("windows-signature").textContent = info.windowsPublisherSigned
-    ? "安装包含 Windows 发布者签名。"
-    : "此安装包未使用 Windows 发布者证书，下载或打开时可能出现信誉提示。";
+  const versionLabel = document.getElementById("windows-version");
+  versionLabel.textContent = `${info.version} · ${(info.bytes / 1048576).toFixed(1)} MiB`;
+  versionLabel.hidden = false;
+  windowsUnsigned = info.windowsPublisherSigned === false;
+  windowsSignature.hidden = !windowsUnsigned || !systems.win32.checked;
 }).catch(() => {});
 
 const systems = Object.fromEntries(
@@ -60,8 +60,31 @@ const chips = {
 };
 const results = document.getElementById('platform-results');
 const windowsStable = document.getElementById('windows-stable');
-const windowsHelp = document.getElementById('windows-help');
+const setupGuide = document.getElementById('setup-guide');
+const setupInstall = document.getElementById('setup-install');
+const setupSignIn = document.getElementById('setup-sign-in');
+const setupUninstall = document.getElementById('setup-uninstall');
+const windowsSignature = document.getElementById('windows-signature');
+const downloadAccount = document.getElementById('download-account');
 const downloadLogin = document.getElementById('download-login');
+const browserSignIn = '打开 Connector，点击「登录 Fribench」，然后在浏览器中确认。';
+const setupCopy = {
+  win32: {
+    install: '在电脑上打开下载的安装包，按提示完成安装。',
+    signIn: browserSignIn,
+    uninstall: '打开 Windows 设置 → 应用 → 已安装的应用，找到 Fribench Codex Connector 并卸载。',
+  },
+  darwin: {
+    install: '打开下载的 DMG，将 Connector 拖入个人应用程序文件夹（~/Applications）。',
+    signIn: browserSignIn,
+    uninstall: '打开 Connector，在屏幕顶部的应用菜单中选择「卸载 Fribench Connector…」。',
+  },
+  linux: {
+    install: '解压安装包，在 fribench-connector 目录运行 sh install.sh。',
+    signIn: '运行 ~/.local/bin/fribench-connector login，在浏览器中确认。',
+    uninstall: '在终端运行 ~/.local/bin/fribench-connector uninstall。',
+  },
+};
 const mac = /Mac/i.test(navigator.platform);
 const linux = /Linux/i.test(navigator.platform);
 const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (mac && navigator.maxTouchPoints > 1);
@@ -73,20 +96,23 @@ const savedTarget = [...document.querySelectorAll('.chip-options input')].find(i
 let manuallySelected = false;
 let releases = [];
 let catalogStatus = 'loading';
+let windowsUnsigned = false;
 
 function renderPlatform() {
   const system = Object.values(systems).find(input => input.checked)?.value;
   const windows = system === 'win32';
   const target = windows ? 'win32-x64' : chips[system]?.querySelector('input:checked')?.value;
+  const rows = target ? releases.filter(row => row.platform === target) : [];
   windowsStable.hidden = !windows;
-  windowsHelp.hidden = !windows;
+  setupGuide.hidden = !windows && !rows.length;
+  windowsSignature.hidden = !windows || !windowsUnsigned;
+  downloadAccount.hidden = catalogStatus === 'ready';
   for (const [family, fieldset] of Object.entries(chips)) fieldset.hidden = family !== system;
   const loginReturn = !windows && target ? '/download?platform=' + target : '/download';
   downloadLogin.href = '/_fribench/auth/login?return_to=' + encodeURIComponent(loginReturn);
   results.replaceChildren();
   if (!target) return;
 
-  const rows = releases.filter(row => row.platform === target);
   for (const row of rows) {
     const card = document.createElement('div');
     card.className = 'download-card';
@@ -94,7 +120,7 @@ function renderPlatform() {
     const title = document.createElement('h2');
     title.textContent = (row.channel === 'pilot' ? '试用版 ' : '稳定版 ') + row.version;
     const detail = document.createElement('p');
-    const requirement = system === 'linux' ? 'Ubuntu 22.04 或 24.04 · systemd 用户服务' :
+    const requirement = system === 'linux' ? 'Ubuntu 22.04 或 24.04' :
       system === 'darwin' ? 'macOS 14 或更高版本' : 'Windows 11';
     detail.textContent = [
       (row.bytes / 1048576).toFixed(1) + ' MiB', requirement, row.publishedAt?.slice(0, 10),
@@ -108,22 +134,11 @@ function renderPlatform() {
     results.append(card);
   }
 
-  if (rows.length && !windows) {
-    const help = document.createElement('details');
-    help.className = 'requirements';
-    const summary = document.createElement('summary');
-    summary.textContent = '安装与卸载';
-    const install = document.createElement('p');
-    const remove = document.createElement('p');
-    if (system === 'darwin') {
-      install.textContent = '打开 DMG，把 Connector 拖到个人应用程序目录（~/Applications），再打开并登录。';
-      remove.textContent = '卸载时，打开 Connector，在屏幕顶部的应用菜单选「卸载 Fribench Connector…」。';
-    } else {
-      install.textContent = '解压安装包，在 fribench-connector 目录运行 sh install.sh，再运行 ~/.local/bin/fribench-connector login。';
-      remove.textContent = '卸载只需运行 ~/.local/bin/fribench-connector uninstall。';
-    }
-    help.append(summary, install, remove);
-    results.append(help);
+  if (windows || rows.length) {
+    const copy = setupCopy[system];
+    setupInstall.textContent = copy.install;
+    setupSignIn.textContent = copy.signIn;
+    setupUninstall.textContent = copy.uninstall;
   }
 
   if (!windows && !rows.length) {
@@ -132,7 +147,7 @@ function renderPlatform() {
     note.textContent = {
       loading: '正在查询安装包…',
       unavailable: '暂时无法查询安装包，请刷新重试。',
-      login: '登录 Fribench 后可查看此账号可用的版本。',
+      login: '登录后查看适用的安装包。',
       ready: '当前没有可下载的安装包。',
     }[catalogStatus];
     results.append(note);

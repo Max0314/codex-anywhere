@@ -20,8 +20,6 @@ button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--muted); outline-offset: 4px; }
 #status { width: 100%; margin: 0; }
 #status:empty { display: none; }
-.requirements { padding: 30px 0 12px; }
-.requirements p { margin: 12px 0; }
 .account-link { padding-top: 18px; border-top: 1px solid var(--border); font-size: 12px; }
 @media (max-width: 480px) { main { padding: 24px 24px 40px; } .app-mark { margin-top: 38px; } .download-card { padding: 20px; } .download-card button { width: 100%; } }
 
@@ -112,9 +110,43 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--muted); outline
   text-decoration: none;
 }
 .platform-status { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 13px; font-size: 13px; }
-.connector-download .requirements { padding: 4px 0 0; }
-.connector-download summary { width: fit-content; padding: 10px 0; font-size: 13px; font-weight: 600; cursor: pointer; }
-.connector-download .requirements p { margin: 0 0 10px; font-size: 13px; }
+.setup-guide { margin: 22px 0 0; }
+.setup-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 10px 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  list-style: none;
+  counter-reset: setup-step;
+}
+.setup-steps li { padding: 14px; counter-increment: setup-step; }
+.setup-steps li + li { border-inline-start: 1px solid var(--border); }
+.setup-steps li::before {
+  content: counter(setup-step);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: var(--selected-bg);
+  color: var(--selected-text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.setup-steps strong { display: block; font-size: 14px; font-weight: 650; }
+.setup-steps p, .setup-note, .install-help p { margin: 5px 0 0; font-size: 13px; line-height: 1.6; }
+.setup-note { margin-top: 10px; }
+.install-help summary { width: fit-content; padding: 8px 0; font-size: 13px; font-weight: 600; cursor: pointer; }
+@media (max-width: 580px) {
+  .setup-steps { grid-template-columns: 1fr; }
+  .setup-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; gap: 2px 10px; }
+  .setup-steps li + li { border-inline-start: 0; border-top: 1px solid var(--border); }
+  .setup-steps li::before { grid-row: span 2; margin-bottom: 0; }
+  .setup-steps p { grid-column: 2; margin: 0; }
+}
 .connector-download .account-link { margin: 18px 0 0; padding-top: 13px; }
 @media (max-width: 480px) {
   .connector-download .app-mark { margin-top: 24px; }

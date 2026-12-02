@@ -956,10 +956,10 @@ export class OwnerAccess {
             <div class="app-mark" aria-hidden="true">&gt;_</div>
             <p class="eyebrow">CODEX ANYWHERE</p>
             <h1>在手机上继续电脑里的会话</h1>
-            <p class="intro">在要连接的电脑上安装 Fribench Connector，再用同一账号从手机进入。</p>
+            <p class="intro">在想远程访问的电脑上安装 Fribench Connector。</p>
           </header>
           <aside id="phone-tip" class="phone-tip" hidden>
-            <p>请在要连接的电脑上打开此页并安装。</p>
+            <p>在电脑上打开链接并安装。</p>
             <button type="button" id="copy-url">复制链接</button>
             <a id="copy-fallback" href="/download" hidden></a>
             <span id="copy-status" role="status"></span>
@@ -998,19 +998,27 @@ export class OwnerAccess {
             <p>在终端运行 <code>uname -m</code>，<code>x86_64</code> 对应 x64，<code>aarch64</code> 对应 ARM64。</p>
           </fieldset>
           <div id="windows-stable" class="download-card" hidden>
-            <div><h2>Windows 11 安装包</h2><p id="windows-version">x64</p></div>
+            <div><h2>Fribench Connector</h2><p id="windows-version" hidden></p></div>
             <button type="button" id="download">下载安装包 ↓</button>
-            <p id="windows-signature"></p><p id="status" role="status"></p>
+            <p id="status" role="status"></p>
           </div>
           <div id="platform-results" aria-live="polite"></div>
-          <details id="windows-help" class="requirements" hidden>
-            <summary>安装与卸载</summary>
-            <p>在已安装并登录 Codex Desktop 的 Windows 用户下安装。安装包内置运行环境，无需另外安装 Node.js 或 Git。</p>
-            <p>首次打开客户端，点击「登录 Fribench」并在浏览器确认。以后登录 Windows 后会自动连接。每台电脑安装相同的客户端，在手机侧栏切换电脑。</p>
-            <p>远程使用时，电脑需保持开机、登录和联网。卸载时，在 Windows 设置 → 应用 → 已安装的应用中找到 Fribench Codex Connector。</p>
-          </details>
-          <p class="account-link"><a id="download-login" href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a> 后可下载和管理设备</p>
-        </div><script src="/owner-download.js?v=2"></script>`,
+          <section id="setup-guide" class="setup-guide" aria-labelledby="setup-guide-title" hidden>
+            <h2 id="setup-guide-title">开始使用</h2>
+            <ol class="setup-steps" role="list">
+              <li><strong>安装 Connector</strong><p id="setup-install"></p></li>
+              <li><strong>登录 Fribench</strong><p id="setup-sign-in"></p></li>
+              <li><strong>从手机连接</strong><p>在手机浏览器打开本站，登录同一账号，在会话侧栏选择这台电脑。</p></li>
+            </ol>
+            <p class="setup-note">远程使用时，请让电脑保持开机、联网并登录系统。</p>
+            <details class="install-help">
+              <summary>安装与卸载帮助</summary>
+              <p id="windows-signature" hidden>如果浏览器或 Windows 提示无法验证发布者，请核对安装包来自此页面。</p>
+              <p id="setup-uninstall"></p>
+            </details>
+          </section>
+          <p id="download-account" class="account-link"><a id="download-login" href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a></p>
+        </div><script src="/owner-download.js?v=3"></script>`,
       ),
     );
   }
@@ -1028,5 +1036,5 @@ function escapeHtml(value: string) {
   );
 }
 function page(title: string, body: string) {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/icons/icon-32.png?v=3"><link rel="apple-touch-icon" href="/icons/icon-180.png?v=3"><script src="/theme-init.js"></script><link rel="stylesheet" href="/owner.css?v=2"><title>${title}</title><main>${body}</main></html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/icons/icon-32.png?v=3"><link rel="apple-touch-icon" href="/icons/icon-180.png?v=3"><script src="/theme-init.js"></script><link rel="stylesheet" href="/owner.css?v=3"><title>${title}</title><main>${body}</main></html>`;
 }
