@@ -950,7 +950,67 @@ export class OwnerAccess {
     response.end(
       page(
         "下载客户端",
-        '<a class="back-link" href="/">← 返回会话</a><div class="app-mark" aria-hidden="true">&gt;_</div><p class="eyebrow">CODEX ANYWHERE</p><h1>在手机上继续电脑里的会话</h1><p class="intro">在要连接的电脑上安装 Fribench Connector，再用同一账号从手机进入。</p><section id="platform-picker" class="requirements" hidden><label>选择电脑系统 <select id="platform"><option value="win32-x64">Windows 11 · x64</option><option value="darwin-arm64">macOS · Apple 芯片</option><option value="darwin-x64">macOS · Intel</option><option value="linux-x64">Ubuntu · x64</option><option value="linux-arm64">Ubuntu · ARM64</option></select></label><p id="phone-tip" hidden>在要连接的电脑上打开此页，安装后可从手机访问。 <button id="copy-url">复制链接</button></p></section><div id="windows-stable" class="download-card"><div><h2>Windows 客户端</h2><p>Windows 11 · x64</p><p id="windows-version"></p></div><button id="download">下载安装包 ↓</button><p id="windows-signature"></p><p id="status" role="status"></p></div><section id="platform-results" aria-live="polite"></section><section id="windows-help" class="requirements"><h2>开始之前</h2><p>在已安装并登录 Codex Desktop 的 Windows 用户下安装。安装包内置运行环境，无需另外安装 Node.js 或 Git。</p><p>首次打开客户端，点击「登录 Fribench」并在浏览器确认。以后登录 Windows 后会自动连接。每台电脑安装相同的客户端，在手机侧栏切换电脑。</p><p>远程使用时，电脑需保持开机、登录和联网。</p></section><p class="account-link"><a href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a> 后可下载和管理设备</p><script src="/owner-download.js"></script>',
+        `<div class="connector-download">
+          <a class="back-link" href="/">← 返回会话</a>
+          <header class="download-hero">
+            <div class="app-mark" aria-hidden="true">&gt;_</div>
+            <p class="eyebrow">CODEX ANYWHERE</p>
+            <h1>在手机上继续电脑里的会话</h1>
+            <p class="intro">在要连接的电脑上安装 Fribench Connector，再用同一账号从手机进入。</p>
+          </header>
+          <aside id="phone-tip" class="phone-tip" hidden>
+            <p>请在要连接的电脑上打开此页并安装。</p>
+            <button type="button" id="copy-url">复制链接</button>
+            <a id="copy-fallback" href="/download" hidden></a>
+            <span id="copy-status" role="status"></span>
+          </aside>
+          <fieldset class="system-picker">
+            <legend>选择电脑系统</legend>
+            <div class="system-options">
+              <label class="system-option">
+                <input type="radio" name="system" value="win32">
+                <span class="system-card"><strong>Windows</strong><span>Windows 11 · x64</span></span>
+              </label>
+              <label class="system-option">
+                <input type="radio" name="system" value="darwin">
+                <span class="system-card"><strong>macOS</strong><span>Apple 芯片或 Intel</span></span>
+              </label>
+              <label class="system-option">
+                <input type="radio" name="system" value="linux">
+                <span class="system-card"><strong>Ubuntu</strong><span>22.04 或 24.04</span></span>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset id="darwin-options" class="chip-picker" hidden>
+            <legend>选择 Mac 芯片</legend>
+            <div class="chip-options">
+              <label class="system-option"><input type="radio" name="darwin-chip" value="darwin-arm64"><span>Apple 芯片</span></label>
+              <label class="system-option"><input type="radio" name="darwin-chip" value="darwin-x64"><span>Intel</span></label>
+            </div>
+            <p>在苹果菜单的「关于本机」中查看芯片或处理器。</p>
+          </fieldset>
+          <fieldset id="linux-options" class="chip-picker" hidden>
+            <legend>选择 Ubuntu 架构</legend>
+            <div class="chip-options">
+              <label class="system-option"><input type="radio" name="linux-chip" value="linux-x64"><span>x64</span></label>
+              <label class="system-option"><input type="radio" name="linux-chip" value="linux-arm64"><span>ARM64</span></label>
+            </div>
+            <p>在终端运行 <code>uname -m</code>，<code>x86_64</code> 对应 x64，<code>aarch64</code> 对应 ARM64。</p>
+          </fieldset>
+          <div id="windows-stable" class="download-card" hidden>
+            <div><h2>Windows 11 安装包</h2><p id="windows-version">x64</p></div>
+            <button type="button" id="download">下载安装包 ↓</button>
+            <p id="windows-signature"></p><p id="status" role="status"></p>
+          </div>
+          <div id="platform-results" aria-live="polite"></div>
+          <details id="windows-help" class="requirements" hidden>
+            <summary>安装与卸载</summary>
+            <p>在已安装并登录 Codex Desktop 的 Windows 用户下安装。安装包内置运行环境，无需另外安装 Node.js 或 Git。</p>
+            <p>首次打开客户端，点击「登录 Fribench」并在浏览器确认。以后登录 Windows 后会自动连接。每台电脑安装相同的客户端，在手机侧栏切换电脑。</p>
+            <p>远程使用时，电脑需保持开机、登录和联网。卸载时，在 Windows 设置 → 应用 → 已安装的应用中找到 Fribench Codex Connector。</p>
+          </details>
+          <p class="account-link"><a id="download-login" href="/_fribench/auth/login?return_to=%2Fdownload">登录 Fribench</a> 后可下载和管理设备</p>
+        </div><script src="/owner-download.js?v=2"></script>`,
       ),
     );
   }
@@ -968,5 +1028,5 @@ function escapeHtml(value: string) {
   );
 }
 function page(title: string, body: string) {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/icons/icon-32.png?v=3"><link rel="apple-touch-icon" href="/icons/icon-180.png?v=3"><script src="/theme-init.js"></script><link rel="stylesheet" href="/owner.css"><title>${title}</title><main>${body}</main></html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/icons/icon-32.png?v=3"><link rel="apple-touch-icon" href="/icons/icon-180.png?v=3"><script src="/theme-init.js"></script><link rel="stylesheet" href="/owner.css?v=2"><title>${title}</title><main>${body}</main></html>`;
 }

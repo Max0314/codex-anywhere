@@ -24,3 +24,104 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--muted); outline
 .requirements p { margin: 12px 0; }
 .account-link { padding-top: 18px; border-top: 1px solid var(--border); font-size: 12px; }
 @media (max-width: 480px) { main { padding: 24px 24px 40px; } .app-mark { margin-top: 38px; } .download-card { padding: 20px; } .download-card button { width: 100%; } }
+
+.connector-download {
+  --selected-bg: light-dark(#eef4ff, #202c42);
+  --selected-border: light-dark(#3768c7, #8cb3ff);
+  --selected-text: light-dark(#254c97, #c7daff);
+}
+.connector-download [hidden] { display: none; }
+.connector-download .app-mark { margin: 32px 0 16px; }
+.connector-download .eyebrow { margin: 0 0 8px; }
+.connector-download .intro { margin-bottom: 30px; }
+.system-picker, .chip-picker { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
+.system-picker legend, .chip-picker legend { margin-bottom: 10px; padding: 0; font-size: 14px; font-weight: 600; }
+.system-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.system-option { position: relative; cursor: pointer; }
+.system-option input, #copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.system-card { display: grid; gap: 6px; height: 100%; padding: 15px 36px 15px 14px; }
+.system-card strong { font-size: 16px; font-weight: 650; }
+.system-card span { color: var(--muted); font-size: 12px; }
+.system-option > span { border: 1px solid var(--border); border-radius: 13px; background: var(--panel); }
+.system-option:hover > span { border-color: var(--muted); }
+.system-option input:checked + span { border-color: var(--selected-border); background: var(--selected-bg); color: var(--selected-text); }
+.system-option input:focus-visible + span { outline: 2px solid var(--selected-border); outline-offset: 3px; }
+.system-card::after {
+  content: "";
+  position: absolute;
+  top: 17px;
+  right: 14px;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+.system-option input:checked + .system-card::after {
+  border-color: var(--selected-border);
+  background: radial-gradient(circle, var(--selected-border) 42%, transparent 46%);
+}
+.chip-picker { padding: 0 0 0 1px; }
+.chip-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-options .system-option > span { display: inline-grid; min-height: 44px; align-items: center; padding: 0 16px; font-size: 13px; }
+.chip-picker p { margin: 7px 0 0; font-size: 12px; }
+.phone-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 0 0 22px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--panel);
+}
+.phone-tip p { margin: 0; font-size: 13px; }
+.phone-tip button {
+  min-height: 44px;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--action);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.phone-tip a { flex-basis: 100%; overflow-wrap: anywhere; font-size: 12px; }
+.connector-download .download-card { flex-wrap: wrap; gap: 12px; padding: 18px; border-radius: 14px; }
+.connector-download .download-card > div { min-width: min(100%, 160px); }
+.connector-download .download-card > p { width: 100%; margin: 0; }
+.connector-download .download-card > p:empty { display: none; }
+#platform-results .download-card + .download-card, #windows-stable:not([hidden]) + #platform-results:not(:empty) { margin-top: 8px; }
+.download-action {
+  min-height: 44px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--action);
+  color: var(--on-action);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.platform-status { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 13px; font-size: 13px; }
+.connector-download .requirements { padding: 4px 0 0; }
+.connector-download summary { width: fit-content; padding: 10px 0; font-size: 13px; font-weight: 600; cursor: pointer; }
+.connector-download .requirements p { margin: 0 0 10px; font-size: 13px; }
+.connector-download .account-link { margin: 18px 0 0; padding-top: 13px; }
+@media (max-width: 480px) {
+  .connector-download .app-mark { margin-top: 24px; }
+  .connector-download .intro { margin-bottom: 22px; font-size: 14px; }
+  .system-options { grid-template-columns: 1fr; gap: 7px; }
+  .system-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 48px; padding: 10px 39px 10px 12px; }
+  .system-card strong { font-size: 15px; }
+  .system-card::after { top: 50%; right: 12px; transform: translateY(-50%); }
+  .connector-download .download-action { width: 100%; }
+}
