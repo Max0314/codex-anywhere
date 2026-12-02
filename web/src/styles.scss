@@ -1377,6 +1377,8 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   .image-preview img, .attachment-file-icon { width: 32px; height: 32px; }
   .image-preview button { flex: none; width: 36px; height: 36px; }
   .attachment-transfer, .new-session-error { margin: 4px 0 0; overflow-wrap: anywhere; }
+  .attachment-pause { margin-top: 5px; padding: 3px 10px; min-height: 32px; border-radius: 8px;
+    border: 1px solid var(--c-303a4d, #303a4d); background: transparent; color: var(--c-dbe4f3, #dbe4f3); }
 }
 .image-preview strong, .image-preview small { display: block; @include truncate; }
 .image-preview strong { color: var(--c-dbe4f3, #dbe4f3); font-size: 12px; }

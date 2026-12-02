@@ -6,6 +6,7 @@ import { t } from './i18n';
 export const MAX_ATTACHMENTS = 5;
 export type DraftAttachment = { id: string; file: File };
 type Draft = { items: DraftAttachment[]; error: string };
+const emptyDraft: Draft = { items: [], error: '' };
 
 export function appendAttachments(items: DraftAttachment[], choices: DraftAttachment[]): Draft {
   const next = [...items];
@@ -24,17 +25,31 @@ export function appendAttachments(items: DraftAttachment[], choices: DraftAttach
   return { items: next, error: errors.join(' ') };
 }
 
-export function useAttachmentDraft() {
-  const [draft, setDraft] = useState<Draft>({ items: [], error: '' });
+export function useAttachmentDraft(key = '') {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const setDraftFor = useCallback((key: string, change: (current: Draft) => Draft) => {
+    setDrafts(current => {
+      const next = change(current[key] || emptyDraft);
+      if (next.items.length || next.error) return { ...current, [key]: next };
+      if (!current[key]) return current;
+      const remaining = { ...current };
+      delete remaining[key];
+      return remaining;
+    });
+  }, []);
+  const setDraft = useCallback((change: (current: Draft) => Draft) => setDraftFor(key, change), [key, setDraftFor]);
+  const setItemsFor = useCallback((key: string, items: DraftAttachment[]) =>
+    setDraftFor(key, () => ({ items, error: '' })), [setDraftFor]);
+  const draft = drafts[key] || emptyDraft;
   const setItems = useCallback((value: SetStateAction<DraftAttachment[]>) => {
     setDraft(current => ({ items: typeof value === 'function' ? value(current.items) : value, error: '' }));
-  }, []);
+  }, [setDraft]);
   const add = useCallback((files: File[]) => {
     if (!files.length) return;
     const choices = files.map(file => ({ id: crypto.randomUUID(), file }));
     setDraft(current => appendAttachments(current.items, choices));
-  }, []);
+  }, [setDraft]);
   const remove = useCallback((id: string) => setItems(items => items.filter(item => item.id !== id)), [setItems]);
-  const setError = useCallback((error: string) => setDraft(current => ({ ...current, error })), []);
-  return { ...draft, setItems, add, remove, setError };
+  const setError = useCallback((error: string) => setDraft(current => ({ ...current, error })), [setDraft]);
+  return { ...draft, setItems, setItemsFor, add, remove, setError };
 }

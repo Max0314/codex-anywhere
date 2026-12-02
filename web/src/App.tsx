@@ -35,7 +35,7 @@ import {
   type TimelineKind,
 } from './history-utils';
 import { clipboardFiles } from './image-utils';
-import { buildAttachmentMessage, uploadAttachments, type SentAttachment, type AttachmentProgress } from './file-upload';
+import { buildAttachmentMessage, uploadAttachments, type SentAttachment, type AttachmentProgress, type UploadCheckpoint } from './file-upload';
 import { MAX_ATTACHMENTS, useAttachmentDraft, type DraftAttachment } from './attachment-draft';
 import { AttachmentTray } from './attachment-tray';
 import { useFileTransfer } from './file-transfer';
@@ -129,7 +129,7 @@ import {
 import type { TimelineNotice } from '../../src/shared/timeline-notice';
 import { appendTimelineNotice } from './timeline-notice-events';
 import { clearPendingCompactions, finishTimelineCompaction, startTimelineCompaction, syncTimelineCompaction } from './compaction-timeline';
-import { AccountQuota } from './account-quota';
+import { AccountQuota, quotaCacheKey } from './account-quota';
 import { BrandIcon } from './brand-icon';
 import { PermissionModeControl } from './permission-mode-control';
 import { BrowserSessionStatus } from './browser-session-status';
@@ -182,6 +182,7 @@ const SESSION_ATTENTION_KEY = 'bridge.sessionAttention.v1';
 const LAST_THREAD_KEY = 'bridge.lastThreadId';
 const NEW_SESSION_CWD_KEY = 'bridge.newSessionCwd';
 const NEW_TURN_KEY = '__new_turn__';
+const draftKey = (environment: string, thread: string | null) => JSON.stringify([environment, thread]);
 const EngineWorkspace = lazy(() => import('./engine-workspace').then(module => ({default:module.EngineWorkspace})));
 const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
   default: module.PairingDialog,
@@ -276,9 +277,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [drawerOpen, setDrawerOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [prompt, setPrompt] = useState('');
-  const { items: attachments, add: addAttachments, remove: removeAttachment, setItems: setAttachments,
-    error: attachmentError, setError: setAttachmentError } = useAttachmentDraft();
+  const { items: attachments, add: addAttachments, remove: removeAttachment, setItems: setAttachments, setItemsFor: setAttachmentsFor,
+    error: attachmentError, setError: setAttachmentError } = useAttachmentDraft(draftKey(environmentId, threadId));
   const [uploadedAttachments] = useState(() => new WeakMap<DraftAttachment, SentAttachment>());
+  const [uploadCheckpoints] = useState(() => new WeakMap<DraftAttachment, UploadCheckpoint>());
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const pauseUpload = useCallback(() => uploadAbortRef.current?.abort(), []);
   const [knownAttachments, setKnownAttachments] = useState<Record<string, KnownAttachment>>(() => loadKnownAttachments(account));
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<AttachmentProgress | null>(null);
@@ -568,6 +572,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     options: RequestOptions = {},
   ): Promise<T> => requestManagerRef.current!.request<T>(action, window.__CODEX_ANYWHERE_CONFIG__?.owner && /^(turn.start|turn.steer)$/.test(action) ? { ...payload, intent: action === 'turn.start' ? 'start' : 'steer' } : payload, options), []);
 
+  const discardAttachment = (id: string) => {
+    const item = attachments.find(attachment => attachment.id === id);
+    const upload = item && uploadCheckpoints.get(item);
+    removeAttachment(id);
+    if (upload?.uploadId && online) {
+      void request('file.upload.cancel', { uploadId: upload.uploadId }, { timeoutMs: 5_000 }).catch(() => {});
+    }
+  };
+
   const { fileDownload, downloadLocalFile, cancelFileDownload, imageToSave, saveLocalImage, closeImageSave } = useFileTransfer({
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
@@ -588,6 +601,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   } = useSessionConfiguration({ environmentId, online, threadId, request, desktopState,
     recoveryKey: `${connectionEpoch}:${resumeEpoch}` });
   const engineScope=JSON.stringify([account?.key || '',environmentId]);
+  const quotaKey = quotaCacheKey(account?.key || '', environmentId);
   const engineBus=useMemo(()=>new EventTarget(),[]);
   const offersDesktop = connectorStatus?.platform==='win32' && connectorStatus.legacyCodex!==false;
   const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,offersDesktop,online,resumeEpoch);
@@ -611,7 +625,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
   const suggestedDraft = useMemo(() => followUpDraft(timeline), [timeline]);
   const textDrafts = useRef(new Map<string, string>());
-  const draftKey = (environment: string, thread: string | null) => JSON.stringify([environment, thread]);
   const [openedSession, setOpenedSession] = useState<Session | null>(null);
   const activeSession = useMemo(
     () => sessions.find((session) => session.id === threadId) || (openedSession?.id === threadId ? openedSession : null),
@@ -1574,7 +1587,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (prompt) textDrafts.current.set(previousKey, prompt); else textDrafts.current.delete(previousKey);
     }
     setPrompt(textDrafts.current.get(draftKey(environmentIdRef.current, nextThreadId)) || '');
-    setAttachments([]);
+    pauseUpload();
     cancelFileDownload();
     selectedRequestRef.current += 1;
     const requestVersion = selectedRequestRef.current;
@@ -1612,7 +1625,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       preloadMessageBubble();
       void loadHistory(nextThreadId, null, requestVersion, firstPage);
     }
-  }, [cancelFileDownload, loadHistory, prompt, resetExecutionPresentation, setAttachments, updateSessionAttention]);
+  }, [cancelFileDownload, loadHistory, prompt, resetExecutionPresentation, pauseUpload, updateSessionAttention]);
 
   const selectEnvironment = useCallback((value: string) => {
     const nextEnvironmentId = normalizeEnvironmentId(value);
@@ -1629,7 +1642,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     runningRef.current = false;
     ownedTurnThreadIdRef.current = null;
     setOnline(false);
-    setAttachments([]);
     const previousKey = draftKey(environmentIdRef.current, threadIdRef.current);
     if (prompt) textDrafts.current.set(previousKey, prompt); else textDrafts.current.delete(previousKey);
     setEnvironmentId(nextEnvironmentId);
@@ -1663,7 +1675,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     } else {
       setStatusText(environmentOfflineLabel(nextEnvironmentId, environmentLabelsRef.current));
     }
-  }, [beginSecureChannel, cancelFileDownload, closeNewSessionDialog, rejectPendingRequests, resetExecution, selectSession, setAttachments, prompt]);
+  }, [beginSecureChannel, cancelFileDownload, closeNewSessionDialog, rejectPendingRequests, resetExecution, selectSession, prompt]);
 
   useEffect(() => {
     if (authenticated && hasEnvironmentInventory && environmentIds.length && !environmentIds.includes(environmentId)) {
@@ -1685,7 +1697,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setSessionSearch('');
     setDrawerOpen(false);
     setNewSessionDialogOpen(true);
-  }, [connectorStatus?.capabilities.fullAccess]);
+  }, [connectorStatus?.capabilities.fullAccess, setNewAttachments]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const archiveSession = useCallback(async () => {
@@ -1849,12 +1861,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     selectSession(null);
     setCreatingNewSession(true);
     setPrompt(text);
-    setAttachments(newAttachments);
+    setAttachmentsFor(draftKey(environmentIdRef.current, null), newAttachments);
     setNewSessionPrompt('');
     setNewSessionError('');
     closeNewSessionDialog();
     newSessionAutoSendRef.current = true;
-  }, [closeNewSessionDialog, newSessionCwd, newAttachments, newSessionPrompt, newSessionPermissionMode, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setAttachments]);
+  }, [closeNewSessionDialog, newSessionCwd, newAttachments, newSessionPrompt, newSessionPermissionMode, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setAttachmentsFor]);
 
   const sendTurn = useCallback(async (questionReplies?: QuestionReply[]) => {
     // A question response is independent of the message/attachment draft.
@@ -1905,17 +1917,28 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const current = () => isCurrentSessionRequest(
       targetThreadId, threadIdRef.current, selectionVersion, selectedRequestRef.current,
     );
-    if (batch.length) {
+    const upload = batch.length ? new AbortController() : null;
+    const endUpload = () => {
+      if (!upload || uploadAbortRef.current !== upload) return;
+      uploadAbortRef.current = null;
+      setUploading(false);
+      setUploadProgress(null);
+    };
+    if (upload) {
+      uploadAbortRef.current = upload;
       setUploading(true);
       setAttachmentError('');
     }
     try {
-      if (batch.length) {
+      if (upload) {
         const sent = await uploadAttachments(batch, uploadedAttachments, request, state => {
           uploadIndex = state.index;
           setUploadProgress(state);
-        }, current);
-        if (!current()) return;
+        }, current, uploadCheckpoints, {
+          signal: upload.signal,
+          ready: () => connectorOnlineRef.current && Boolean(secureChannelRef.current?.isReady()),
+        });
+        if (!current() || upload.signal.aborted) return;
         const message = buildAttachmentMessage(text, sent, Boolean(isExistingSession && !steering
           && connectorStatus?.capabilities.desktopNativeImages));
         turnText = message.turnText;
@@ -1928,7 +1951,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           if (preview) rememberImage(item.path, preview);
         }
       }
-      setUploading(false);
+      endUpload();
       if (!questionReplies) {
         setPrompt('');
         setAttachments([]);
@@ -2030,13 +2053,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       return true;
     } catch (error) {
-      if (batch.length && !composerCleared) {
+      if (upload && !composerCleared) {
         setMessageDelivery(value => value?.id === delivery.id ? null : value);
-        if (current()) setAttachmentError(batch[uploadIndex].file.name + ' · ' + friendlyError(error));
+        if (current()) setAttachmentError(batch[uploadIndex].file.name + ' · ' + (upload.signal.aborted
+          ? t('已暂停，点发送继续上传。', 'Paused. Send again to resume uploading.')
+          : friendlyError(error)));
         return;
       }
       setMessageDelivery((current) => current?.id === delivery.id ? { ...current, status: 'unconfirmed' } : current);
-      setUploading(false);
       const selectionStillCurrent = isCurrentSessionRequest(
         targetThreadId, threadIdRef.current, selectionVersion, selectedRequestRef.current,
       );
@@ -2068,13 +2092,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       reportTimelineError(error);
     } finally {
       sendingRef.current.delete(sendKey);
-      if (batch.length) { setUploading(false); setUploadProgress(null); }
+      endUpload();
     }
   }, [
     addTimeline, connectorStatus, executionState, modelConfig, newSessionCwd, ownedTurnThreadId, attachments, uploadedAttachments, setAttachments, setAttachmentError,
     permissionConfig, prompt, threadId,
     loadHistory, refreshSessions, rememberAttachment, rememberImage, reportTimelineError, request, resetExecution, running,
-    updateExecution, updateSessionAttention, uploading,
+    updateExecution, updateSessionAttention, uploading, uploadCheckpoints,
   ]);
 
   const openMessageEditor = useCallback((item: TimelineItem) => {
@@ -2645,7 +2669,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             </div>
           </div>
           <AccountQuota
-            environmentId={environmentId}
+            key={quotaKey}
+            cacheKey={quotaKey}
             request={request}
             online={online}
             executionState={executionState}
@@ -2736,8 +2761,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         )}
 
         {(threadId || creatingNewSession) && <footer className="composer-wrap">
-          <AttachmentTray items={attachments} remove={removeAttachment} error={attachmentError}
-            disabled={uploading || running} progress={uploading ? uploadProgress : null} />
+          <AttachmentTray items={attachments} remove={discardAttachment} error={attachmentError}
+            disabled={uploading || running} progress={uploading && uploadProgress
+              ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}
+            onPause={uploading ? pauseUpload : undefined} />
           {online && !executionActive && !prompt && !attachments.length && suggestedDraft && <button
             className="follow-up-draft" type="button" onClick={() => {
               setPrompt(suggestedDraft);

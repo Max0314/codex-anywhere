@@ -1,6 +1,7 @@
 import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type UploadedFile } from '../../src/shared/file-upload';
 import { buildImageMessage, fileToBase64, isUploadImage, prepareImageFile, type UploadedImage } from './image-utils';
-import type { BridgeRequest } from './bridge-request-manager';
+import type { BridgeRequest, BridgeRequestOptions } from './bridge-request-manager';
+import { isRetryableDownloadInterruption } from './download-resume';
 import type { DraftAttachment } from './attachment-draft';
 import type { PendingAttachment } from './app-types';
 import type { ImageUploadState } from './image-upload-progress';
@@ -22,40 +23,84 @@ async function requireFileUpload(request: Request) {
   if (!status.capabilities?.fileUpload) throw new Error('file_upload_unsupported');
 }
 
+export type UploadCheckpoint = { uploadId?: string; offset: number; requestId?: string; prepared?: PendingAttachment };
+type UploadConnection = { signal?: AbortSignal; ready?: () => boolean };
+
+async function uploadRequest<T>(
+  request: BridgeRequest, action: string, payload: Record<string, unknown>,
+  checkpoint: UploadCheckpoint, current: () => boolean, connection: UploadConnection,
+  paused: () => void, options?: BridgeRequestOptions,
+): Promise<T> {
+  const requestId = checkpoint.requestId ??= crypto.randomUUID();
+  const until = Date.now() + 120_000;
+  while (current() && !connection.signal?.aborted) {
+    try {
+      if (connection.ready?.() === false) throw new Error('secure_channel_not_ready');
+      const result = await request<T>(action, payload, { ...options, requestId, signal: connection.signal,
+        timeoutMs: Math.max(1, Math.min(60_000, until - Date.now())) });
+      checkpoint.requestId = undefined;
+      return result;
+    } catch (error) {
+      if (connection.signal?.aborted) throw new Error('file_upload_cancelled');
+      if (!isRetryableDownloadInterruption(error)) {
+        checkpoint.requestId = undefined;
+        throw error;
+      }
+      if (Date.now() >= until) throw error;
+      paused();
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+  }
+  throw new Error('file_upload_cancelled');
+}
+
 export async function uploadFile(
-  file: File, request: Request, onProgress: (state: ImageUploadState) => void, isCurrent: () => boolean,
+  file: File, request: BridgeRequest, onProgress: (state: ImageUploadState) => void, isCurrent: () => boolean,
   checkSupport = () => requireFileUpload(request),
+  checkpoint: UploadCheckpoint = { offset: 0 }, connection: UploadConnection = {},
 ): Promise<UploadedFile> {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error('file_upload_too_large');
-  const check = () => { if (!isCurrent()) throw new Error('file_upload_cancelled'); };
+  const check = () => { if (!isCurrent() || connection.signal?.aborted) throw new Error('file_upload_cancelled'); };
+  const send = <T>(stage: string, payload: Record<string, unknown>) =>
+    uploadRequest<T>(request, 'file.upload.' + stage, payload, checkpoint, isCurrent, connection,
+      () => onProgress({ phase: 'paused', percent: file.size ? Math.floor(checkpoint.offset / file.size * 100) : 0 }));
   check();
-  await checkSupport();
-  check();
-  const { uploadId, chunkBytes } = await request<{ uploadId: string; chunkBytes: number }>(
-    'file.upload.begin', { name: file.name, size: file.size },
-  );
   try {
-    if (chunkBytes !== UPLOAD_CHUNK_BYTES) throw new Error('file_upload_protocol_error');
-    for (let offset = 0; offset < file.size;) {
+    if (!checkpoint.uploadId) {
+      await checkSupport();
       check();
-      const end = Math.min(file.size, offset + chunkBytes);
+      const opened = await send<{ uploadId: string; chunkBytes: number }>('begin', { name: file.name, size: file.size });
+      checkpoint.uploadId = opened.uploadId;
+      if (opened.chunkBytes !== UPLOAD_CHUNK_BYTES || !opened.uploadId) throw new Error('file_upload_protocol_error');
+    }
+    const uploadId = checkpoint.uploadId;
+    while (checkpoint.offset < file.size) {
+      check();
+      const offset = checkpoint.offset;
+      const end = Math.min(file.size, offset + UPLOAD_CHUNK_BYTES);
       const data = await fileToBase64(new File([file.slice(offset, end)], file.name));
       check();
-      const result = await request<{ nextOffset: number }>('file.upload.chunk', { uploadId, offset, data });
+      const result = await send<{ nextOffset: number }>('chunk', { uploadId, offset, data });
       if (result.nextOffset !== end) throw new Error('file_upload_offset_mismatch');
-      offset = end;
+      checkpoint.offset = end;
       check();
-      onProgress({ phase: 'sending', percent: Math.floor(offset / file.size * 100) });
+      onProgress({ phase: 'sending', percent: Math.floor(end / file.size * 100) });
     }
     check();
     onProgress({ phase: 'confirming', percent: 100 });
-    const result = await request<UploadedFile>('file.upload.complete', { uploadId });
+    const result = await send<UploadedFile>('complete', { uploadId });
     if (result.size !== file.size || !result.path || !/^[a-f0-9]{64}$/.test(result.sha256)) {
       throw new Error('file_upload_protocol_error');
     }
     return result;
   } catch (error) {
-    await request('file.upload.cancel', { uploadId }).catch(() => {});
+    // A socket interruption keeps the draft and the exact unconfirmed request.
+    if (isRetryableDownloadInterruption(error) || connection.signal?.aborted) throw error;
+    if (checkpoint.uploadId && (isCurrent() || !connection.signal)) {
+      await request('file.upload.cancel', { uploadId: checkpoint.uploadId }).catch(() => {});
+    }
+    checkpoint.uploadId = checkpoint.requestId = undefined;
+    checkpoint.offset = 0;
     throw error;
   }
 }
@@ -81,6 +126,7 @@ export type AttachmentProgress = ImageUploadState & { index: number };
 export async function uploadAttachments(
   items: DraftAttachment[], cache: WeakMap<DraftAttachment, SentAttachment>, request: BridgeRequest,
   onProgress: (state: AttachmentProgress) => void, current: () => boolean,
+  checkpoints = new WeakMap<DraftAttachment, UploadCheckpoint>(), connection: UploadConnection = {},
 ): Promise<SentAttachment[]> {
   const sent: SentAttachment[] = [];
   let support: Promise<void> | undefined;
@@ -91,10 +137,12 @@ export async function uploadAttachments(
     if (!result) {
       const progress = (state: ImageUploadState) => { if (current()) onProgress({ ...state, index }); };
       progress({ phase: 'preparing', percent: 0 });
-      const prepared = await prepareAttachment(entry.file);
+      const checkpoint = checkpoints.get(entry) || { offset: 0 };
+      checkpoints.set(entry, checkpoint);
+      const prepared = checkpoint.prepared ??= await prepareAttachment(entry.file);
       if (!current()) throw new Error('file_upload_cancelled');
       if (prepared.kind === 'file') {
-        result = { kind: 'file', item: await uploadFile(prepared.file, request, progress, current, checkSupport) };
+        result = { kind: 'file', item: await uploadFile(prepared.file, request, progress, current, checkSupport, checkpoint, connection) };
       } else {
         const { file, transferPreview } = prepared;
         const data = await fileToBase64(file);
@@ -102,13 +150,14 @@ export async function uploadAttachments(
           mimeType: transferPreview.type, size: transferPreview.size, data: await fileToBase64(transferPreview),
         } : undefined;
         if (!current()) throw new Error('file_upload_cancelled');
-        const item = await request<UploadedImage>('attachment.upload', {
+        const item = await uploadRequest<UploadedImage>(request, 'attachment.upload', {
           name: file.name, mimeType: file.type, size: file.size, data, preview,
-        }, { onUploadProgress: ({ sentBytes, totalBytes }) => progress({
+        }, checkpoint, current, connection, () => progress({ phase: 'paused', percent: 0 }), { onUploadProgress: ({ sentBytes, totalBytes }) => progress({
           phase: sentBytes === totalBytes ? 'confirming' : 'sending', percent: Math.floor(sentBytes / totalBytes * 100),
         }) });
         result = { kind: 'image', item, preview: preview ? `data:${preview.mimeType};base64,${preview.data}` : '' };
       }
+      checkpoints.delete(entry);
       cache.set(entry, result);
     }
     sent.push(result);

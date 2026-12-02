@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hiddenInternalContext } from '../web/src/internal-context';
-import { quotaWindows } from '../web/src/account-quota';
+import { availableQuota, quotaCacheKey, quotaWindows } from '../web/src/account-quota';
 import { ownerAuthorizationCloseCode } from '../src/server/owner-access';
 import { OwnerAccess } from '../src/server/owner-access';
 import { DeviceRegistry } from '../src/server/device-registry';
@@ -57,4 +57,16 @@ test('an interrupted identity response rejects and the next check can recover', 
     await new Promise<void>(resolve => provider.close(() => resolve()));
     rmSync(directory,{recursive:true,force:true});
   }
+});
+test('quota cache separates accounts and PCs and hides expired windows', () => {
+  assert.notEqual(quotaCacheKey('owner', 'pc1'), quotaCacheKey('owner', 'pc2'));
+  assert.notEqual(quotaCacheKey('owner', 'pc1'), quotaCacheKey('friend', 'pc1'));
+  const updatedAt = 1_800_000_000_000;
+  const snapshot = { updatedAt, windows: [
+    { limitId: 'codex', label: '5 hours', remaining: 75, resetsAt: updatedAt / 1000 + 5 },
+    { limitId: 'codex', label: 'weekly', remaining: 50, resetsAt: null },
+  ] };
+  assert.equal(availableQuota(snapshot, updatedAt + 1000).length, 2);
+  assert.deepEqual(availableQuota(snapshot, updatedAt + 5000), snapshot.windows.slice(1));
+  assert.deepEqual(availableQuota(snapshot, updatedAt + 86_400_000), []);
 });

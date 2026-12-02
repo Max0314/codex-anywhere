@@ -1,9 +1,10 @@
 import { t } from './i18n';
 
-export type ImageUploadState = { phase: 'preparing' | 'sending' | 'confirming'; percent: number };
+export type ImageUploadState = { phase: 'preparing' | 'sending' | 'confirming' | 'paused'; percent: number };
 
 export function ImageUploadProgress({ state, kind = 'image' }: { state: ImageUploadState; kind?: 'image' | 'file' }) {
-  const label = kind === 'file' ? (state.phase === 'preparing'
+  const label = state.phase === 'paused' ? t('连接中断，等待恢复…', 'Connection interrupted. Waiting to resume…')
+    : kind === 'file' ? (state.phase === 'preparing'
     ? t('正在准备文件…', 'Preparing file…')
     : state.phase === 'confirming'
       ? t('文件已发送，等待确认…', 'File sent, awaiting confirmation…')

@@ -8,7 +8,7 @@ import { TimelineNoticeMarker } from "./message-bubble";
 import { ThreadReferenceContext } from "./thread-references";
 import { hiddenInternalContext } from "./internal-context";
 import { engineLabel } from "./engine-choices";
-import { AccountQuota } from "./account-quota";
+import { AccountQuota, quotaCacheKey } from "./account-quota";
 import { engineFailureText, type EngineFailure } from "../../src/shared/engine-error";
 import {
   newOperationId,
@@ -16,7 +16,7 @@ import {
   type EngineSession,
   type EngineSnapshot,
 } from "../../src/shared/engines";
-import type { BridgeRequest } from "./bridge-request-manager";
+import type { BridgeRequest, BridgeRequestOptions } from "./bridge-request-manager";
 import "./engine-workspace.css";
 
 type Snapshot = EngineSnapshot & {
@@ -104,17 +104,19 @@ export function EngineWorkspace({
     currentId = useRef(id);
   currentId.current = id;
   const call = useCallback(
-    <T,>(action: string, p: Record<string, unknown> = {}) => {
+    <T,>(action: string, p: Record<string, unknown> = {}, options?: BridgeRequestOptions) => {
       if (!live.current) return Promise.reject(Error("selection_changed"));
       return request<T>("engine." + action, {
         engine: info.engine,
         instanceId: info.instanceId,
         ...p,
-      });
+      }, options);
     },
     [request, info.engine, info.instanceId],
   );
-  const quotaRequest: BridgeRequest = useCallback(<T,>() => call<T>("quota"), [call]);
+  const quotaRequest: BridgeRequest = useCallback(<T,>(_action: string, _payload: Record<string, unknown>, options?: BridgeRequestOptions) =>
+    call<T>("quota", {}, options), [call]);
+  const quotaKey = quotaCacheKey(scope, info.instanceId);
   const key = engineDraftKey(scope, info.instanceId, id);
   const text = sessionStorage.getItem(key) || "";
   const busy = activeActions.current.has(key);
@@ -385,7 +387,7 @@ export function EngineWorkspace({
         <div className="engine-heading">
           <strong title={info.version}>{engineLabel[info.engine]}</strong>
           <button type="button" className="owner-pc-trigger" title={deviceName} aria-label="切换电脑" aria-haspopup="dialog" onClick={chooseDevice}><span className="owner-pc-badge"><span className="owner-pc-name">{deviceName}</span></span></button>
-          {info.engine==="codex" && <AccountQuota environmentId={scope+info.instanceId} online={online} executionState={snap?.runId?"running":"idle"} statusText={snap?.runId?"正在执行":"就绪"} request={quotaRequest}/>}
+          {info.engine==="codex" && <AccountQuota key={quotaKey} cacheKey={quotaKey} online={online} executionState={snap?.runId?"running":"idle"} statusText={snap?.runId?"正在执行":"就绪"} request={quotaRequest}/>}
           {info.engine!=="codex" && snap?.runId && (
             <span
               role="status"

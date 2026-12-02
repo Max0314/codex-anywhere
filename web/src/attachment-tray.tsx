@@ -16,9 +16,9 @@ function AttachmentIcon({ file }: { file: File }) {
   return url ? <img src={url} alt="" /> : <span className="attachment-file-icon" aria-hidden="true">▤</span>;
 }
 
-export function AttachmentTray({ items, error, remove, disabled, progress }: {
+export function AttachmentTray({ items, error, remove, disabled, progress, onPause }: {
   items: DraftAttachment[]; error: string; remove: (id: string) => void;
-  disabled?: boolean; progress?: AttachmentProgress | null;
+  disabled?: boolean; progress?: AttachmentProgress | null; onPause?: () => void;
 }) {
   if (!items.length && !error) return null;
   const active = progress && items[progress.index];
@@ -35,6 +35,7 @@ export function AttachmentTray({ items, error, remove, disabled, progress }: {
     {active && progress && <div className="attachment-transfer">
       <small>{progress.index + 1}/{items.length} · {active.file.name}</small>
       <ImageUploadProgress state={progress} kind={isUploadImage(active.file) ? 'image' : 'file'} />
+      {onPause && <button className="attachment-pause" type="button" onClick={onPause}>{t('暂停上传', 'Pause upload')}</button>}
     </div>}
     {error && <p className="new-session-error" role="alert">{error}</p>}
   </div>;

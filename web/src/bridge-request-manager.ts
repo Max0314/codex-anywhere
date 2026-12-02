@@ -15,6 +15,7 @@ function defaultRequestTimeout(action: string) {
 }
 
 export type BridgeRequestOptions = {
+  requestId?: string;
   onRequestId?: (requestId: string) => void;
   timeoutMs?: number | null;
   signal?: AbortSignal;
@@ -68,7 +69,8 @@ export class BridgeRequestManager {
     if (!this.isConnected()) {
       return Promise.reject(new Error(t('连接未建立', 'Connection is not established')));
     }
-    const requestId = this.createId();
+    const requestId = options.requestId ?? this.createId();
+    if (this.pending.has(requestId)) return Promise.reject(new Error('request_in_progress'));
     const timeoutMs = options.timeoutMs === undefined
       ? defaultRequestTimeout(action)
       : options.timeoutMs;
