@@ -86,7 +86,7 @@ Starting with the multi-engine installer, Windows registers **Fribench Codex Con
 
 | Target | Validation evidence | Public download |
 | --- | --- | --- |
-| Existing Windows x64 Codex | The tagged production baseline is `fribench-pre-multi-engine-20261130`. Run `node --import tsx scripts/test-engine-compatibility.mjs /path/to/baseline` to test encrypted status, session IDs, history and pending approvals with old and new browser/Connector code in both directions. | Existing 0.5.0-fribench.4 |
+| Existing Windows x64 Codex | The tagged production baseline is `fribench-pre-multi-engine-20261130`. Run `node --import tsx scripts/test-engine-compatibility.mjs /path/to/baseline` to test encrypted status, session IDs, history and pending approvals with old and new browser/Connector code in both directions. | Stable 0.5.0-fribench.5 |
 | Multi-engine Windows x64, macOS Intel, Ubuntu 22.04 and 24.04 on x64 and ARM64 | The [native verification run for 96e821a](https://github.com/Max0314/codex-anywhere/actions/runs/46555683087) passed on all six hosts. | Trial candidate |
 | Apple Silicon | The macOS ARM job in the same run was cancelled. Native acceptance remains pending. | Pending native verification |
 
@@ -103,5 +103,7 @@ Attachment drafts are kept per computer and conversation while the browser page 
 The quota badge displays the most recent successful reading in the browser tab, scoped to the Fribench account and computer. The popover shows the timestamp and refresh status. The refresh runs in the background and hides expired quota windows.
 
 The Windows download page displays the version, package size and publisher signature status before login. When a visitor starts a download, the original tab resumes it after Fribench login. Windows stable builds use the established two-segment download path so installed stable clients can verify and install the release. Use Settings → Apps → Installed apps → Fribench Codex Connector to uninstall packages that register this entry. Account device authorization remains separately manageable on the web.
+
+Windows 0.5.0-fribench.5 was published from `c12fc19` on December 2, 2026. The existing 0.5.0-fribench.4 updater verified the signed release manifest and offered the update. A ThinkPad upgrade retained its device identity and reconnected. Windows CI exercised a fresh installation, same-version repair and removal using the Installed apps entry. The published installer uses the Fribench update signature and currently has no Windows publisher signature.
 
 HEIC and HEIF photos are converted to JPEG in the browser before sending. The Codex conversation file preview shows XLSX worksheets and their cached values, including up to 100 rows and 30 columns. Files with more than 5 MiB compressed or 16 MiB expanded data use the original file download.
