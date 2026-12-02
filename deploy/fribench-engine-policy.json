@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "win32-x64": { "codex": "all", "opencode": "all", "claude": "all" },
+    "darwin-arm64": { "codex": "all", "opencode": "all", "claude": "all" },
+    "darwin-x64": { "codex": "all", "opencode": "all", "claude": "all" },
+    "linux-x64": { "codex": "all", "opencode": "all", "claude": "all" },
+    "linux-arm64": { "codex": "all", "opencode": "all", "claude": "all" }
+  }
+}

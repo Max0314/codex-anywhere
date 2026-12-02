@@ -1,6 +1,43 @@
 const DETAIL_LIMIT = 140;
 
 type ActivityValue = Record<string, any>;
+export type RunStep = { id: string; detail: string; status: 'running' | 'completed' | 'failed' | 'stopped'; at?: number };
+export const MAX_RUN_STEPS = 60;
+
+export function runStep(value: ActivityValue, completed: boolean, at?: number): RunStep | undefined {
+  const item = value.item || value;
+  const detail = summarizeToolActivity(value);
+  if (!detail) return undefined;
+  const code = numericValue(item.exitCode, item.exit_code, value.exitCode, value.exit_code);
+  const outcome = String(item.status?.type || item.status || value.status || '');
+  const failed = (code != null && code !== 0) || /fail|error|declin|reject/i.test(outcome) || item.success === false;
+  const stopped = /abort|cancel|interrupt/i.test(outcome);
+  return {
+    id: String(item.id || item.call_id || item.callId || value.call_id || `${at || ''}:${detail.split(' · ')[0]}`).slice(0, 160),
+    detail,
+    status: stopped ? 'stopped' : failed ? 'failed' : completed ? 'completed' : 'running',
+    ...(at && Number.isFinite(at) ? { at } : {}),
+  };
+}
+
+export function mergeRunSteps(current: RunStep[], incoming: RunStep[]) {
+  const items = new Map(current.map(step => [step.id, step]));
+  for (const step of incoming) {
+    if (step.status === 'running' && items.has(step.id) && items.get(step.id)?.status !== 'running') continue;
+    items.set(step.id, step);
+  }
+  return [...items.values()].slice(-MAX_RUN_STEPS);
+}
+
+export function normalizeRunSteps(value: unknown): RunStep[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-MAX_RUN_STEPS).flatMap(entry => {
+    if (!entry || typeof entry.id !== 'string' || !entry.id || typeof entry.detail !== 'string' ||
+      !['running', 'completed', 'failed', 'stopped'].includes(entry.status)) return [];
+    return [{ id: entry.id.slice(0, 160), detail: entry.detail.slice(0, DETAIL_LIMIT), status: entry.status,
+      ...(typeof entry.at === 'number' && Number.isFinite(entry.at) ? { at: entry.at } : {}) }];
+  });
+}
 
 export function summarizeToolActivity(value: ActivityValue) {
   const outer = value && typeof value === 'object' ? value : {};
@@ -15,11 +52,15 @@ export function summarizeToolActivity(value: ActivityValue) {
   if (/web.?search/i.test(type) || /web.?search/i.test(name)) {
     return joinDetail('web_search', query);
   }
-  if (/patch_apply|file_change/i.test(type) || /apply.?patch/i.test(name)) {
+  if (/patch_apply|file.?change/i.test(type) || /apply.?patch/i.test(name)) {
     return patchDetail(input, item.changes || outer.changes);
   }
   if (/image.?generation/i.test(type) || /image.?gen/i.test(name)) {
     return joinDetail(toolLabel(name || 'image_generation'));
+  }
+  if (/view.?image|image.?view/i.test(type + name)) return 'view_image';
+  if (/collab.?agent|sub.?agent|spawn.?agent/i.test(type + name)) {
+    return joinDetail('subagent', toolLabel(firstText(item.agentName, item.tool, outer.agentName, name)));
   }
   if (/mcp.?tool/i.test(type)) {
     const invocation = item.invocation || outer.invocation || {};
@@ -27,9 +68,9 @@ export function summarizeToolActivity(value: ActivityValue) {
     const tool = firstText(invocation.tool, invocation.name, name);
     return joinDetail('mcp', [server, tool].filter(Boolean).map(toolLabel).join('.'));
   }
-  if (/command.?execution/i.test(type)) {
+  if (/command.?execution|exec_command_(?:begin|end)/i.test(type)) {
     const command = commandText(item.parsed_cmd, item.command, outer.parsed_cmd, outer.command);
-    const exitCode = numericValue(item.exit_code, outer.exit_code);
+    const exitCode = numericValue(item.exitCode, item.exit_code, outer.exitCode, outer.exit_code);
     const detail = [safeCommandSummary(command), exitCode == null ? '' : `exit ${exitCode}`]
       .filter(Boolean).join(' · ');
     return joinDetail('command', detail);

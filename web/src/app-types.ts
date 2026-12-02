@@ -121,6 +121,7 @@ export type HistoryPage = {
   activityUpdatedAt?: number | null;
   toolPurpose?: string;
   activityDetail?: string;
+  activitySteps?: import('../../src/shared/activity-detail').RunStep[];
   turnProgress?: TurnProgress;
   contextUsage?: ContextUsage;
 };

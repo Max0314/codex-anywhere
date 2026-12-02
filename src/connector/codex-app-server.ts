@@ -1402,14 +1402,17 @@ export class CodexAppServer extends EventEmitter {
     }
     if (method === 'item/started') {
       const item = params.item || {};
-      if (['commandExecution', 'toolCall', 'webSearch'].includes(item.type)) emit('tool.started', summarizeItem(item));
+      if (/command|tool|webSearch|fileChange|mcp|image|collab|subagent/i.test(String(item.type || ''))) {
+        const summary = summarizeItem(item);
+        if (summary.step) emit('tool.started', summary);
+      }
       return;
     }
     if (method === 'item/completed') {
       const item = params.item || {};
-      if (['commandExecution', 'toolCall', 'webSearch'].includes(item.type)) {
-        emit('tool.completed', summarizeItem(item));
-        return;
+      if (/command|tool|webSearch|fileChange|mcp|image|collab|subagent/i.test(String(item.type || ''))) {
+        const summary = summarizeItem(item, true);
+        if (summary.step) emit('tool.completed', summary);
       }
       const questions = asyncQuestionsFromItem(item);
       if (questions) {

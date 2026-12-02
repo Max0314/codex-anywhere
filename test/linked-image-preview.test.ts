@@ -104,6 +104,7 @@ test('image links preview on demand, preserve original downloads, retry failures
     assert.equal(document.querySelector('.image-viewer-canvas img')?.getAttribute('src'), 'data:image/webp;base64,YQ==');
     assert.match(document.querySelector('.image-viewer-header')!.textContent!, /1 \/ 2/);
     await click('.image-viewer-actions button');
+    await click('.image-save-destinations button');
     assert.deepEqual(downloads, ['/root/a.png']);
     await click('[aria-label="关闭图片预览"]');
     await click('[aria-label="预览图片：b.png"]');
@@ -217,7 +218,7 @@ test('the viewer keeps progress, cancellation and retry with the image and share
     })));
     assert.equal(reads.length, 0);
     assert.equal(document.querySelector('dialog img')?.getAttribute('src'), preview);
-    await click('分享图片');
+    await click('保存图片');
     assert.match(document.querySelector('.image-viewer-progress')!.textContent!, /50%/);
     assert.deepEqual(shares, []);
     await click('取消');
@@ -232,7 +233,7 @@ test('the viewer keeps progress, cancellation and retry with the image and share
     await act(async () => reads[2].resolve(original));
     assert.equal(document.querySelector('a[download]')?.getAttribute('download'), 'high.png');
     assert.match(document.querySelector('dialog img')!.getAttribute('src')!, /^blob:/);
-    await click('分享图片');
+    await click('系统分享由系统选择保存位置或应用');
     assert.deepEqual(shares, [original]);
   } finally {
     await act(async () => root.unmount());

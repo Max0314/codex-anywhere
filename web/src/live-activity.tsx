@@ -3,6 +3,7 @@ import { t } from './i18n';
 import { TypewriterText } from './ui-components';
 import type { ExecutionState, LiveActivityKind } from './app-types';
 import type { TurnProgress } from '../../src/shared/turn-progress';
+import type { RunStep } from '../../src/shared/activity-detail';
 
 const ACTIVITY_LABELS: Record<LiveActivityKind, [string, string]> = {
   compacting: ['正在整理上下文', 'Compacting context'],
@@ -144,6 +145,7 @@ export function RunDetailsSheet({
   purpose,
   detail,
   progress,
+  steps,
   startedAt,
   environment,
   canStop,
@@ -157,6 +159,7 @@ export function RunDetailsSheet({
   purpose: string;
   detail: string;
   progress: TurnProgress;
+  steps?: RunStep[];
   startedAt: number | null;
   environment: string;
   canStop: boolean;
@@ -213,7 +216,7 @@ export function RunDetailsSheet({
           <dl>
             <div><dt>{t('执行环境', 'Environment')}</dt><dd>{environment}</dd></div>
             <div><dt>{t('当前动作', 'Current action')}</dt><dd>{currentAction}</dd></div>
-            {purpose && detail && <div><dt>{t('状态', 'Status')}</dt><dd>{detail}</dd></div>}
+            {purpose && detail && <div><dt>{t('最近工具', 'Latest tool')}</dt><dd>{detail}</dd></div>}
             {progress.plan && (
               <div>
                 <dt>{t('计划进度', 'Plan progress')}</dt>
@@ -230,6 +233,12 @@ export function RunDetailsSheet({
               </div>
             )}
           </dl>
+          {!!steps?.length && <section className="run-steps">
+            <h3>{t('本轮活动', 'Run activity')}</h3>
+            <RunStepList steps={steps.slice(-5)} />
+            {steps.length > 5 && <details><summary>{t('查看较早活动', 'Earlier activity')}</summary>
+              <RunStepList steps={steps.slice(0, -5)} /></details>}
+          </section>}
           {!canStop && (
             <p className="run-stop-unavailable">
               {t(
@@ -264,6 +273,17 @@ export function RunDetailsSheet({
       </section>
     </div>
   );
+}
+
+export function RunStepList({ steps }: { steps: RunStep[] }) {
+  return <ol className="run-step-list">
+    {steps.map(step => <li key={step.id} data-state={step.status}>
+      <span aria-hidden="true">{({ running: '○', completed: '✓', failed: '×', stopped: '–' })[step.status]}</span>
+      <span>{step.detail}</span>
+      <small>{({ running: t('运行中', 'Running'), completed: t('完成', 'Completed'),
+        failed: t('失败', 'Failed'), stopped: t('已停止', 'Stopped') })[step.status]}</small>
+    </li>)}
+  </ol>;
 }
 
 function ToolActivityDetail({ detail, kind }: { detail: string; kind: LiveActivityKind }) {

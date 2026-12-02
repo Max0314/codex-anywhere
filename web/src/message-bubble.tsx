@@ -23,7 +23,7 @@ import { QuestionReplyContent } from './question-reply-content';
 import { AgentInstructionsCard } from './agent-instructions-card';
 import { parseAgentInstructions } from '../../src/shared/agent-instructions';
 import { hiddenInternalContext } from './internal-context';
-import { elapsedLabel } from './live-activity';
+import { elapsedLabel, RunStepList } from './live-activity';
 import { t } from './i18n';
 import type { TimelineItem } from './history-utils';
 import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
@@ -316,6 +316,12 @@ export function TimelineNoticeMarker({ item }: { item: TimelineItem }) {
   const accessibleLabel = [label, detail, ...badges].filter(Boolean).join(' · ');
   const capacityError = notice.kind === 'turnStatus' && notice.status !== 'aborted'
     && /selected model is at capacity/i.test(detail);
+  if (notice.kind === 'toolSummary' && notice.steps?.length) {
+    return <details data-timeline-id={item.id} className="timeline-run-steps">
+      <summary>{t('本轮活动', 'Run activity')}<small>{label}{badges.length ? ' · ' + badges.join(' · ') : ''}</small></summary>
+      <RunStepList steps={notice.steps} />
+    </details>;
+  }
   return (
     <div data-timeline-id={item.id} className={`timeline-notice ${variant}`} role="note" aria-label={accessibleLabel} title={detail || accessibleLabel}>
       <span className="timeline-notice-rule" aria-hidden="true" />

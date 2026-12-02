@@ -1036,7 +1036,7 @@ test('history readers expose generated images as lightweight local references', 
       result: 'data:image/png;base64,' + 'x'.repeat(5_000),
     },
   }]);
-  assert.deepEqual(tailItems, [{
+  assert.deepEqual(tailItems.filter(item => item.attachment), [{
     type: 'agentMessage',
     phase: 'final_answer',
     text: '',
@@ -1047,15 +1047,15 @@ test('history readers expose generated images as lightweight local references', 
   const turns = internals.mapTurns([{ id: 't1', items: [{
     type: 'imageGeneration', status: 'completed', savedPath: path,
   }] }]);
-  assert.deepEqual(turns[0].items, [{
+  assert.deepEqual(turns[0].items.filter(item => item.attachment), [{
     type: 'agentMessage', phase: 'final_answer', status: 'completed', text: '',
     attachment: { path, name: 'result.png', source: 'generated' },
   }]);
 
-  assert.deepEqual(historyItems(turns), [{
-    id: 'history:t1:0', kind: 'assistant', text: '', historyTurnId: 't1',
-    attachment: { path, name: 'result.png', source: 'generated' }, contexts: [],
-  }]);
+  assert.deepEqual(historyItems(turns).filter(item => item.attachment).map(item => item.attachment), [
+    { path, name: 'result.png', source: 'generated' },
+  ]);
+  assert.equal(turns[0].items.find(item => item.notice)?.notice?.steps?.[0]?.status, 'completed');
 });
 
 test('assistant Markdown images become safe local preview references', () => {
@@ -1316,7 +1316,7 @@ test('code preview loads syntax highlighting on demand and sanitizes its markup'
   assert.match(previewSource, /ALLOWED_TAGS:\s*\['span'\]/);
   assert.match(previewSource, /MAX_HIGHLIGHT_CHARACTERS = 512 \* 1024/);
   assert.match(bubbleSource, /<CodePreview content=\{filePreview\.content\} language=\{filePreview\.language\}/);
-  assert.match(bubbleSource, /onClick=\{\(\) => onDownloadFile\(filePreview\.path\)\}/);
+  assert.match(bubbleSource, /onDownload=\{\(\) => onDownloadFile\(filePreview\.path\)\}/);
 });
 
 test('unified diff preview renders only wrapped code rows with paired line numbers', async () => {
@@ -1687,7 +1687,7 @@ test('rollout tail recovers a generated image reference from a truncated Base64 
     ].join(''));
     const result = await readRolloutTail({ filePath, threadId: 'thread-image', maxBytes: 64 * 1024 });
     assert.equal(result.turns[0].items[0].attachment.path, path);
-    assert.equal(result.turns[0].items[1].text, 'image ready');
+    assert.equal(result.turns[0].items.find(item => item.text)?.text, 'image ready');
   } finally {
     rolloutInternals.rolloutCache.delete(filePath);
     await rm(directory, { recursive: true, force: true });
@@ -2371,13 +2371,16 @@ test('history mapping keeps user-visible messages and summarizes internal tools'
     { type: 'userMessage', content: [{ type: 'text', text: 'hello' }] },
     { type: 'agentMessage', phase: 'commentary', text: 'visible update' },
     { type: 'reasoning', summary: ['checking files'] },
-    { type: 'commandExecution', command: 'npm test', aggregatedOutput: 'passed', status: 'completed' },
+    { id: 'cmd-1', type: 'commandExecution', command: 'npm test private-argument', aggregatedOutput: 'private-output', status: 'failed', exitCode: 2 },
     { type: 'agentMessage', phase: 'final_answer', text: 'world' },
   ] }]);
   assert.equal(turns[0].items.length, 4);
   assert.equal(turns[0].items[0].text, 'hello');
   assert.equal(turns[0].items[1].text, 'visible update');
-  assert.deepEqual(turns[0].items[2].notice, { kind: 'toolSummary', total: 1, commands: 1 });
+  assert.deepEqual(turns[0].items[2].notice, {
+    kind: 'toolSummary', total: 1, commands: 1,
+    steps: [{ id: 'cmd-1', detail: 'command · npm test · exit 2', status: 'failed' }],
+  });
   assert.equal(turns[0].items[3].text, 'world');
 });
 
@@ -2474,10 +2477,14 @@ test('a stop requested while a turn is starting interrupts it once its id arrive
 });
 
 test('live tool activity forwards a bounded useful summary without raw arguments or output', () => {
-  assert.deepEqual(internals.summarizeItem({
-    id: 'private-id', type: 'commandExecution', name: 'exec', command: 'private command',
+  const { step, ...activity } = internals.summarizeItem({
+    id: 'command-1', type: 'commandExecution', name: 'exec', command: 'private command',
     path: 'C:\\private', aggregatedOutput: 'private output', status: 'completed',
-  }), { type: 'commandExecution', status: 'completed', detail: 'command' });
+  }, true);
+  assert.deepEqual(activity, { type: 'commandExecution', status: 'completed', detail: 'command' });
+  assert.deepEqual({ ...step, at: typeof step?.at }, {
+    id: 'command-1', detail: 'command', status: 'completed', at: 'number',
+  });
   const summary = summarizeToolActivity({
     type: 'custom_tool_call', name: 'exec', input: String.raw`const r = await tools.exec_command({ cmd: "git status; npm run check; echo secret-token" });`,
   });

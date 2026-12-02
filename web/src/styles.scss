@@ -1002,7 +1002,7 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   color: #f4f5f7;
   color-scheme: dark;
 }
-.image-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.image-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .image-viewer::backdrop { background: #131417; }
 .image-viewer-header,
 .image-viewer-footer { background: #1d1f24; }
@@ -1040,7 +1040,13 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
 .image-viewer-header > button,
 .image-viewer button.image-viewer-zoom,
 .image-viewer button.image-viewer-arrow { padding: 0; width: 44px; border-radius: 50%; }
-.image-viewer-body { position: relative; min-height: 0; }
+.image-viewer-layout { display: grid; min-height: 0; grid-template: "image" minmax(0, 1fr) "actions" auto / minmax(0, 1fr); }
+.image-viewer-layout.multi { grid-template: "image thumbs" minmax(0, 1fr) "actions thumbs" auto / minmax(0, 1fr) 90px; }
+.image-viewer-body { grid-area: image; position: relative; min-height: 0; }
+.image-viewer-thumbs { grid-area: thumbs; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 8px; overflow: auto; background: #1a1c20; }
+.image-viewer-thumbs button { width: 64px; height: 54px; flex: 0 0 auto; padding: 2px; overflow: hidden; }
+.image-viewer-thumbs img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; }
+.image-viewer-thumbs button[aria-current="true"] { border: 2px solid #a8c4ff; }
 .image-viewer-canvas { display: grid; position: absolute; inset: 0; place-items: center; overflow: hidden; touch-action: none; }
 .image-viewer-canvas img {
   display: block;
@@ -1060,6 +1066,7 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
 .image-viewer-arrow.previous { left: max(10px, env(safe-area-inset-left)); }
 .image-viewer-arrow.next { right: max(10px, env(safe-area-inset-right)); }
 .image-viewer-footer {
+  grid-area: actions;
   padding: 8px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   border-top: 1px solid #fff1;
 }
@@ -1071,6 +1078,25 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
 .image-viewer-notice { color: #ffd1a1; }
 .image-viewer-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; }
 .image-viewer-actions > :last-child { background: #e8edf8; border-color: transparent; color: #161b26; }
+.image-save-destinations { display: grid; gap: 6px; max-width: 420px; margin: 8px auto 0; }
+.image-save-destinations > :is(button, a) { display: flex; min-height: 48px; align-items: center; justify-content: flex-start; gap: 10px; padding: 6px 12px; border: 1px solid #fff2; border-radius: 11px; background: #272a30; color: inherit; text-align: start; text-decoration: none; font-size: 13px; }
+.image-save-destinations small { display: block; margin-top: 3px; color: #b7bdc7; font-size: 11px; }
+.run-steps, .timeline-run-steps { margin-top: 12px; }
+.timeline-run-steps { margin-inline: 4px; }
+.run-steps h3 { margin: 0 0 7px; font-size: 14px; }
+.run-steps summary, .timeline-run-steps > summary { padding: 9px 0; font-size: 13px; cursor: pointer; }
+.timeline-run-steps > summary small { margin-inline-start: 8px; color: var(--ui-muted, #98a5b8); }
+.run-step-list { margin: 0; padding: 0; list-style: none; }
+.run-step-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; padding: 8px 0; border-top: 1px solid var(--ui-border, #344054); font-size: 13px; }
+.run-step-list li > span:nth-child(2) { overflow-wrap: anywhere; }
+.run-step-list small { white-space: nowrap; color: var(--ui-muted, #98a5b8); }
+.run-step-list li[data-state="completed"] > :first-child { color: #29966a; }
+.run-step-list li[data-state="failed"] > :is(:first-child, small) { color: var(--ui-error, #dc606a); }
+@media (max-width: 650px) {
+  .image-viewer-layout.multi { grid-template: "image" minmax(0, 1fr) "thumbs" auto "actions" auto / minmax(0, 1fr); }
+  .image-viewer-thumbs { flex-direction: row; padding: 6px 12px; }
+  .image-viewer-thumbs button { width: 52px; height: 44px; }
+}
 @media (max-width: 380px) {
   .image-viewer-actions button, .image-viewer-actions a { padding-inline: 7px; font-size: 12px; }
   .image-viewer-actions svg { width: 16px; height: 16px; }

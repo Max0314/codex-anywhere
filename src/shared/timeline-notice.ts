@@ -1,3 +1,5 @@
+import { normalizeRunSteps, type RunStep } from './activity-detail.js';
+
 export type TurnStatusNotice = {
   kind: 'turnStatus';
   status: 'failed' | 'aborted' | 'error';
@@ -27,6 +29,7 @@ export type ToolSummaryNotice = {
   connectedTools?: number;
   generations?: number;
   other?: number;
+  steps?: RunStep[];
 };
 
 export type TimelineNotice = TurnStatusNotice | ModelSettingsNotice | ApprovalNotice | ToolSummaryNotice;
@@ -82,9 +85,11 @@ export function normalizeTimelineNotice(value: unknown): TimelineNotice | undefi
     const computedTotal = Object.values(counts).reduce((sum, count) => sum + count, 0);
     const total = positiveInteger(candidate.total) || computedTotal;
     if (!total) return undefined;
+    const steps = normalizeRunSteps(candidate.steps);
     return {
       kind: 'toolSummary',
       total,
+      ...(steps.length ? { steps } : {}),
       ...Object.fromEntries(Object.entries(counts).filter(([, count]) => count > 0)),
     } as ToolSummaryNotice;
   }

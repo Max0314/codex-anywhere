@@ -6,7 +6,7 @@ import {
   normalizeToolPurpose, parseAssistantMessage, parseInjectedUserMessage, parseUserMessage,
 } from '../shared/message-content.js';
 import type { MessageContext } from '../shared/message-content.js';
-import { summarizeToolActivity } from '../shared/activity-detail.js';
+import { mergeRunSteps, runStep, summarizeToolActivity, type RunStep } from '../shared/activity-detail.js';
 import type { ContextCompaction, ContextUsage } from '../shared/context-compaction.js';
 import type { TimelineNotice, ToolSummaryNotice } from '../shared/timeline-notice.js';
 import type { PermissionMode } from '../shared/permission-mode.js';
@@ -161,10 +161,11 @@ export async function readRolloutPermissionSnapshot(filePath: string) {
     throw new Error('desktop_permissions_unavailable');
   } finally { await handle.close(); }
 }
-type ToolSummaryState = Omit<ToolSummaryNotice, 'kind' | 'total'> & {
+type ToolSummaryState = Omit<ToolSummaryNotice, 'kind' | 'total' | 'steps'> & {
   callIds: Set<string>;
   total: number;
   flushed: boolean;
+  steps: RunStep[];
 };
 type RolloutMappingState = {
   currentTurnId: string;
@@ -349,6 +350,7 @@ export async function readRolloutTail(options: RolloutOptions) {
       activityUpdatedAt: snapshot.activity.status === 'inProgress' ? snapshot.liveActivity.updatedAt : null,
       toolPurpose: snapshot.activity.status === 'inProgress' ? snapshot.toolPurpose : '',
       activityDetail: snapshot.activity.status === 'inProgress' ? snapshot.activityDetail : '',
+      ...(snapshot.mapping.tools.steps.length ? { activitySteps: snapshot.mapping.tools.steps } : {}),
       turnProgress: { plan: snapshot.progress.plan, files: snapshot.progress.files },
       contextUsage: snapshot.contextUsage,
       lastCompactionAt: snapshot.lastCompactionAt,
@@ -408,6 +410,7 @@ async function readHistoryPage(
       ? await purposeForHistoryPage(handle, window.rows, activity, window.firstCompleteOffset)
       : '',
     activityDetail: activity.status === 'inProgress' ? updateActivityDetail('', window.rows, activity.status) : '',
+    ...(!encodedCursor && mapped.state.tools.steps.length ? { activitySteps: mapped.state.tools.steps } : {}),
     turnProgress: { plan: progress.plan, files: progress.files },
     contextUsage: encodedCursor
       ? undefined
@@ -867,8 +870,11 @@ function updateActivityDetail(current: string, rows: RolloutRow[], status: Rollo
       continue;
     }
     const next = summarizeToolActivity(payload);
-    if (next) detail = /(?:_end|completed)$/i.test(type) ? `✓ ${next}` : next;
-    else if (/custom_tool_call_output|function_call_output/i.test(type) && detail && !detail.startsWith('✓ ')) {
+    if (next) {
+      const step = runStep(payload, /(?:_end|completed)$/i.test(type));
+      detail = step?.status === 'failed' ? `✕ ${next}` : step?.status === 'completed' ? `✓ ${next}` : next;
+    }
+    else if (/custom_tool_call_output|function_call_output/i.test(type) && detail && !/^[✓✕] /.test(detail)) {
       detail = `✓ ${detail}`;
     }
   }
@@ -1061,7 +1067,7 @@ async function findCurrentToolSummaryBefore(handle: FileHandle, endOffset: numbe
 }
 
 function emptyToolSummary(): ToolSummaryState {
-  return { total: 0, callIds: new Set(), flushed: false };
+  return { total: 0, callIds: new Set(), flushed: false, steps: [] };
 }
 
 function cloneToolSummary(summary?: ToolSummaryState): ToolSummaryState {
@@ -1096,11 +1102,21 @@ function addToolCall(summary: ToolSummaryState, row: RolloutRow) {
   summary[field] = (summary[field] || 0) + 1;
 }
 
+function rolloutRunStep(row: RolloutRow) {
+  const payload = row?.payload || {};
+  const type = String(payload.type || '');
+  if (row?.type !== 'event_msg' || !/^(?:item_(?:started|completed)|exec_command_(?:begin|end)|patch_apply_(?:begin|end)|view_image_tool_call|image_generation_(?:begin|end)|collab_\w+_(?:begin|end))$/i.test(type)) return;
+  const item = payload.item || payload;
+  if (type.startsWith('item_') && !/command|tool|webSearch|fileChange|mcp|image|collab|subagent/i.test(String(item.type || ''))) return;
+  return runStep(payload, /completed|_end|view_image_tool_call/i.test(type), epochMillis(row.timestamp) || undefined);
+}
+
 function toolSummaryNotice(summary: ToolSummaryState): ToolSummaryNotice | undefined {
-  if (!summary.total || summary.flushed) return undefined;
+  if ((!summary.total && !summary.steps.length) || summary.flushed) return undefined;
   return {
     kind: 'toolSummary',
-    total: summary.total,
+    total: Math.max(summary.total, summary.steps.length),
+    ...(summary.steps.length ? { steps: summary.steps } : {}),
     ...(summary.commands ? { commands: summary.commands } : {}),
     ...(summary.edits ? { edits: summary.edits } : {}),
     ...(summary.searches ? { searches: summary.searches } : {}),
@@ -1172,6 +1188,8 @@ function mapRolloutRowsWithState(
       tools = emptyToolSummary();
     }
     addToolCall(tools, row);
+    const step = rolloutRunStep(row);
+    if (step) tools.steps = mergeRunSteps(tools.steps, [step]);
     const progressEvent = fileProgressEvent(row);
     if (progressEvent) progress = applyFileProgressEvent(progress, progressEvent);
     const completedAt = epochMillis(row.timestamp);

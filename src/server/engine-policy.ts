@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
+import { join } from "node:path";
 import {
   engineNames,
   type Engine,
@@ -13,7 +14,8 @@ type Rules = {
   pilotAccounts?: string[];
   pilotDevices?: string[];
 };
-export function loadEngineRules(file = process.env.ENGINE_POLICY_FILE): Rules {
+export function loadEngineRules(file = process.env.ENGINE_POLICY_FILE ||
+  (process.env.RELEASE_DIRECTORY && join(process.env.RELEASE_DIRECTORY, "engine-policy.json"))): Rules {
   if (!file) return {};
   try {
     const rules = JSON.parse(readFileSync(file, "utf8"));

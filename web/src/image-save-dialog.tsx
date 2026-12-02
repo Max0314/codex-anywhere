@@ -136,6 +136,7 @@ function ImageViewerContent({ image, progress, previous, next }: {
   const [notice, setNotice] = useState('');
   const [originalError, setOriginalError] = useState('');
   const [sharing, setSharing] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const transfer = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -155,7 +156,7 @@ function ImageViewerContent({ image, progress, previous, next }: {
 
   useEffect(() => () => transfer.current?.abort(), []);
 
-  async function prepare(action: 'view' | 'share' | 'download') {
+  async function prepare(action: 'view' | 'save') {
     if (original) {
       if (action === 'view') setShowOriginal(value => !value);
       return;
@@ -178,10 +179,9 @@ function ImageViewerContent({ image, progress, previous, next }: {
       setShowOriginal(canView);
       if (!canView) {
         setNotice(t('当前格式可下载原文件。', 'Download the original file to open this format.'));
-      } else if (action === 'share') setNotice(canShareImage(file)
-        ? t('原图已就绪，点击「分享图片」打开系统菜单。', 'Original ready. Tap Share image to open the system menu.')
-        : t('此浏览器无法分享该文件，可以长按保存或下载原图。', 'This browser cannot share this file. Touch and hold to save or download the original.'));
-      else if (action === 'download') setNotice(t('原图已就绪，点击「下载原图」开始下载。', 'Original ready. Tap Download original to download it.'));
+      } else if (action === 'save' && !canShareImage(file)) {
+        setNotice(t('可长按大图存入照片，或下载原文件。', 'Touch and hold the image to save it, or download the original.'));
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         setOriginalError(error instanceof Error && error.message === 'image_transfer_changed'
@@ -204,7 +204,7 @@ function ImageViewerContent({ image, progress, previous, next }: {
   }
 
   function share() {
-    if (!original) { void prepare('share'); return; }
+    if (!original) return;
     setSharing(true);
     setNotice('');
     void shareImage(original).then(result => {
@@ -213,8 +213,9 @@ function ImageViewerContent({ image, progress, previous, next }: {
       .finally(() => setSharing(false));
   }
 
-  const supportsShare = original ? original.type.startsWith('image/') && canShareImage(original) : typeof navigator !== 'undefined'
-    && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+  const supportsShare = Boolean(original?.type.startsWith('image/') && canShareImage(original));
+  const iOS = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1));
   const source = showOriginal && originalUrl ? originalUrl : preview;
   const reading = progress || originalProgress;
   const percent = reading?.size ? Math.min(100, Math.floor(reading.received / reading.size * 100)) : null;
@@ -252,7 +253,7 @@ function ImageViewerContent({ image, progress, previous, next }: {
       </div>}
       {!!originalError && <div className="image-viewer-notice" role="status">
         <span>{originalError}</span>
-        {!original && <button type="button" onClick={() => void prepare('view')}>{t('重试读取', 'Retry original')}</button>}
+        {!original && <button type="button" onClick={() => void prepare(saveOpen ? 'save' : 'view')}>{t('重试读取', 'Retry original')}</button>}
       </div>}
       {notice && <p className="image-viewer-note" role="status">{notice}</p>}
       {!preparing && !notice && !originalError && <p className="image-viewer-note">{showOriginal && originalUrl
@@ -262,16 +263,53 @@ function ImageViewerContent({ image, progress, previous, next }: {
         {image.readOriginal && (!original || (preview && original.type.startsWith('image/'))) && <button type="button" disabled={preparing}
           onClick={() => void prepare('view')}><ViewerIcon icon="zoom" />
           {showOriginal ? t('查看预览', 'View preview') : t('查看原图', 'View original')}</button>}
-        {supportsShare && (original || image.readOriginal) && <button type="button" disabled={preparing || sharing}
-          onClick={share}><ViewerIcon icon="share" />{t('分享图片', 'Share image')}</button>}
-        {originalUrl && original
-          ? <a href={originalUrl} download={original.name} onClick={() => setNotice('')}><ViewerIcon icon="download" />{t('下载原图', 'Download original')}</a>
-          : (image.readOriginal || image.downloadFile) && <button type="button" disabled={preparing}
-            onClick={() => image.readOriginal ? void prepare('download') : image.downloadFile?.()}>
-            <ViewerIcon icon="download" />{t('下载原图', 'Download original')}</button>}
+        {(image.readOriginal || image.downloadFile) && <button type="button" aria-expanded={saveOpen}
+          onClick={() => {
+            setSaveOpen(!saveOpen);
+            if (!saveOpen && !original && image.readOriginal) void prepare('save');
+          }}><ViewerIcon icon="download" />{t('保存图片', 'Save image')}</button>}
       </div>
+      {saveOpen && <div className="image-save-destinations">
+        {supportsShare && <button type="button" disabled={sharing} onClick={share}>
+          <ViewerIcon icon="share" /><span>{iOS ? t('存入照片', 'Save to Photos') : t('系统分享', 'System share')}
+            <small>{iOS ? t('在系统菜单里选择「存储图像」', 'Choose Save Image in the system menu') : t('由系统选择保存位置或应用', 'Choose a destination or app')}</small></span>
+        </button>}
+        {originalUrl && original ? <a href={originalUrl} download={original.name} onClick={() => setNotice('')}>
+          <ViewerIcon icon="download" /><span>{t('下载原文件', 'Download original')}
+            <small>{iOS ? t('可在「文件」App 中找到', 'Find it in the Files app') : t('保存到浏览器下载目录', 'Save to browser downloads')}</small></span></a>
+          : image.downloadFile && <button type="button" onClick={image.downloadFile}><ViewerIcon icon="download" />{t('下载原文件', 'Download original')}</button>}
+        {!preparing && !original && !image.downloadFile && !originalError && <button type="button" onClick={() => void prepare('save')}>
+          {t('准备原图', 'Prepare original')}</button>}
+      </div>}
     </footer>
   </>;
+}
+
+function GalleryThumbnail({ image, index, active, select }: { image: ImageViewerEntry; index: number; active: boolean; select: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [preview, setPreview] = useState(image.preview);
+  useEffect(() => {
+    if (active) button.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active]);
+  useEffect(() => {
+    if (image.preview || !image.readPreview || typeof IntersectionObserver === 'undefined') return;
+    const controller = new AbortController();
+    const load = () => void image.readPreview?.(controller.signal).then(url => {
+      if (!controller.signal.aborted) setPreview(url);
+    }).catch(() => {});
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        load();
+      }
+    });
+    if (button.current) observer.observe(button.current);
+    return () => { controller.abort(); observer.disconnect(); };
+  }, [image]);
+  return <button ref={button} type="button" aria-current={active ? 'true' : undefined}
+    aria-label={t(`第 ${index + 1} 张 · ${image.name}`, `Image ${index + 1} · ${image.name}`)} onClick={select}>
+    {preview ? <img src={preview} alt="" loading="lazy" /> : <span>{index + 1}</span>}
+  </button>;
 }
 
 export function ImageViewer({ images, initialIndex = 0, progress, onClose }: {
@@ -301,8 +339,13 @@ export function ImageViewer({ images, initialIndex = 0, progress, onClose }: {
           {images.length > 1 && <small aria-live="polite">{index + 1} / {images.length}</small>}</div>
         <button type="button" aria-label={t('关闭图片预览', 'Close image preview')} onClick={onClose}><ViewerIcon icon="close" /></button>
       </header>
-      <ImageViewerContent key={image.key} image={image} progress={progress?.path === image.key ? progress : null}
-        previous={previous} next={next} />
+      <div className={images.length > 1 ? 'image-viewer-layout multi' : 'image-viewer-layout'}>
+        <ImageViewerContent key={image.key} image={image} progress={progress?.path === image.key ? progress : null}
+          previous={previous} next={next} />
+        {images.length > 1 && <nav className="image-viewer-thumbs" aria-label={t('图片缩略图', 'Image thumbnails')}>
+          {images.map((entry, i) => <GalleryThumbnail key={entry.key} image={entry} index={i} active={i === index} select={() => setIndex(i)} />)}
+        </nav>}
+      </div>
     </dialog>, document.body,
   );
 }

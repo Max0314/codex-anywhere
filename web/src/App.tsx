@@ -79,7 +79,7 @@ import { useTimelineImages } from './timeline-images';
 import { loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { SessionSidebar } from './session-sidebar';
-import { useEngineChoices } from './engine-choices';
+import { EnginePicker, useEngineChoices } from './engine-choices';
 import { SessionRenameDialog } from './session-rename-dialog';
 import { SessionArchiveDialog } from './session-archive-dialog';
 import { ApprovalNotice, ArchivedSessionNotice } from './session-notices';
@@ -128,6 +128,7 @@ import {
   type ContextUsage,
 } from '../../src/shared/context-compaction';
 import type { TimelineNotice } from '../../src/shared/timeline-notice';
+import { mergeRunSteps, normalizeRunSteps, type RunStep } from '../../src/shared/activity-detail';
 import { appendTimelineNotice } from './timeline-notice-events';
 import { clearPendingCompactions, finishTimelineCompaction, startTimelineCompaction, syncTimelineCompaction } from './compaction-timeline';
 import { AccountQuota, quotaCacheKey } from './account-quota';
@@ -339,6 +340,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [connectionEpoch, setConnectionEpoch] = useState(0);
   const [resumeEpoch, setResumeEpoch] = useState(0);
   const [runDetailsOpen, setRunDetailsOpen] = useState(false);
+  const [runSteps, setRunSteps] = useState<RunStep[]>([]);
+  const runStepsId = useRef('');
+  const receiveRunSteps = useCallback((turnId: string, value: unknown) => {
+    const steps = normalizeRunSteps(value);
+    const changed = Boolean(turnId && turnId !== runStepsId.current);
+    if (turnId) runStepsId.current = turnId;
+    if (changed || steps.length) setRunSteps(current => mergeRunSteps(changed ? [] : current, steps));
+  }, []);
   const [stopping, setStopping] = useState(false);
 
   const socketRef = useRef<WebSocket | null>(null);
@@ -588,16 +597,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId);
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
   const [imageGallery, setImageGallery] = useState<{ scope: string; path: string; images: ImageViewerEntry[] } | null>(null);
-  const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
-    setImageGallery({
-      scope: imageScope, path,
-      images: images.map(image => ({
-        key: image.path, name: image.name, preview: image.preview,
-        readPreview: signal => readPreviewImage(image.path, signal),
-        readOriginal: signal => readImageOriginal(image.path, signal),
-      })),
-    });
-  }, [imageScope, readImageOriginal, readPreviewImage]);
   useEffect(() => {
     setImageGallery(current => current?.scope === imageScope ? current : null);
   }, [imageScope]);
@@ -659,6 +658,20 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const { attachmentUrls, rememberImage, retryImages, observeImage } = useTimelineImages(
     `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
   );
+  const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
+    const turn = timeline.find(item => item.attachment?.source === 'generated' && item.attachment.path === path)?.historyTurnId;
+    const generated = turn ? timeline.flatMap(item => item.historyTurnId === turn && item.attachment?.source === 'generated'
+      ? [{ ...item.attachment, preview: attachmentUrls[item.attachment.path] }] : []) : [];
+    const group = [...new Map([...generated, ...images].map(image => [image.path, image])).values()];
+    setImageGallery({
+      scope: imageScope, path,
+      images: group.map(image => ({
+        key: image.path, name: image.name, preview: image.preview,
+        readPreview: signal => readPreviewImage(image.path, signal),
+        readOriginal: signal => readImageOriginal(image.path, signal),
+      })),
+    });
+  }, [attachmentUrls, imageScope, readImageOriginal, readPreviewImage, timeline]);
 
   const refreshSessions = useCallback(async () => {
     const refresh = { environment: environmentIdRef.current, channel: secureChannelRef.current };
@@ -892,6 +905,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         return;
       }
       activeTurnIdRef.current = String(payload.turnId || '');
+      receiveRunSteps(activeTurnIdRef.current, []);
       runningRef.current = true;
       ownedTurnThreadIdRef.current = nextThreadId || selectedThreadId || NEW_TURN_KEY;
       turnProgressRef.current = {};
@@ -940,12 +954,17 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setTurnProgress(turnProgressRef.current);
     } else if (message.event === 'tool.started') {
       setLiveActivity(liveEventActivity(payload));
+      receiveRunSteps(String(payload.turnId || activeTurnIdRef.current), [payload.step]);
       const detail = normalizeToolPurpose(payload.detail);
       if (detail) setActivityDetail(detail);
     } else if (message.event === 'tool.completed') {
       setLiveActivity('checking');
       const detail = normalizeToolPurpose(payload.detail);
-      if (detail) setActivityDetail(`✓ ${detail}`);
+      const [step] = normalizeRunSteps([payload.step]);
+      receiveRunSteps(String(payload.turnId || activeTurnIdRef.current), [step]);
+      const failed = step?.status === 'failed' || /fail|error|declin|reject/i.test(String(payload.status || ''))
+        || /\bexit\s+(?!0\b)-?\d+/i.test(detail);
+      if (detail) setActivityDetail(failed ? `✕ ${detail}` : step?.status === 'stopped' ? detail : `✓ ${detail}`);
     } else if (message.event === 'turn.questions') {
       const questions = normalizeAsyncQuestions(payload.questions);
       if (!questions) return;
@@ -1439,6 +1458,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         setTimeline(startTimelineCompaction(items, state.activityId || '', epochMillis(state.compactionStartedAt)));
         followFingerprintRef.current = historyFingerprint(state.turns, state.turnProgress);
         latestActivityIdRef.current = state.activityId || '';
+        receiveRunSteps(state.activityId || '', state.activitySteps || page.activitySteps);
         if (snapshot) liveHistoryHydratedThreadRef.current = targetThreadId;
         const latestStatus = state.turns[0]?.status;
         const active = latestStatus === 'inProgress';
@@ -1470,7 +1490,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     } finally {
       if (selectedRequestRef.current === requestVersion) setHistoryLoading(false);
     }
-  }, [connectionEpoch, resumeEpoch, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
+  }, [connectionEpoch, resumeEpoch, receiveRunSteps, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
 
   useEffect(() => {
     // An initial read can time out while mobile timers are suspended. Re-enter
@@ -1520,6 +1540,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         const latestStatus = page.turns[0]?.status;
         const inProgress = latestStatus === 'inProgress';
         const failed = latestStatus === 'failed';
+        receiveRunSteps(page.activityId || '', page.activitySteps);
         updateExecution((current) => ({
           compactionStartedAt: inProgress ? epochMillis(page.compactionStartedAt) : null,
           purpose: inProgress ? normalizeToolPurpose(page.toolPurpose) || current.purpose : '',
@@ -1634,6 +1655,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     liveHistoryHydratedThreadRef.current = null;
     followFingerprintRef.current = '';
     latestActivityIdRef.current = '';
+    runStepsId.current = '';
+    setRunSteps([]);
     awaitingDesktopTurnRef.current = null;
     setFollowState(nextThreadId ? 'checking' : 'idle');
     pendingNewRequestRef.current = null;
@@ -2484,6 +2507,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               <span>{t('选择项目并发送第一条消息；创建前，当前会话保持不变。', 'Choose a project and send the first message. The current session stays unchanged until creation.')}</span>
             </header>
             <div className="new-session-dialog-body">
+              {engines.options.length > 1 && <EnginePicker options={engines.options} selected={engines.selectionId}
+                onChange={id => { engines.select(id); if (id !== 'desktop') setNewSessionDialogOpen(false); }} />}
               {existingProjects.length > 0 && (
                 <div className="new-session-field">
                   <span>{t('已有项目', 'Existing project')}</span>
@@ -2606,6 +2631,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       )}
 
       <RunDetailsSheet
+        steps={runSteps}
         key={`${environmentId}:${threadId || ''}:${activeTurnIdRef.current || desktopState?.turnId || ''}`}
         open={runDetailsOpen && executionActive}
         state={executionState}

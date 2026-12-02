@@ -64,7 +64,8 @@ test('unrelated, unfinished and failed extension items do not become generated i
     { ...image, failure: { message: 'failed' } }, { ...image, savedPath: '' },
   ]) {
     assert.equal(extractGeneratedImageAttachment(item), undefined);
-    assert.deepEqual(mapTurns([{ id: 'turn-image', items: [item] }])[0].items, []);
+    const mapped = mapTurns([{ id: 'turn-image', items: [item] }])[0].items;
+    assert.ok(mapped.every(item => item.type === 'timelineNotice' && !item.attachment));
   }
 });
 

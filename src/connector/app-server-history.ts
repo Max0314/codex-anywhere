@@ -1,4 +1,4 @@
-import { summarizeToolActivity } from '../shared/activity-detail.js';
+import { mergeRunSteps, runStep, summarizeToolActivity } from '../shared/activity-detail.js';
 import {
   parseAssistantMessage, parseInjectedUserMessage, parseUserMessage,
 } from '../shared/message-content.js';
@@ -9,12 +9,14 @@ import { userImageAttachment } from '../shared/user-image.js';
 
 type JsonObject = Record<string, any>;
 
-export function summarizeItem(item: JsonObject) {
+export function summarizeItem(item: JsonObject, completed = false) {
   const detail = summarizeToolActivity(item);
+  const step = runStep(item, completed, Date.now());
   return {
     type: item.type || '',
     status: item.status || '',
     ...(detail ? { detail } : {}),
+    ...(step ? { step } : {}),
   };
 }
 
@@ -112,6 +114,11 @@ function summarizeTurnTools(items: JsonObject[]) {
     commands: 0, edits: 0, searches: 0, connectedTools: 0, generations: 0, other: 0,
   };
   let total = 0;
+  const steps = mergeRunSteps([], items.flatMap(item => {
+    if (!/command|tool|webSearch|fileChange|mcp|image|collab|subagent/i.test(String(item?.type || ''))) return [];
+    const step = runStep(item, !/^(?:inProgress|running|pending)$/i.test(String(item.status || '')));
+    return step ? [step] : [];
+  }));
   for (const item of items) {
     const type = String(item?.type || '');
     if (!/command|tool|webSearch|fileChange|mcp/i.test(type)
@@ -127,8 +134,9 @@ function summarizeTurnTools(items: JsonObject[]) {
     counts[field] += 1;
     total += 1;
   }
-  return total ? {
-    kind: 'toolSummary', total,
+  return total || steps.length ? {
+    kind: 'toolSummary', total: Math.max(total, steps.length),
+    ...(steps.length ? { steps } : {}),
     ...Object.fromEntries(Object.entries(counts).filter(([, count]) => count > 0)),
   } : undefined;
 }
