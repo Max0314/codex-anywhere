@@ -3,6 +3,19 @@ import { createPortal } from "react-dom";
 import { prepareAccountIdentity, type BrowserAccount } from './device-identity';
 import { BrandIcon } from './brand-icon';
 
+type Recovery = {receivedAt:number;completed:number|null;healthy:number|null;phase:string;state:string;action:string;route:string;connector:string};
+const recoveryText:Record<string,string>={ok:'正常',network:'外网连接异常',routing:'分流异常',connector:'远控异常',login:'需要登录',model:'模型请求异常',budget:'等待下一次模型复测',subscription:'订阅待检查',desktop:'桌面待检查',monitor:'巡检异常',unknown:'待核实',web:'网页探测异常',
+  observe:'观察',waiting:'等待恢复',reconnect:'重连远控',route:'修复分流',switch:'试选节点',refresh:'更新订阅',restart:'尝试重启',attention:'需要处理',rollback:'回滚',
+  ready:'就绪',disconnected:'中转断开',needs_login:'需要登录',waiting_for_desktop:'等待桌面',ipc_unavailable:'本机接口无响应',not_installed:'未安装',maintenance:'维护中',direct:'直连',proxied:'经代理',unverified:'待验证'};
+function RecoveryStatus({report}:{report:Recovery}) {
+  const now=Date.now()/1000;
+  const format=(time:number|null)=>time?new Date(time*1000).toLocaleString():'暂无记录';
+  const issue=now-report.receivedAt>600?'电脑心跳已中断':!report.completed || now-report.completed>600?'巡检完成心跳已超时':
+    report.phase==='error'?'最近一轮巡检失败':recoveryText[report.state]||'待核实';
+  return <><small role="status">{issue} · 远控{recoveryText[report.connector]} · {recoveryText[report.route]}</small>
+    <small>中转收到 {format(report.receivedAt)} · 巡检完成 {format(report.completed)}</small>
+    <small>最近正常 {format(report.healthy)} · 最近动作 {recoveryText[report.action]}</small></>;
+}
 function OwnerIcon({ name }: { name: "download" | "devices" | "account" | "system" | "light" | "dark" | "close" }) {
   const paths = {
     download: <><path d="M12 3v12m-4-4 4 4 4-4" /><path d="M5 15v5h14v-5" /></>,
@@ -129,15 +142,24 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
+  const [deviceError,setDeviceError]=useState(false);
+  const deviceDialogOpen=devices!==null;
+  useEffect(()=>{
+    if(!deviceDialogOpen)return;
+    const timer=setInterval(()=>{if(document.visibilityState==='visible')void listDevices();},30000);
+    return ()=>{clearInterval(timer);deviceRequests.current++;};
+  },[deviceDialogOpen]);
   async function listDevices() {
     const sequence = ++deviceRequests.current;
     if(accessRef.current !== 'ready') return;
     const key = accountRef.current?.key;
+    try {
     const response = await fetch("/api/devices", { cache: "no-store", headers: key ? { "x-codex-account": key } : {} });
     if (response.ok) {
       const result = await response.json();
-      if(sequence === deviceRequests.current && accessRef.current === 'ready') setDevices(result);
-    }
+      if(sequence === deviceRequests.current && accessRef.current === 'ready' && key===accountRef.current?.key){setDeviceError(false);setDevices(result);}
+    }else throw Error('unavailable');
+    }catch{if(sequence===deviceRequests.current && accessRef.current==='ready' && key===accountRef.current?.key){setDeviceError(true);setDevices(previous=>previous??[]);}}
   }
   async function revoke(role: string, id: string) {
     const key = accountRef.current?.key;
@@ -205,12 +227,14 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
         <div className="owner-dialog-backdrop" onClick={() => setDevices(null)}>
           <section className="owner-device-dialog" role="dialog" aria-modal="true" aria-labelledby="owner-devices-title" onClick={(event) => event.stopPropagation()}>
             <header><div><h2 id="owner-devices-title">已连接的设备</h2><p>管理电脑和浏览器的访问权限</p></div><button aria-label="关闭" onClick={() => setDevices(null)}><OwnerIcon name="close" /></button></header>
+            {deviceError && <p role="alert">当前无法取得中转设备状态，请检查网络或账号登录。下方为最近取得的记录。</p>}
             <div className="owner-device-list">
             {devices.map((d) => (
               <div className="owner-device-row" key={d.role + d.id}>
                 <OwnerIcon name={d.role === "connector" ? "system" : "devices"} />
                 <span>
                   <strong>{d.label}</strong><small>{d.role === "connector" ? "电脑" : "浏览器"}</small>
+                  {d.role==="connector" && d.recovery && <RecoveryStatus report={d.recovery}/>}
                 </span>
                 <button
                   disabled={d.revoked}

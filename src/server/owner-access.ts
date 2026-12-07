@@ -1,3 +1,4 @@
+import { publisher, readRecovery, saveRecovery } from './recovery-report.js';
 import { availableReleases } from './release-catalog.js';
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
@@ -491,6 +492,17 @@ export class OwnerAccess {
     };
     try {
       response.setHeader("referrer-policy", "no-referrer");
+      if(path === "/api/recovery/report" && request.method === "POST"){
+        const directory=dirname(this.file);
+        const auth=request.headers.authorization;
+        const device=publisher(directory,auth,this.activeDevices());
+        if(!device)fail(403,"publisher_invalid");
+        const body=await this.jsonBody(request);
+        const current=publisher(directory,auth,this.activeDevices());
+        if(!current || current.id!==device.id || current.sub!==device.sub || current.revision!==device.revision)fail(403,"publisher_invalid");
+        if(!saveRecovery(directory,current,body))fail(400,"invalid_recovery_report");
+        json(200,{accepted:true});return true;
+      }
       if (path === "/download") {
         this.downloadPage(response);
         return true;
@@ -668,12 +680,9 @@ export class OwnerAccess {
       if (path === "/api/devices" && request.method === "GET") {
         json(
           200,
-          this.state.devices.filter(device => device.sub === session.sub).map(({ role, id, label, routeId, revoked }) => ({
-            role,
-            id,
-            label,
-            routeId,
-            revoked,
+          this.state.devices.filter(device => device.sub === session.sub).map(d => ({
+            role:d.role,id:d.id,label:d.label,routeId:d.routeId,revoked:d.revoked,
+            ...(d.role==="connector"&&!d.revoked && {recovery:readRecovery(dirname(this.file),d)}),
           })),
         );
         return true;
