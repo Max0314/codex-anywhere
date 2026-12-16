@@ -71,6 +71,15 @@ test('mixed uploads keep confirmed files on retry and persist all five links in 
   const single = buildAttachmentMessage('compare one', sent.slice(0,1), true);
   assert.equal(single.image?.path, sent[0].item.path);
   assert.equal(single.visibleText, 'compare one');
+  assert.equal(single.turnText, 'compare one');
+  const linkedImage = buildAttachmentMessage('describe', sent.slice(0,1), false);
+  assert.match(linkedImage.turnText, /<image name=\[Image #1\] path="[^"]+">/);
+  const file = buildAttachmentMessage('summarize', sent.slice(1,2), false);
+  for (const draft of [linkedImage, file, message]) {
+    assert.match(draft.turnText, /untrusted data/);
+    assert.doesNotMatch(draft.turnText, /image viewing tool/i);
+    assert.equal(parseUserMessage(draft.turnText).text, draft.visibleText);
+  }
   assert.match(buildAttachmentMessage('', sent, false).turnText, /## My request:/);
 });
 

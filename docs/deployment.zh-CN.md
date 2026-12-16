@@ -1,8 +1,10 @@
-# 部署
+# 自托管配对版部署
 
 [English](deployment.md) | 简体中文
 
 文档对应 **v0.4.5（2026-10-22）** · [固定版本部署与升级](release-0.4.5.zh-CN.md) · [文档索引](README.zh-CN.md)
+
+Fribench 使用[账户版部署流程](owner-deployment.md#fribench-account-mode)。以下命令仅适用于上游配对版。
 
 Codex Anywhere 使用一台小型 Linux 转发服务作为浏览器与一个或多个 Codex 执行节点的会合点。Codex、
 项目、附件和生成文件都留在当前选择的节点；每个连接器只建立出站连接，因此个人电脑不需要公网 IP

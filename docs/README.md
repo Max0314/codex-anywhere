@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Reviewed for the 2026-10-22 release. Start with [project features](../README.md) or [release highlights and upgrade steps](release-0.4.5.md).
+Start with [Fribench account mode](owner-deployment.md#fribench-account-mode), [engine access](owner-deployment.md#multi-engine-access) and [development guidelines](CONTRIBUTING.md). The v0.4.5 [setup and upgrade notes](release-0.4.5.md) cover the self-hosted pairing release.
 
 | Guide | Scope |
 | --- | --- |

@@ -1,4 +1,5 @@
 .git
+.codex
 .github
 .env
 node_modules

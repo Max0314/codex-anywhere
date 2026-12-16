@@ -2,15 +2,13 @@
 
 English | [简体中文](SECURITY.zh-CN.md)
 
-Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](release-0.4.5.md) · [Documentation index](README.md)
+[Fribench account mode](owner-deployment.md#fribench-account-mode) · [Pairing v0.4.5](pairing.md) · [Documentation index](README.md)
 
 ## Supported versions
 
-Use the latest tagged release or current `main`, and keep the browser, relay, and connector on the same
-revision. The protocol is strict and intentionally has no plaintext, missing-capability, or older-version
-fallback.
+Fribench requires a verified account and registered device proof. Keep routes, device lists and sessions scoped to the account. Revoke a compromised device in device management. Revocation closes its active connections and blocks the old application session. Follow the [compatibility rules](CONTRIBUTING.md#design-rules) for separately released components.
 
-Codex Anywhere is designed for one trusted user. It is not a multi-tenant identity service.
+The single-user pairing flow and its device administration commands below apply to the self-hosted edition. Its browser, relay and connector require the same revision. Neither mode permits plaintext or bypassing mandatory capabilities.
 
 ## Desktop task isolation
 
@@ -30,7 +28,7 @@ them for sensitive work; do not blindly edit live rollout files or delete unrela
 
 ## Report a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/gaotong132/codex-anywhere/security/advisories/new).
+Report Fribench vulnerabilities privately to this repository's maintainer. Use GitHub private vulnerability reporting when available.
 Do not put credentials, private addresses, conversation content, or local paths in a public issue.
 
 ## What is protected

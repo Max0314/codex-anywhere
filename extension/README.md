@@ -196,10 +196,9 @@ page, then reopen the popup and check whether any new errors appear.
 
 `anywhere_browser_zoom({pageId, percent: 80})` changes native page zoom on an authorized tab. The integer range is
 50–200; `percent: 100` restores 100%, while 125 or 150 enlarges the page. Snapshots include `viewport.zoomPercent`
-and `viewport.horizontalOverflow`; clipped inner panels still expose `scrollAxes`. For horizontal overflow or clipped
-columns, the model prefers 80%, then 67% if needed, without enlarging an already smaller page. Each change invalidates
-all old refs: read a fresh snapshot, including after manual browser zoom. Scroll the intended panel horizontally if it
-remains clipped. Zoom does not replace pagination/lazy loading or increase snapshot node/text limits.
+and `viewport.horizontalOverflow`. Clipped inner panels expose `scrollAxes`. Scroll horizontally or reduce zoom to reveal clipped columns.
+Every zoom change, including manual zoom, invalidates old refs and requires a fresh snapshot.
+Zoom does not replace pagination/lazy loading or increase snapshot node/text limits.
 
 Chrome's `automatic/per-tab` mode changes only the specified tab, without activating it or changing other same-site
 tabs or persistent site preferences. [Chrome resets this mode on navigation](https://developer.chrome.com/docs/extensions/reference/api/tabs#type-ZoomSettings).

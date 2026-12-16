@@ -2,14 +2,13 @@
 
 [English](SECURITY.md) | 简体中文
 
-文档对应 **v0.4.5（2026-10-22）** · [发布与升级](release-0.4.5.zh-CN.md) · [文档索引](README.zh-CN.md)
+[Fribench 账户版](owner-deployment.md#fribench-account-mode) · [配对版 v0.4.5](pairing.zh-CN.md) · [文档索引](README.zh-CN.md)
 
 ## 支持版本
 
-请使用最新 Tag 或当前 `main`，并让浏览器、转发服务和连接器保持同一提交。协议采用严格版本，不提供
-明文、缺失能力或旧版本回退。
+Fribench 同时验证账户和已注册设备的身份证明。路由、设备列表和会话按账户隔离。设备失陷时在设备管理中撤销授权，系统会断开该设备的连接并阻止旧应用会话继续访问。分开发布的组件须遵循[兼容性要求](CONTRIBUTING.zh-CN.md#设计约束)。
 
-Codex Anywhere 面向一个可信用户，不是多租户身份服务。
+下文的单用户配对流程和配套设备管理命令适用于自托管配对版，该版本要求浏览器、转发服务和连接器保持同一提交。两种模式均禁止明文传输和绕过必需能力检查。
 
 ## Desktop 会话隔离
 
@@ -26,7 +25,7 @@ Desktop 可能用工具投递元数据表示手机输入，但来源必须是目
 
 ## 报告漏洞
 
-请使用 [GitHub 私密漏洞报告](https://github.com/gaotong132/codex-anywhere/security/advisories/new)。
+Fribench 漏洞请私下报告给本仓库维护者。优先使用本仓库可用的 GitHub 私密漏洞报告功能。
 不要在公开 Issue 中包含凭据、私有地址、会话内容或本机路径。
 
 ## 当前保护范围

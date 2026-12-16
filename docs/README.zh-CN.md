@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-按 2026-10-22 发布版本核对。可从[项目功能](../README.zh-CN.md)或[发布变化与升级步骤](release-0.4.5.zh-CN.md)开始。
+从 [Fribench 账户版](owner-deployment.md#fribench-account-mode)、[多引擎配置](owner-deployment.md#multi-engine-access)和[开发约定](CONTRIBUTING.zh-CN.md)开始。v0.4.5 的[发布与升级说明](release-0.4.5.zh-CN.md)适用于自托管配对版。
 
 | 指南 | 内容 |
 | --- | --- |

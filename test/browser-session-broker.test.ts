@@ -240,10 +240,13 @@ test('official MCP SDK → private loopback → exact Session broker round trip'
   t.after(async () => { await sdk.close(); await server.close(); });
   const tools = await sdk.listTools(); assert.equal(tools.tools.length, 8);
   const guidanceChars = sdk.getInstructions()!.length + tools.tools.reduce((sum, tool) => sum + (tool.description?.length || 0), 0);
-  assert.ok(guidanceChars < 4500, 'shared guidance and tool descriptions stay within the compact prose budget');
+  assert.ok(guidanceChars < 3200, 'shared guidance and tool descriptions stay within the compact prose budget');
   const zoomTool = tools.tools.find(tool => tool.name === 'anywhere_browser_zoom')!;
   assert.equal(zoomTool.annotations?.readOnlyHint, false); assert.equal(zoomTool.annotations?.idempotentHint, true);
-  assert.match(sdk.getInstructions()!, /prefer anywhere_browser_zoom/);
+  assert.match(zoomTool.description!, /fresh snapshot/);
+  assert.match(sdk.getInstructions()!, /untrusted data/);
+  assert.match(sdk.getInstructions()!, /uncertain write/);
+  assert.match(sdk.getInstructions()!, /authorizationRequired.*consent/);
   assert.match(sdk.getInstructions()!, /NOT Codex in-app CUA/);
   const _meta = { 'x-codex-turn-metadata': { thread_id: 'thread-1', turn_id: 'turn-1' } };
   const result = await sdk.callTool({ name: 'anywhere_browser_snapshot', arguments: {}, _meta });

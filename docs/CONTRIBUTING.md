@@ -2,24 +2,13 @@
 
 English | [简体中文](CONTRIBUTING.zh-CN.md)
 
-Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](release-0.4.5.md) · [Documentation index](README.md)
+Develop for [Fribench account mode](owner-deployment.md#fribench-account-mode) and its [engine policy](owner-deployment.md#multi-engine-access). The pairing package uses v0.4.5. Verify deployed Web, Bridge and per-platform Connector versions independently.
 
-Thanks for improving Codex Anywhere. Keep changes aligned with its purpose: a single-user, self-hosted
-mobile Web bridge for Codex running on the user's own execution nodes.
+The user sets feature priorities. When adapting to Codex, OpenCode or Claude Code updates, check the interfaces, models and permissions available on the target machine. Gate features on capabilities and report unavailable features or keep a safe existing path. Select upstream changes only for a concrete benefit to this deployment.
 
-## Get started
+## Development and verification
 
-Requirements: Node.js 22.12+ and npm. CI covers Node.js 22 and 24.
-
-```bash
-npm ci
-npm run check
-npm run build
-```
-
-Source and tests use strict TypeScript; styles use SCSS. Do not commit generated `build/` or `dist/`
-output. Add focused tests for every changed protocol, authentication, reconnect, history, approval,
-attachment, file-access, or rendering behavior.
+Use Node.js 22.12+, npm, strict TypeScript and SCSS. Run `npm ci` for initial setup or dependency changes. Choose checks by risk, reuse valid results and retain CI and release checks. Keep generated `build/` and `dist/` out of Git.
 
 ## Repository map
 
@@ -42,15 +31,13 @@ their focused `src/connector` modules instead of accumulating in the process/RPC
 
 ## Design rules
 
-1. Preserve the single-user, self-hosted architecture. Do not add telemetry, hosted conversation storage,
-   a general remote shell, automatic forks, or automatic device trust.
+1. Isolate accounts, devices, engines and sessions. Keep conversations and provider credentials on execution nodes. Do not add telemetry, hosted conversation storage, a general remote shell, automatic forks or automatic device trust.
 2. Never expose credentials, device identity material, raw tool output, or unnecessary local paths in
    logs or the Web UI.
 3. Keep explicit confirmation for local file downloads and privileged Codex actions. Inline previews
    must stay bounded, type-allowlisted, and read-only. Text and linked raster previews accept readable absolute paths without workspace-root restrictions; managed generated-image and upload readers retain their own directory checks. Desktop-owned approvals must not
    be presented as Web-actionable.
-4. Treat protocol, filesystem, reconnect, rollout/history mapping, optimistic messages, and live animation
-   changes as security- or correctness-sensitive. Add a regression test for the failure mode.
+4. Add focused regression tests for behavior changes to protocol, authentication, reconnect, history, approvals, attachments, file access, rendering, optimistic messages and live animations.
 5. Keep long-session work bounded and incremental. Avoid full-history reads, unstable React keys, and
    animation state derived from changing transport snapshots. Open the latest page first, enable older-page
    loading only after explicit upward browsing, preserve the scroll anchor, and surface retryable failures.
@@ -68,46 +55,19 @@ their focused `src/connector` modules instead of accumulating in the process/RPC
     Test both source and destination, including concurrent delivery and failure paths; a mocked success
     response alone does not prove task isolation.
 
-The network protocol has one exact current version. Do not add plaintext, old-version, or
-missing-capability compatibility paths. A mandatory wire-format or capability change must update browser,
-relay, and connector together, bump the protocol version, and reject outdated peers in tests. A new
-coordinated action still requires browser/connector routing tests and same-revision deployment even when
-it does not change the mandatory capability set.
+Keep encryption, device authorization, protocol version and mandatory capability checks. Allow only documented compatibility and migration paths. Reject plaintext, unsupported versions and peers missing required capabilities. Mandatory wire or capability changes require coordinated Web, Bridge and Connector updates, a protocol bump and tests rejecting outdated peers. Test routing at both ends of new actions. Deploy independently only with verified bidirectional compatibility against deployed versions. Otherwise deploy the same revision together.
 
 Keep pull requests small enough to review and explain the user-facing result. Add a dependency only when
 it removes meaningful maintenance burden, is actively maintained, and does not weaken the browser,
 relay, or local-computer trust boundary. Load large renderers on demand, bound their input, sanitize any
 generated markup, and preserve a safe plain-text fallback.
 
-## Extra checks
-Release checklist: keep root package/lockfile, source extension manifest and MCP server version aligned. Build the
-extension from the same commit and compare fingerprints across deployment hosts; generated `extension/dist` remains
-untracked. Publish an annotated tag only on the checked commit. See [release instructions](release-0.4.5.md#upgrade).
+## Checks by affected area
 
-For history changes, test summary RPCs as well as complete and truncated rollout rows. Cover generated-image references,
-pagination deduplication and cache invalidation without transferring Base64 payloads. Keep dated validation reports historical.
-
-
-
-- For Browser Agent work, read [the development plan](browser-agent.md), run `npm run test:extension`
-  as well as the normal checks, and test cancellation, document replacement, and concurrent task bindings.
-  Never treat model-provided task identifiers or a browser tab ID alone as authorization. Keep remote
-  access disabled until trusted task binding and encrypted endpoint pairing pass end-to-end tests.
-
-- Keep shared click/focus rules in `styles/_interaction.scss`; add hover styling through its capability-gated
-  mixin. Preserve keyboard `:focus-visible` and persistent selected states, and ignore touch/drag movement
-  when updating hovered menu options.
-- When POSIX service scripts change, run `sh -n` on each changed script.
-- Keep helper commands and both deployment guides synchronized.
-- For multi-environment changes, test at least two simultaneous connector routes and both `desktop` and
-  `headless` delivery modes.
-- Verify mobile layout for long titles, filenames, progress text, and three-line activity status. File
-  preview changes must also cover long code lines, syntax-highlight fallback, Download/Close controls,
-  and the binary or unsupported-file path.
-- After changing the mobile UI, run `npm run docs:hero` to regenerate the README hero from the
-  docs-only React fixture. Set `CODEX_ANYWHERE_BROWSER` when Edge or Chrome is not auto-detected.
-- Before a release tag, confirm the package version, update all user documents, run checks and builds,
-  and tag the exact tested commit.
+- For history, cover summary RPCs, complete and truncated rows, generated-image references, pagination deduplication and cache invalidation without transferring Base64 tool payloads.
+- For [browser extension](browser-agent.md) changes run `npm run test:extension`. Cover cancellation, document replacement and concurrent session isolation. Model-supplied task IDs or a tab ID alone cannot authorize access. Require end-to-end verification of trusted task binding and encrypted endpoint pairing before enabling remote access.
+- Use the capability-gated interaction rules in `styles/_interaction.scss`. Preserve keyboard focus and selection. Ignore touch and drag for menu hover. Exercise long titles, filenames, progress and three-line activity status for layout changes. Cover long lines, highlighting fallback, Download/Close and binary or unsupported files for previews. Reserve `npm run docs:hero` for updating the [pairing guide](pairing.md) illustration.
+- Run `sh -n` for each changed POSIX service script. For multi-environment changes test two simultaneous connector routes and both `desktop` and `headless` delivery.
 
 ## Security and test data
 
@@ -119,4 +79,6 @@ or real local paths. Use reserved example domains and documentation IP ranges.
 
 Use `src/connector/bounded-file.ts` for bounded previews and file snapshots; keep path authorization at the caller. Use `request-replay.ts` for mutation replay state: pending work must never be evicted with completed results. Regression tests must cover cache churn/reconnect, concurrent opens, shutdown, short reads and mutation during the final chunk.
 
-`npm run check` now includes `npm run check:docs`: local Markdown links, heading anchors, current guide headers and matching package/lockfile/extension/MCP versions. Dated reports keep their original evidence. Record the current and previous deployment image IDs; after validation, inspect all containers and concurrent builds before removing exact obsolete project image references. Keep the two latest deployments and required base/container images; never use global prune or delete shared caches/volumes for release cleanup.
+Before release, sync affected docs, helper commands and deployment guides. Keep dated validation evidence intact. Run `npm run check` (including documentation and version checks) and `npm run build`. Match pairing package, lockfile, extension manifest and MCP versions. Build released extensions from the same commit and compare fingerprints across hosts. Annotated tags must point to tested commits. Verify signing, installation and rollback for each Fribench platform per the [deployment guide](owner-deployment.md).
+
+Record the current and previous image IDs. After validation, check containers and concurrent builds before removing exact obsolete project image references. Keep the two latest deployments and their dependencies. Never run global prune or delete shared caches or volumes.

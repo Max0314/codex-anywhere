@@ -127,8 +127,7 @@ image cache; the host may retain tool history. See [page screenshots](../extensi
 The `anywhere_browser_zoom` tool uses the same exact Session/tab grant for native 50%–200% zoom (100 resets).
 Fixed document probes surround the change; Chrome `automatic/per-tab` isolation precedes setting the factor. Other tabs
 and site preferences stay unchanged; Chrome resets this mode on navigation. Snapshots report zoom and horizontal overflow.
-For clipped columns, guidance prefers 80%, then 67%, with fresh snapshots; old refs expire, including after manual zoom.
-Remaining clipped panels can scroll horizontally. Interrupted changes are never retried. See [page zoom](../extension/README.md#page-zoom-experimental).
+For clipped columns, choose horizontal scrolling or a lower zoom based on the layout. Take a new snapshot after any zoom change, including manual changes. Old refs expire. Never retry interrupted changes automatically. See [page zoom](../extension/README.md#page-zoom-experimental).
 
 ## Model guidance and status
 
