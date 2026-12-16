@@ -5,6 +5,7 @@ import { OwnerShell } from './owner-shell';
 import { takePairingInput } from './pairing-input';
 import './styles.scss';
 import './owner-theme.css';
+import './mobile-workspace.css';
 
 void removeObsoleteWorkers().catch(() => undefined);
 
@@ -25,5 +26,7 @@ async function removeObsoleteWorkers() {
   try { localStorage.removeItem('codex-anywhere.notifications.enabled'); } catch { /* blocked storage */ }
   if (!('serviceWorker' in navigator)) return;
   const registrations = await navigator.serviceWorker.getRegistrations();
-  await Promise.all(registrations.map((registration) => registration.unregister()));
+  await Promise.all(registrations.filter(registration =>
+    ![registration.active, registration.waiting, registration.installing].some(worker => worker?.scriptURL.endsWith('/media-worker.js'))
+  ).map(registration => registration.unregister()));
 }

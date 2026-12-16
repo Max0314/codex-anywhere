@@ -199,13 +199,32 @@ export function CodePreview({ content, language }: { content: string; language: 
     );
   }
   return (
-    <section className="code-file-preview" aria-label={`${normalizedLanguage} code`}>
-      <div className="code-file-preview-language">{normalizedLanguage}</div>
+    <TextReader content={content} label={normalizedLanguage} code>
       <pre>
         {current.status === 'ready'
           ? <code className={`hljs language-${normalizedLanguage}`} dangerouslySetInnerHTML={{ __html: current.html }} />
           : <code>{content}</code>}
       </pre>
-    </section>
+    </TextReader>
   );
+}
+
+export function TextReader({content,label,code,children}: {content:string;label:string;code?:boolean;children:React.ReactNode}) {
+  const [wrap,setWrap] = useState(true);
+  const [font,setFont] = useState(code?14:16);
+  const [status,setStatus] = useState('');
+  return <section className={code ? 'code-file-preview'+(wrap?' wrap-code':'') : 'document-reader'} aria-label={label+(code?' code':'')}>
+    <div className="reader-actions code-file-preview-language">
+      <span>{label}</span>
+      {code && <button type="button" aria-pressed={wrap} onClick={()=>setWrap(!wrap)}>{t('换行','Wrap')}</button>}
+      <button type="button" disabled={font<=12} onClick={()=>setFont(font-2)}>A−</button>
+      <button type="button" disabled={font>=26} onClick={()=>setFont(font+2)}>A＋</button>
+      <button type="button" onClick={async()=>{
+        try {await navigator.clipboard.writeText(content);setStatus(t('已复制','Copied'));}
+        catch {setStatus(t('复制失败','Copy failed'));}
+        setTimeout(()=>setStatus(''),1800);
+      }}>{status || t('复制','Copy')}</button>
+    </div>
+    <div className="reader-body" style={{fontSize:font}}>{children}</div>
+  </section>;
 }

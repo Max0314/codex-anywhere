@@ -88,7 +88,9 @@ function normalizeSettings(value: unknown): RolloutModelSettings | null {
   const reasoningEffort = normalizeValue(candidate.reasoningEffort);
   const serviceTier = normalizeValue(candidate.serviceTier);
   if (!model || !reasoningEffort) return null;
-  return { model, reasoningEffort, ...(serviceTier ? { serviceTier } : {}) };
+  const mode = candidate.collaborationMode;
+  return { model, reasoningEffort, ...(serviceTier ? { serviceTier } : {}),
+    ...(mode === 'default' || mode === 'plan' ? {collaborationMode:mode} : {}) };
 }
 
 function normalizeValue(value: unknown) {

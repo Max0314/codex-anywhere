@@ -1,0 +1,472 @@
+.async-question-options label small {
+  display: block;
+  margin-top: 5px;
+  line-height: 1.5;
+  color: var(--ui-muted);
+}
+.async-question-card .async-question-actions button {
+  min-height: 44px;
+  font-size: 14px;
+}
+.first-mode select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  border-radius: 12px;
+  font-size: 16px;
+}
+.native-questions {
+  width: min(860px, 100%);
+  margin: auto;
+  padding: 0 12px;
+  overflow-y: auto;
+  max-height: 52dvh;
+  overscroll-behavior: contain;
+}
+.native-questions + .composer-wrap:not(.composer-expanded) {
+  display: none;
+}
+.image-viewer-header > button.cite-image {
+  margin-left: auto;
+  width: auto;
+  padding: 0 12px;
+  border-radius: 16px;
+}
+.reader-body > :is(pre, article.markdown-preview-content),
+.reader-body .markdown-preview-content :is(p, li) {
+  font-size: inherit;
+}
+.document-reader {
+  max-width: 920px;
+  margin: auto;
+}
+.document-reader .markdown-preview-content.message {
+  padding: 14px;
+}
+.code-file-preview:has(.reader-body) {
+  overflow: clip;
+}
+.mode-hint {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ui-muted);
+}
+.mode-hint button {
+  color: var(--ui-text);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  font-size: inherit;
+}
+html[data-theme] .new-session-dialog.new-editor {
+  position: fixed;
+  inset: var(--editor-top, 0) 0 auto;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: var(--editor-height, 100dvh);
+  max-height: none;
+  max-width: none;
+  border-radius: 0;
+}
+.new-editor .new-session-dialog-head,
+.new-editor
+  .new-session-dialog-body
+  > :not(.first-message, .attachment-tray, .new-session-attach, .new-session-error) {
+  display: none;
+}
+.new-editor .new-session-dialog-body,
+.new-editor .first-message {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+html[data-theme] .new-editor #new-session-prompt {
+  flex: 1;
+  font-size: 16px;
+  max-height: none;
+}
+.async-question-card {
+  scroll-margin-block-start: 54px;
+}
+.attachment-viewer .pdf-attachment-preview nav {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.attachment-viewer .pdf-attachment-preview nav button {
+  padding-inline: 8px;
+}
+.attachment-viewer .workbook-table {
+  max-height: 72dvh;
+  overscroll-behavior: contain;
+}
+.attachment-viewer .workbook-table :is(th, tr:first-child td) {
+  position: sticky;
+  z-index: 1;
+  background: var(--ui-panel);
+}
+.attachment-viewer .workbook-table th {
+  left: 0;
+}
+.attachment-viewer .workbook-table tr:first-child :is(td, th) {
+  top: 0;
+}
+.attachment-viewer .workbook-table tr:first-child th {
+  z-index: 2;
+}
+.attachment-viewer .workbook-table td {
+  max-width: 65vw;
+  overflow-wrap: anywhere;
+  min-width: 9ch;
+}
+.file-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(540px, 100%);
+  height: min(82dvh, 740px);
+  max-height: 100dvh;
+  max-width: 100%;
+  margin: auto;
+  padding: 16px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: 22px;
+}
+.file-picker::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.file-picker header,
+.editor-heading,
+.reader-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.file-picker :is(button, select, input),
+.upload-sources label,
+.editor-heading button,
+.expand-composer,
+.reader-actions button,
+.media-stage :is(select, button),
+.mode-buttons button,
+.clear-choice,
+.question-jump {
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  cursor: pointer;
+  min-height: 40px;
+  padding: 6px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-picker button:disabled,
+.mode-buttons button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.file-picker :is(.primary, [aria-pressed='true']),
+.mode-buttons button[aria-pressed='true'],
+.reader-actions button[aria-pressed='true'],
+.question-jump {
+  color: var(--ui-on-action);
+  background: var(--ui-action);
+}
+.upload-sources,
+.picker-source nav,
+.mode-buttons {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+.upload-sources label {
+  text-align: center;
+  line-height: 28px;
+  position: relative;
+}
+.upload-sources input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+.upload-sources label:focus-within {
+  outline: 2px solid currentColor;
+}
+.picker-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.picker-source :is(input, select),
+.media-stage select,
+html[data-theme] .async-question-card textarea {
+  font-size: 16px;
+}
+.picker-files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.picker-files button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  min-height: 48px;
+}
+.picker-files :is(img, b) {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.picker-files b {
+  background: rgb(128 128 128 / 0.15);
+  font: 600 12px/40px monospace;
+  text-align: center;
+}
+.picker-files span {
+  flex: 1;
+}
+.picker-files :is(span, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-files small {
+  opacity: 0.7;
+  margin-top: 3px;
+  direction: rtl;
+  text-align: left;
+}
+.file-picker > small {
+  color: var(--ui-muted);
+}
+html[data-theme] .composer textarea {
+  max-height: 32dvh;
+}
+.composer .expand-composer {
+  padding: 0;
+  width: 40px;
+  font-size: 22px;
+  background: transparent;
+  border: 0;
+}
+html[data-theme] .composer-wrap.composer-expanded {
+  position: fixed;
+  inset: var(--editor-top, 0) 0 auto;
+  height: var(--editor-height, 100dvh);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  z-index: 1300;
+  gap: 10px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  overflow: auto;
+}
+.editor-heading {
+  width: 100%;
+  max-width: 900px;
+  margin: auto;
+  font-size: 14px;
+  color: var(--ui-muted);
+}
+.composer-expanded .composer {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 120px;
+}
+html[data-theme] .composer-expanded .composer textarea {
+  grid-area: 1/1/2/-1;
+  height: 100%;
+  max-height: none;
+  line-height: 1.65;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.composer-expanded .composer-actions {
+  grid-column: 3;
+}
+.composer-expanded > small,
+.composer-expanded .follow-up-draft {
+  display: none;
+}
+.async-question-card .async-question-options label {
+  padding: 10px;
+  min-height: 44px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.async-question-card .async-question-options label:has(:checked) {
+  background: rgb(60 130 220 / 0.14);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.async-question-card textarea {
+  field-sizing: content;
+  max-height: 32dvh;
+}
+.async-question-card .clear-choice {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+}
+.question-jump {
+  position: sticky;
+  top: 6px;
+  z-index: 2;
+  display: block;
+  margin: 0 auto 6px;
+  font-size: 13px;
+}
+.media-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  text-align: center;
+}
+.media-stage :is(video, img) {
+  max-width: 100%;
+  max-height: calc(100dvh - 165px);
+  object-fit: contain;
+}
+.media-stage :is(audio, video) {
+  width: min(100%, 1080px);
+}
+.attachment-viewer .focus-toggle {
+  position: absolute;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  right: 14px;
+  color: white;
+  background: #222c;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 24px;
+  z-index: 3;
+}
+.attachment-viewer.immersive > header,
+.attachment-viewer.immersive .html-preview-toolbar {
+  display: none;
+}
+.attachment-viewer .html-preview-toolbar {
+  overflow: auto;
+  white-space: nowrap;
+  padding: 5px;
+  gap: 4px;
+  align-items: center;
+}
+.attachment-viewer .html-preview-toolbar button {
+  min-height: 38px;
+  padding-inline: 9px;
+}
+.html-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: white;
+}
+.html-viewport > div {
+  overflow: hidden;
+}
+.html-viewport iframe {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  color-scheme: light;
+  background: white;
+}
+.reader-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.reader-actions button {
+  font-size: 13px;
+  min-height: 36px;
+}
+.reader-actions > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-file-preview.wrap-code :is(pre, pre code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.mode-buttons {
+  margin: 8px 0;
+}
+html[data-theme] .model-config-popover {
+  max-height: 75dvh;
+  overflow-y: auto;
+}
+@media (max-width: 680px) {
+  html[data-theme] :is(.model-config, .permission-mode).open :is(.model-config-popover, .permission-mode-popover) {
+    transform: none;
+  }
+  .file-picker[open] {
+    margin: auto 0 0;
+    border-radius: 22px 22px 0 0;
+    padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+    gap: 8px;
+    height: 90dvh;
+  }
+  .attachment-viewer > header {
+    flex-wrap: wrap;
+  }
+  .attachment-viewer .markdown-lightbox-actions {
+    margin-left: auto;
+    max-width: 100%;
+    overflow: auto;
+  }
+  html[data-theme] :is(.model-config, .permission-mode).open :is(.model-config-popover, .permission-mode-popover) {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 78dvh;
+    overflow: auto;
+    z-index: 80;
+    border-radius: 22px 22px 0 0;
+    padding: 16px 16px max(18px, env(safe-area-inset-bottom));
+    box-shadow: 0 0 0 100vmax #0005;
+  }
+  .new-session-dialog textarea {
+    field-sizing: content;
+    max-height: 32dvh;
+    font-size: 16px;
+  }
+}
+@media (max-height: 490px) {
+  .file-picker[open] {
+    height: 100dvh;
+    overflow: auto;
+  }
+  .picker-files {
+    flex: none;
+    min-height: 100px;
+  }
+}

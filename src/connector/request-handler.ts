@@ -26,6 +26,9 @@ type CodexGateway = {
   getActiveTurn(threadId: string): { threadId: string; turnId?: string; state?: string } | null;
   listSessions(options: Payload): Promise<any[]>;
   readSession(threadId: string): Promise<any>;
+  projectDirectory?(threadId:string):Promise<string>;
+  firstTurnOptions?(directory:unknown):Promise<any>;
+  respondQuestions?(id:unknown,threadId:unknown,replies:unknown):Promise<any>;
   renameSession(threadId: string, name: unknown): Promise<any>;
   deleteSession(threadId: unknown): Promise<any>;
   prepareMessageEdit?(threadId: unknown, turnId: unknown): Promise<any>;
@@ -74,6 +77,7 @@ type Dependencies = {
   fileUploads?: Pick<FileUploadManager, 'begin' | 'chunk' | 'complete' | 'cancel'>;
   visualizations: { read(payload: Payload): Promise<any> };
   downloads: {
+    browse?(payload: Payload, cwd: string): Promise<any>;
     open(payload: Payload, clientId?: string): Promise<any>;
     read(payload: Payload, clientId?: string): Promise<any>;
     readMarkdown(payload: Payload): Promise<any>;
@@ -154,7 +158,7 @@ export function createRequestHandler({
         });
       };
       const key = String(payload.threadId || clientDeviceId || clientId || 'new');
-      const queued = process.env.BRIDGE_OWNER_MODE === '1' && /^(turn\.|approval\.|session\.permissions\.update)/.test(action);
+      const queued = process.env.BRIDGE_OWNER_MODE === '1' && /^(turn\.|approval\.|question\.|session\.permissions\.update)/.test(action);
       let queue: Promise<unknown> | undefined;
       const execute = () => {
         if (!queued) return run();
@@ -213,7 +217,7 @@ async function dispatchAction({
         ...(desktopState?.inputTransport ? { desktopInputTransport: desktopState.inputTransport } : {}) } : {}),
       activeTurn: codex.activeTurns.size > 0,
       capabilities: { sessionDelete: mode === 'headless', networkAccess, fullAccess: allowFullAccess,
-        ...(mode === 'desktop' && process.env.BRIDGE_OWNER_MODE === '1' ? { threadFamily: true } : {}),
+        ...(mode === 'desktop' && process.env.BRIDGE_OWNER_MODE === '1' ? { threadFamily: true, fileBrowse: Boolean(downloads.browse && codex.projectDirectory), mobileControls: true } : {}),
         ...(mode === 'desktop' && desktopState?.inputAvailable ? {
           desktopNativeState: Boolean(desktop?.controls) && (desktopState.controlsAvailable ?? true),
           desktopNativeImages: (desktopState.imagesAvailable ?? true) && Boolean(attachments.nativeInput),
@@ -294,6 +298,7 @@ async function dispatchAction({
   if (action === 'session.turn.diff.read') {
     return codex.readTurnDiff(String(payload.threadId || ''), String(payload.turnId || ''));
   }
+  if (action === 'session.first-options' && codex.firstTurnOptions) return codex.firstTurnOptions(payload.cwd);
   if (action === 'session.model-config.read') {
     if (mode === 'desktop') {
       if (!desktop?.controls || !codex.listModels) throw new Error('desktop_input_unsupported');
@@ -403,6 +408,9 @@ async function dispatchAction({
   if (action === 'attachment.read') return attachments.read(payload);
   if (action === 'visualization.read') return visualizations.read(payload);
   const downloadOwner = clientDeviceId || clientId;
+  if (action === 'file.browse' && downloads.browse && codex.projectDirectory && mode === 'desktop' && process.env.BRIDGE_OWNER_MODE === '1') {
+    return downloads.browse(payload, await codex.projectDirectory(String(payload.threadId || '')));
+  }
   if (action === 'file.download.open') return downloads.open(payload, downloadOwner);
   if (action === 'file.download.chunk') return downloads.read(payload, downloadOwner);
   if (action === 'file.download.close') return downloads.close(payload, downloadOwner);
@@ -491,6 +499,9 @@ async function dispatchAction({
       // Unknown is not approval resolution. Keep the last state and retry.
       return { ...pending, desktopStatusUnavailable: true };
     }
+  }
+  if (action === 'question.respond' && codex.respondQuestions) {
+    return codex.respondQuestions(payload.approvalId,payload.threadId,payload.replies);
   }
   if (action === 'approval.respond') {
     if (String(payload.approvalId || '').startsWith('desktop:')) {

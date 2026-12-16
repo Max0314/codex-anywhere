@@ -2,7 +2,7 @@ import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type UploadedFile } from '../../s
 import { fileToBase64, isUploadImage, prepareImageFile, type UploadedImage } from './image-utils';
 import type { BridgeRequest, BridgeRequestOptions } from './bridge-request-manager';
 import { isRetryableDownloadInterruption } from './download-resume';
-import type { DraftAttachment } from './attachment-draft';
+import type { ConversationFile, DraftAttachment } from './attachment-draft';
 import type { PendingAttachment } from './app-types';
 import type { ImageUploadState } from './image-upload-progress';
 import { t } from './i18n';
@@ -126,7 +126,7 @@ function buildImageMessage(text: string, image: UploadedImage) {
   };
 }
 
-export function buildFileMessage(text: string, file: UploadedFile) {
+export function buildFileMessage(text: string, file: ConversationFile) {
   const request = text.trim() || t('请查看这个文件。', 'Please inspect this file.');
   const visibleText = `${request}\n\n${attachmentLink(file)}`;
   // Keep the link inside the visible request so it survives history hydration.
@@ -134,6 +134,7 @@ export function buildFileMessage(text: string, file: UploadedFile) {
 }
 
 export type SentAttachment =
+  | { kind: 'reference'; item: ConversationFile }
   | { kind: 'file'; item: UploadedFile }
   | { kind: 'image'; item: UploadedImage; preview: string };
 export type AttachmentProgress = ImageUploadState & { index: number };
@@ -148,6 +149,10 @@ export async function uploadAttachments(
   const checkSupport = () => support ??= requireFileUpload(request);
   for (const [index, entry] of items.entries()) {
     if (!current()) throw new Error('file_upload_cancelled');
+    if (entry.reference) {
+      sent.push({ kind: 'reference', item: entry.file });
+      continue;
+    }
     let result = cache.get(entry);
     if (!result) {
       const progress = (state: ImageUploadState) => { if (current()) onProgress({ ...state, index }); };
@@ -185,7 +190,7 @@ export function buildAttachmentMessage(text: string, sent: SentAttachment[], nat
 } {
   if (sent.length === 1) {
     const [one] = sent;
-    if (one.kind === 'file') return buildFileMessage(text, one.item);
+    if (one.kind !== 'image') return buildFileMessage(text, one.item);
     if (!nativeImage) return { ...buildImageMessage(text, one.item), thumbnail: one };
     const prompt = text.trim() || t('请查看这张图片。', 'Please inspect this image.');
     return { turnText: prompt, visibleText: prompt, image: { path: one.item.path }, thumbnail: one };

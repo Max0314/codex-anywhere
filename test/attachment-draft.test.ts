@@ -13,18 +13,18 @@ import { localFilePathFromHref } from '../web/src/file-utils.js';
 import { UPLOAD_CHUNK_BYTES } from '../src/shared/file-upload.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGZkAAAAASUVORK5CYII=', 'base64');
-function choice(id: number, image = false): DraftAttachment {
+function choice(id: number, image = false) {
   return { id: String(id), file: image ? new File([png], id + '.png', { type: 'image/png' })
     : new File(['content ' + id], id + ' [notes].txt') };
 }
 
 test('append keeps selection order and existing items, limits overflow, and permits refilling a removed slot', () => {
   const first = appendAttachments([], [choice(1), choice(2)]);
-  const full = appendAttachments(first.items, [choice(3), choice(4), choice(5), choice(6)]);
-  assert.deepEqual(full.items.map(x => x.id), ['1','2','3','4','5']);
-  assert.match(full.error, /5/);
-  const refilled = appendAttachments(full.items.filter(x => x.id !== '2'), [choice(7)]);
-  assert.deepEqual(refilled.items.map(x => x.id), ['1','3','4','5','7']);
+  const full = appendAttachments(first.items, Array.from({length: 19}, (_,i) => choice(i+3,true)));
+  assert.deepEqual(full.items.map(x => x.id), Array.from({length:20},(_,i)=>String(i+1)));
+  assert.match(full.error, /20/);
+  const refilled = appendAttachments(full.items.filter(x => x.id !== '2'), [choice(22)]);
+  assert.equal(refilled.items.at(-1)?.id, '22');
   assert.equal(refilled.error, '');
 });
 

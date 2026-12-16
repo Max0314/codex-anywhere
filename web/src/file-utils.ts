@@ -42,8 +42,28 @@ export function isRasterImageFilePath(path: string) {
   return /\.(?:png|jpe?g|webp)$/i.test(path);
 }
 
+export function mediaType(path: string) {
+  const formats: Record<string, string> = {
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    ogg: 'audio/ogg',
+    opus: 'audio/ogg',
+    wav: 'audio/wav',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    gif: 'image/gif',
+  };
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
+  return ext && Object.hasOwn(formats, ext) ? formats[ext] : undefined;
+}
+
 export function attachmentFileType(path: string) {
   const extension = /\.([a-z0-9]+)$/i.exec(localFileName(path))?.[1].toLowerCase();
+  if (extension && mediaType(path)) return {kind:'file',label:extension.toUpperCase()} as const;
   if (extension === 'pdf') return { kind: 'pdf', label: 'PDF' } as const;
   if (extension && /^(?:docx?|docm|odt|rtf)$/.test(extension)) return { kind: 'file', label: 'Word · ' + extension.toUpperCase() } as const;
   if (extension && /^(?:pptx?|pptm|odp|ppsx?)$/.test(extension)) return { kind: 'file', label: 'PowerPoint · ' + extension.toUpperCase() } as const;

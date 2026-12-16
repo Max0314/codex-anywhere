@@ -28,7 +28,7 @@ const DEDUPLICATED_ACTIONS = new Set([
   'file.download.open', 'file.download.chunk', 'file.download.close',
   'session.model-config.update', 'session.model-config.reset', 'session.permissions.update',
   'session.rename', 'session.archive', 'session.restore', 'session.delete',
-  'turn.edit', 'turn.start', 'turn.steer', 'turn.stop', 'approval.respond',
+  'turn.edit', 'turn.start', 'turn.steer', 'turn.stop', 'approval.respond', 'question.respond',
 ]);
 
 export function changesConnectorState(action: string) {

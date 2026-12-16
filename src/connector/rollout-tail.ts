@@ -81,6 +81,7 @@ type RolloutOptions = {
   paged?: boolean;
 };
 export type RolloutModelSettings = {
+  collaborationMode?: 'default'|'plan';
   model?: string;
   reasoningEffort?: string;
   serviceTier?: string;
@@ -740,6 +741,7 @@ async function findLatestModelSettingsBefore(
       const rowSettings = modelSettingsFromRow(window.rows[index]);
       if (!rowSettings) continue;
       settings.model ||= rowSettings.model;
+      if (rowSettings.collaborationMode) settings.collaborationMode ||= rowSettings.collaborationMode;
       settings.reasoningEffort ||= rowSettings.reasoningEffort;
       settings.serviceTier ||= rowSettings.serviceTier;
       if (settings.model && settings.reasoningEffort && settings.serviceTier) return settings;
@@ -796,6 +798,7 @@ function modelSettingsFromRow(row: RolloutRow): RolloutModelSettings | undefined
   const serviceTier = String(source.service_tier || '').trim();
   if (!model && !reasoningEffort && !serviceTier) return undefined;
   return {
+    ...(['default','plan'].includes(source.collaboration_mode?.mode) ? {collaborationMode: source.collaboration_mode.mode} : {}),
     ...(model ? { model } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
     ...(serviceTier ? { serviceTier } : {}),

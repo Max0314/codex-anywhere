@@ -28,7 +28,8 @@ import {
 } from '../shared/permission-mode.js';
 import { normalizeSessionName } from '../shared/session-name.js';
 import { parseInjectedUserMessage } from '../shared/message-content.js';
-import { asyncQuestionsFromItem } from '../shared/async-questions.js';
+import { randomUUID } from 'node:crypto';
+import { asyncQuestionsFromItem, normalizeAsyncQuestions, normalizeQuestionReplies } from '../shared/async-questions.js';
 import {
   extractText,
   isReasoningMethod,
@@ -91,8 +92,9 @@ type ModelOption = {
   defaultServiceTier: string | null;
   isDefault: boolean;
 };
-type SessionModelConfig = RolloutModelSettings & { fastMode: boolean; models: ModelOption[] };
+type SessionModelConfig = RolloutModelSettings & { fastMode: boolean; models: ModelOption[]; planSupported?:boolean };
 type TurnContext = {
+  webQuestions?: boolean;
   compaction?: { itemId: string; startedAt: number };
   clientId?: string;
   requestId?: string;
@@ -104,6 +106,9 @@ type TurnContext = {
   startMessages?: JsonObject[];
 };
 type StartTurnOptions = {
+  webQuestions?: boolean;
+  firstMode?: unknown;
+  firstModel?: unknown;
   text?: unknown;
   threadId?: unknown;
   cwd?: unknown;
@@ -308,6 +313,14 @@ export class CodexAppServer extends EventEmitter {
       visited.add(cursor!);
     }
     throw new Error('message_edit_unavailable');
+  }
+
+  async projectDirectory(threadId:string) {
+    if (!threadId) throw Error('thread_id_required');
+    await this.ensureStarted();
+    const {thread}=await this.rpcRaw('thread/read',{threadId,includeTurns:false});
+    if (thread?.id!==threadId || !thread.cwd) throw Error('session_project_directory_unavailable');
+    return resolveAllowedWorkspace(this.allowedRoots,thread.cwd);
   }
 
   async readSession(threadId: string) {
@@ -601,9 +614,33 @@ export class CodexAppServer extends EventEmitter {
     const settings = thread.model && typeof thread.path === 'string' && thread.path
       ? await readRolloutModelSettings(thread.path, 1024 * 1024).catch(() => null) : null;
     const serviceTier = settings?.model === thread.model ? settings?.serviceTier || null : null;
-    return { model: thread.model || '', reasoningEffort: thread.reasoningEffort ?? '',
+    return { model: thread.model || '', reasoningEffort: thread.reasoningEffort ?? (settings?.model === thread.model ? settings?.reasoningEffort : '') ?? '',
+      ...(settings?.model === thread.model && settings?.collaborationMode ? { collaborationMode:settings.collaborationMode } : {}),
       serviceTier, fastMode: isFastServiceTier(serviceTier, models, thread.model),
       readOnly: true, source: 'persisted' as const, models };
+  }
+
+  private async supportsPlan() {
+    try {
+      const result = await this.rpcRaw('collaborationMode/list', {}, 3000);
+      return ['default','plan'].every(mode => result.data.some((item:JsonObject) => item.mode === mode));
+    } catch { return false; }
+  }
+
+  async firstTurnOptions(directory: unknown) {
+    const cwd = resolveAllowedWorkspace(this.allowedRoots, directory);
+    await this.ensureStarted();
+    const [models, result, modes] = await Promise.all([
+      this.listModels(), this.rpcRaw('config/read', {cwd}), this.supportsPlan(),
+    ]);
+    const configured = result.config?.model;
+    const model = models.find(m => configured ? m.model === configured : m.isDefault);
+    if (!model) throw Error('model_not_available');
+    const effort = normalizeModelReasoningEffort(model, result.config?.model_reasoning_effort || model.defaultReasoningEffort);
+    const normalEffort = effort === 'persistent' ? model.supportedReasoningEfforts.find(e=>e.reasoningEffort==='xhigh')?.reasoningEffort
+      || model.supportedReasoningEfforts.find(e=>e.reasoningEffort!=='persistent')?.reasoningEffort : effort;
+    return { model:model.model, effort:normalEffort, plan:modes && Boolean(normalEffort),
+      persistent:modes && model.supportedReasoningEfforts.some(e=>e.reasoningEffort==='persistent') };
   }
 
   async readModelConfig(threadId: unknown): Promise<SessionModelConfig> {
@@ -642,7 +679,9 @@ export class CodexAppServer extends EventEmitter {
       reasoningEffort,
       serviceTier,
     };
-    return { ...settings, fastMode: isFastServiceTier(settings.serviceTier, models, settings.model), models };
+    const mode = remembered.collaborationMode || rolloutSettings.collaborationMode || 'default';
+    return { ...settings, fastMode: isFastServiceTier(settings.serviceTier, models, settings.model), models,
+      ...(await this.supportsPlan() ? {planSupported:true,collaborationMode:mode} : {}) };
   }
 
   async updateModelConfig(threadId: unknown, value: JsonObject): Promise<SessionModelConfig> {
@@ -655,6 +694,9 @@ export class CodexAppServer extends EventEmitter {
     const model = models.find((candidate) => candidate.model === requestedModel);
     if (!model) throw new Error('model_not_available');
     const effort = String(value.reasoningEffort || '').trim();
+    const mode = value.collaborationMode ?? this.sessionModelSettings.get(resolvedThreadId)?.collaborationMode;
+    if (mode !== undefined && ((mode !== 'plan' && mode !== 'default') || !await this.supportsPlan()
+      || (mode === 'plan' && effort === 'persistent'))) throw Error('desktop_controls_unsupported');
     if (!model.supportedReasoningEfforts.some((option) => option.reasoningEffort === effort)) {
       throw new Error('reasoning_effort_not_available');
     }
@@ -708,13 +750,15 @@ export class CodexAppServer extends EventEmitter {
         }
       }
     }
-    const settings = {
+    if (desktopOwned && mode) throw Error('desktop_controls_unsupported');
+    const settings:RolloutModelSettings = {
+      ...(mode ? {collaborationMode:mode} : {}),
       model: model.model,
       reasoningEffort: effort,
       serviceTier: serviceTier || 'default',
     };
     this.rememberSessionModelSettings(resolvedThreadId, settings);
-    return { ...settings, fastMode, models };
+    return { ...settings, fastMode, models, ...(mode ? {planSupported:true} : {}) };
   }
 
   async readStoredPermissionConfig(threadId: string, options: { readOnly?: boolean } = {}) {
@@ -922,7 +966,7 @@ export class CodexAppServer extends EventEmitter {
     return models;
   }
 
-  async startTurn({ text, threadId, cwd, clientId, requestId, permissionMode, edit }: StartTurnOptions,
+  async startTurn({ text, threadId, cwd, clientId, requestId, permissionMode, edit, firstMode, firstModel, webQuestions }: StartTurnOptions,
     {nativeImagePath,ownedNewThread}: {nativeImagePath?: string; ownedNewThread?: boolean} = {}) {
     let resolvedThreadId = String(threadId || '').trim();
     // Desktop first turns share a temporary runtime which must fully release
@@ -948,6 +992,7 @@ export class CodexAppServer extends EventEmitter {
     if (!resolvedThreadId && !String(cwd || '').trim()) throw new Error('project_directory_required');
     let turnCwd = '';
     const turnContext: TurnContext = {
+      ...(webQuestions === true ? {webQuestions:true} : {}),
       clientId, requestId, threadId: resolvedThreadId, turnId: '', cwd: turnCwd, state: 'starting',
     };
     // Reserve existing tasks before the first await. New tasks have independent
@@ -971,6 +1016,15 @@ export class CodexAppServer extends EventEmitter {
         turnCwd = resolveAllowedWorkspace(this.allowedRoots, cwd);
       }
       turnContext.cwd = turnCwd;
+      let firstPreference: RolloutModelSettings | undefined;
+      if (firstMode !== undefined) {
+        if (!isNewThread || (firstMode !== 'plan' && firstMode !== 'persistent' && firstMode !== 'default')) throw Error('desktop_controls_unsupported');
+        const options = await this.firstTurnOptions(turnCwd);
+        if (options.model !== firstModel || !(firstMode==='persistent' ? options.persistent : options.plan)) throw Error('desktop_settings_changed');
+        firstPreference = {model:options.model, collaborationMode:firstMode==='plan'?'plan':'default',
+          reasoningEffort:firstMode==='persistent'?'persistent':options.effort};
+        if (turnContext.cancelRequested) throw Error('turn_cancelled');
+      }
       const appliedPermissionMode = requestedPermissionMode || (isNewThread ? 'ask' : null);
       const permissions = appliedPermissionMode
         ? permissionSettings(appliedPermissionMode, turnCwd, this.networkAccess) : null;
@@ -1029,11 +1083,16 @@ export class CodexAppServer extends EventEmitter {
       // Resume may replay events from the previous turn. Only collect events
       // once we dispatch this start; its response is authoritative for turn ID.
       turnContext.startMessages = [];
+      const preference = firstPreference || this.sessionModelSettings.get(resolvedThreadId);
       const startResult = await this.rpcRaw('turn/start', {
         threadId: resolvedThreadId,
         input,
         cwd: turnCwd,
         ...(permissions ? permissions.turn : {}),
+        ...(preference?.collaborationMode ? {collaborationMode:{
+          mode: preference.collaborationMode,
+          settings:{model:preference.model,reasoning_effort:preference.reasoningEffort,developer_instructions:null},
+        }} : {}),
       });
       const turnId = String(startResult?.turn?.id || startResult?.turnId || '').trim();
       if (!turnId) throw new Error('codex_did_not_return_turn_id');
@@ -1176,13 +1235,31 @@ export class CodexAppServer extends EventEmitter {
           approvalId,
           threadId: pending.threadId,
           kind: pending.kind,
+          ...(pending.questions ? {questions:pending.questions} : {}),
           summary: pending.summary,
         })),
     };
   }
 
+  async respondQuestions(id:unknown, threadId:unknown, replies:unknown) {
+    const key = String(id);
+    const pending = this.approvals.get(key);
+    const active = pending && this.getActiveTurn(pending.threadId);
+    if (!pending?.questions || !active || active.state!=='running' || pending.threadId!==threadId ||
+        pending.params.turnId!==active.turnId) throw Error('approval_not_found');
+    const rows = normalizeQuestionReplies(replies);
+    if (!rows || rows.length!==pending.questions.length || pending.questions.some((q,i)=>
+      rows[i].questionItemId!==q.id || rows[i].question!==q.title)) throw Error('question_reply_invalid');
+    const answers = Object.fromEntries(rows.map(row=>[row.questionItemId,{answers:[row.answer]}]));
+    this.writeRpc({jsonrpc:'2.0',id:pending.id,result:{answers}});
+    this.approvals.delete(key);
+    this.emitTurn('approval.resolved',{approvalId:key,kind:'user-input'},active);
+    return {answered:true};
+  }
+
   async respondApproval(approvalId: unknown, approved: boolean, threadId?: unknown) {
     const pending = this.approvals.get(String(approvalId));
+    if (pending?.questions) throw Error('question_reply_required');
     if (!pending) throw new Error('approval_not_found');
     const expectedThreadId = String(threadId || '').trim();
     if (expectedThreadId && pending.threadId !== expectedThreadId) throw new Error('approval_thread_mismatch');
@@ -1316,6 +1393,25 @@ export class CodexAppServer extends EventEmitter {
     const method = message.method || '';
     const params = message.params || {};
     const mcpApproval = isMcpToolApproval(method, params);
+    if (method === 'item/tool/requestUserInput' && !mcpApproval) {
+      if (this.bufferStartingMessage(message)) return;
+      const active = this.notificationTurn(params);
+      const questions = Array.isArray(params.questions) && normalizeAsyncQuestions(params.questions.map((q:JsonObject)=>{
+        if (!q || q.isSecret || typeof q.id!=='string' || q.id.startsWith('mcp_tool_call_approval')
+            || (q.options!=null && !Array.isArray(q.options))) return null;
+        return {id:q.id,title:q.question,options:q.options?.map((o:JsonObject)=>o?.label) || [],
+          descriptions:q.options?.map((o:JsonObject)=>o?.description || '')};
+      }));
+      if (!active?.webQuestions || !questions || params.threadId!==active.threadId || params.turnId!==active.turnId) {
+        this.writeRpc({jsonrpc:'2.0',id:message.id,error:{code:-32602,message:'Unsupported or expired question'}});
+        return;
+      }
+      const approvalId='input:'+randomUUID();
+      const item={kind:'user-input',threadId:active.threadId,summary:'',questions};
+      this.approvals.set(approvalId,{...item,id:message.id,method,params});
+      this.emitTurn('approval.requested',{...item,approvalId},active);
+      return;
+    }
     if (method === 'mcpServer/elicitation/request' && !mcpApproval) {
       this.writeRpc({ jsonrpc: '2.0', id: message.id, result: { action: 'decline', content: null, _meta: null } });
       return;
@@ -1352,6 +1448,15 @@ export class CodexAppServer extends EventEmitter {
   handleNotification(method: string, params: JsonObject) {
     if (this.bufferStartingMessage({ method, params })) return;
     const active = this.notificationTurn(params);
+    if (method==='serverRequest/resolved' && active) {
+      for (const [key,pending] of this.approvals) {
+        if (pending.questions && pending.threadId===active.threadId && pending.id===params.requestId) {
+          this.approvals.delete(key);
+          this.emitTurn('approval.resolved',{approvalId:key,kind:'user-input'},active);
+        }
+      }
+      return;
+    }
     if (!active) return;
     const emit = (event: string, payload: JsonObject) => this.emitTurn(event, payload, active);
     if ((method === 'item/started' || method === 'item/completed') && params.item?.type === 'contextCompaction') {

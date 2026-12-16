@@ -1,4 +1,4 @@
-export type AsyncQuestion = { id: string; title: string; options: string[] };
+export type AsyncQuestion = { id: string; title: string; options: string[]; descriptions?: string[] };
 export type QuestionReply = { questionItemId: string; question: string; answer: string };
 
 const MAX_QUESTIONS = 12;
@@ -44,7 +44,9 @@ export function normalizeAsyncQuestions(value: unknown): AsyncQuestion[] | undef
       || !Array.isArray(q.options) || q.options.length > 20
       || q.options.some((option: unknown) => !text(option, 4000))) return undefined;
     ids.add(q.id);
-    result.push({ id: q.id, title: q.title, options: [...q.options] });
+    const descriptions = Array.isArray(q.descriptions) && q.descriptions.length === q.options.length
+      && q.descriptions.every((s:unknown)=>typeof s==='string' && s.length<=4000) ? q.descriptions : undefined;
+    result.push({ id: q.id, title: q.title, options: [...q.options], ...(descriptions ? {descriptions} : {}) });
   }
   return result;
 }

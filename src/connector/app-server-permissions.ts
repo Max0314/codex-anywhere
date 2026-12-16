@@ -6,6 +6,7 @@ import { resolveAllowedWorkspace } from './workspace-policy.js';
 type JsonObject = Record<string, any>;
 
 export type PendingApproval = {
+  questions?: import('../shared/async-questions.js').AsyncQuestion[];
   id: string | number;
   method: string;
   params: JsonObject;
@@ -80,6 +81,7 @@ export function approvalResult(
     if (method === 'mcpServer/elicitation/request') return { action: approved ? 'accept' : 'decline', content: approved ? {} : null, _meta: null };
     return { answers: { [params.questions[0].id]: { answers: [approved ? 'Allow' : 'Cancel'] } } };
   }
+  if (method==='item/tool/requestUserInput') return {answers:{}};
   if (/permissions\/requestApproval/i.test(method)) {
     return approved
       ? { permissions: approvedPermissions(params.permissions, allowedRoots, networkAccess), scope: 'turn' }

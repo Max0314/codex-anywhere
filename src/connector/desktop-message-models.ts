@@ -47,6 +47,7 @@ export class DesktopMessageModels {
 
   async update(threadId: string, draft: Value, current: Value) {
     requireThread(threadId);
+    if (draft.collaborationMode !== undefined) throw Error('desktop_controls_unsupported');
     const config = await this.read(threadId, current);
     if (config.unavailableReason) throw new Error(config.unavailableReason);
     const model = config.models.find((option: Value) => option.model === draft.model);

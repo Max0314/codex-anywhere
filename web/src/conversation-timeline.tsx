@@ -127,8 +127,12 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     olderHistoryError, onLoadOlder, threadId,
   ]);
 
+  const pending = resolvedItems.reduce((n,{item})=>n+(item.questions?.filter(q=>!questionAnswers.has(q.id)).length || 0),0);
   return (
     <div className="message-list" ref={messageListRef} onScroll={onScroll}>
+      {!!pending && onQuestionReply && <button className="question-jump" type="button" onClick={() => {
+        messageListRef.current?.querySelector('form.async-question-card')?.scrollIntoView({block:'start'});
+      }}>{t(`待回答 · ${pending} 个问题`,`Questions to answer · ${pending}`)}</button>}
       <div className="message-list-content" ref={messageContentRef}>
         {threadId && initialHistoryLoaded && nextCursor && (
           <button

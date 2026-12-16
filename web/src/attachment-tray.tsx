@@ -25,14 +25,14 @@ export function AttachmentTray({ items, error, remove, disabled, progress, onPau
   return <div className="attachment-tray">
     {items.length > 0 && <>
       <small>{t('附件', 'Attachments')} {items.length}/{MAX_ATTACHMENTS}</small>
-      <ul>{items.map(({ id, file }) => <li key={id} className="image-preview">
-        <AttachmentIcon file={file} />
-        <div className="image-preview-details"><strong title={file.name}>{file.name}</strong><small>{formatBytes(file.size)}</small></div>
+      <ul>{items.map(({ id, file, reference }) => <li key={id} className="image-preview">
+        {reference ? <span className="attachment-file-icon" aria-hidden="true">↗</span> : <AttachmentIcon file={file} />}
+        <div className="image-preview-details"><strong title={reference ? file.path : file.name}>{file.name}</strong><small>{reference ? t('电脑原文件', 'Reference') : formatBytes(file.size)}</small></div>
         <button type="button" disabled={disabled} onClick={() => remove(id)}
           aria-label={t(`移除 ${file.name}`, `Remove ${file.name}`)}>×</button>
       </li>)}</ul>
     </>}
-    {active && progress && <div className="attachment-transfer">
+    {active && !active.reference && progress && <div className="attachment-transfer">
       <small>{progress.index + 1}/{items.length} · {active.file.name}</small>
       <ImageUploadProgress state={progress} kind={isUploadImage(active.file) ? 'image' : 'file'} />
       {onPause && <button className="attachment-pause" type="button" onClick={onPause}>{t('暂停上传', 'Pause upload')}</button>}

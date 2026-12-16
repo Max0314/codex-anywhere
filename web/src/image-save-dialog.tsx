@@ -55,6 +55,7 @@ function ImageCanvas({ src, name, previous, next, onError }: {
   const stage = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(fitted);
   const positionRef = useRef(fitted);
+  const tap = useRef<{time:number;x:number;y:number} | null>(null);
   const gesture = useRef<{ x: number; y: number; span: number; origin: Position; pinched: boolean } | null>(null);
 
   function place(x: number, y: number, zoom: number) {
@@ -98,9 +99,16 @@ function ImageCanvas({ src, name, previous, next, onError }: {
     }
     gesture.current = null;
     const touch = event.changedTouches[0];
-    if (!touch || tracking.pinched || tracking.origin.zoom !== 1) return;
+    if (!touch || tracking.pinched) { tap.current=null; return; }
     const dx = touch.clientX - tracking.x;
     const dy = touch.clientY - tracking.y;
+    if (Math.hypot(dx,dy)<10) {
+      const last=tap.current;
+      if(last && Date.now()-last.time<330 && Math.hypot(touch.clientX-last.x,touch.clientY-last.y)<32) {
+        place(0,0,tracking.origin.zoom===1 ? 2 : 1); tap.current=null;
+      } else tap.current={time:Date.now(),x:touch.clientX,y:touch.clientY};
+    } else tap.current=null;
+    if(tracking.origin.zoom!==1)return;
     if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       if (dx < 0) next?.();
       else previous?.();
@@ -312,7 +320,8 @@ function GalleryThumbnail({ image, index, active, select }: { image: ImageViewer
   </button>;
 }
 
-export function ImageViewer({ images, initialIndex = 0, progress, onClose }: {
+export function ImageViewer({ images, initialIndex = 0, progress, onClose, onCite }: {
+  onCite?: (path:string)=>void;
   images: ImageViewerEntry[]; initialIndex?: number; progress?: FileDownloadState | null; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -337,6 +346,7 @@ export function ImageViewer({ images, initialIndex = 0, progress, onClose }: {
       <header className="image-viewer-header">
         <div><strong title={image.name}>{image.name}</strong>
           {images.length > 1 && <small aria-live="polite">{index + 1} / {images.length}</small>}</div>
+        {onCite && <button type="button" className="cite-image" onClick={()=>{onCite(image.key);onClose();}}>{t('引用','Use')}</button>}
         <button type="button" aria-label={t('关闭图片预览', 'Close image preview')} onClick={onClose}><ViewerIcon icon="close" /></button>
       </header>
       <div className={images.length > 1 ? 'image-viewer-layout multi' : 'image-viewer-layout'}>

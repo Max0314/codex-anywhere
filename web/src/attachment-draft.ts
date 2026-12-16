@@ -3,8 +3,10 @@ import { MAX_UPLOAD_BYTES } from '../../src/shared/file-upload';
 import { isUploadImage } from './image-utils';
 import { t } from './i18n';
 
-export const MAX_ATTACHMENTS = 5;
-export type DraftAttachment = { id: string; file: File };
+export const MAX_ATTACHMENTS = 20;
+export type ConversationFile = { name: string; path: string };
+export type DraftAttachment = { id: string; file: File; reference?: false }
+  | { id: string; file: ConversationFile; reference: true };
 type Draft = { items: DraftAttachment[]; error: string };
 const emptyDraft: Draft = { items: [], error: '' };
 
@@ -13,10 +15,11 @@ export function appendAttachments(items: DraftAttachment[], choices: DraftAttach
   const errors: string[] = [];
   for (const choice of choices) {
     if (next.length >= MAX_ATTACHMENTS) {
-      errors.push(t('每条消息最多 5 个附件，其余未添加。', 'Up to 5 attachments per message. The remaining files were skipped.'));
+      errors.push(t(`每条消息最多 ${MAX_ATTACHMENTS} 个附件，其余未添加。`, `Up to ${MAX_ATTACHMENTS} attachments per message. The remaining files were skipped.`));
       break;
     }
-    if (!isUploadImage(choice.file) && choice.file.size > MAX_UPLOAD_BYTES) {
+    if (choice.reference && next.some(item => item.reference && item.file.path === choice.file.path)) continue;
+    if (!choice.reference && !isUploadImage(choice.file) && choice.file.size > MAX_UPLOAD_BYTES) {
       errors.push(t(`${choice.file.name} 超过 100 MiB。`, `${choice.file.name} exceeds 100 MiB.`));
       continue;
     }
@@ -49,7 +52,11 @@ export function useAttachmentDraft(key = '') {
     const choices = files.map(file => ({ id: crypto.randomUUID(), file }));
     setDraft(current => appendAttachments(current.items, choices));
   }, [setDraft]);
+  const cite = useCallback((files: ConversationFile[]) => {
+    const choices = files.map(file => ({ id: crypto.randomUUID(), file, reference: true as const }));
+    setDraft(current => appendAttachments(current.items, choices));
+  }, [setDraft]);
   const remove = useCallback((id: string) => setItems(items => items.filter(item => item.id !== id)), [setItems]);
   const setError = useCallback((error: string) => setDraft(current => ({ ...current, error })), [setDraft]);
-  return { ...draft, setItems, setItemsFor, add, remove, setError };
+  return { ...draft, setItems, setItemsFor, add, cite, remove, setError };
 }

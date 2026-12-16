@@ -27,6 +27,7 @@ export function desktopSummary(state: Value, owner: string) {
     }
   }
   const turnId = status === 'active' ? active?.turnId || null : null;
+  const mode = state.latestCollaborationMode?.mode ?? state.latestThreadSettings?.collaborationMode?.mode;
   const approvals = (Array.isArray(state.requests) ? state.requests : [])
     .filter((r: Value) => Object.hasOwn(approvalMethods, r.method) && r.id != null)
     .map((r: Value) => {
@@ -39,6 +40,7 @@ export function desktopSummary(state: Value, owner: string) {
     });
   return { threadId: state.id, status, turnId, canStop: Boolean(turnId) && state.threadGoal?.status !== 'active',
     waitingOnApproval: (state.requests || []).length > 0, approvals,
+    ...(mode === 'plan' || mode === 'default' ? {collaborationMode:mode} : {}),
     model: state.latestCollaborationMode?.settings?.model || state.latestModel || '',
     reasoningEffort: state.latestCollaborationMode?.settings?.reasoning_effort
       ?? state.latestThreadSettings?.collaborationMode?.settings?.reasoning_effort
@@ -157,6 +159,7 @@ export class DesktopControls {
     const serviceTier = current ? summary!.serviceTier : null;
     const tier = models.find(m => m.model === owner.settings.model)?.serviceTiers?.find((t: Value) => t.id === serviceTier);
     return { model: owner.settings.model, reasoningEffort, serviceTier,
+      ...(current && summary?.collaborationMode ? {collaborationMode:summary.collaborationMode,planSupported:true} : {}),
       fastMode: Boolean(serviceTier && /fast|priority/i.test(`${serviceTier} ${tier?.name || ''}`)),
       source: 'desktop' as const, readOnly: !current || !models.length, models };
   }
@@ -168,11 +171,16 @@ export class DesktopControls {
       : model.serviceTiers.find((t: Value) => t.id === model.defaultServiceTier) || model.serviceTiers.find((t: Value) => /default|standard/i.test(`${t.id} ${t.name}`)) || { id: 'default' };
     if (!tier) throw new Error('fast_mode_not_available');
     const before = await this.snapshot(threadId, true, false);
-    if (before.summary.status === 'active') throw new Error('model_config_turn_active');
+    if (before.summary.status === 'active' || before.state.threadGoal?.status === 'active' || before.state.requests?.length) throw new Error('model_config_turn_active');
     if (before.summary.status !== 'idle') throw new Error('desktop_model_unavailable');
+    const mode = value.collaborationMode;
+    if (mode !== undefined && (!before.summary.collaborationMode || !['default','plan'].includes(mode)
+      || (mode === 'plan' && value.reasoningEffort === 'persistent'))) throw Error('desktop_controls_unsupported');
+    const collaborationMode = mode && {mode,settings:{model:model.model,reasoning_effort:value.reasoningEffort,developer_instructions:null}};
     try {
       const result = await this.input.pipe.request('thread-follower-update-thread-settings', {
-        conversationId: threadId, threadSettings: { model: model.model, effort: value.reasoningEffort, serviceTier: tier.id },
+        conversationId: threadId, threadSettings: { model: model.model, effort: value.reasoningEffort, serviceTier: tier.id,
+          ...(collaborationMode ? {collaborationMode} : {}) },
         condition: { ifModelEquals: before.state.latestModel, ifEffortEquals: before.state.latestReasoningEffort },
       }, 15000, before.owner);
       if (result.result?.applied !== true) throw new Error('desktop_settings_changed');
@@ -182,9 +190,11 @@ export class DesktopControls {
     }
     await this.input.state.waitFor(threadId, before.owner, state => {
       const summary = desktopSummary(state, before.owner);
-      return summary.model === model.model && summary.reasoningEffort === value.reasoningEffort && summary.serviceTier === tier.id;
+      return summary.model === model.model && summary.reasoningEffort === value.reasoningEffort && summary.serviceTier === tier.id
+        && (!mode || summary.collaborationMode === mode);
     }).catch(() => { throw new Error('desktop_settings_unconfirmed'); });
     const after = await this.modelConfig(threadId, models);
+    if (mode && after.collaborationMode !== mode) throw Error('desktop_settings_unconfirmed');
     if (after.model !== model.model || after.reasoningEffort !== value.reasoningEffort || after.serviceTier !== tier.id) throw new Error('desktop_settings_changed');
     return after;
   }

@@ -38,6 +38,10 @@ import { clipboardFiles } from './image-utils';
 import { buildAttachmentMessage, uploadAttachments, type SentAttachment, type AttachmentProgress, type UploadCheckpoint } from './file-upload';
 import { MAX_ATTACHMENTS, useAttachmentDraft, type DraftAttachment } from './attachment-draft';
 import { AttachmentTray } from './attachment-tray';
+import { AttachmentPicker } from './attachment-picker';
+import { AsyncQuestionCard } from './async-question-card';
+import { asReference } from './conversation-files';
+import { useComposerLayout } from './composer-layout';
 import { useFileTransfer } from './file-transfer';
 import { ImageViewer, type ImageViewerEntry, type OpenMessageImages } from './image-save-dialog';
 import { useFilePreviews } from './file-preview-client';
@@ -279,7 +283,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [drawerOpen, setDrawerOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [prompt, setPrompt] = useState('');
-  const { items: attachments, add: addAttachments, remove: removeAttachment, setItems: setAttachments, setItemsFor: setAttachmentsFor,
+  const [picker,setPicker] = useState<'current'|'new'>();
+  const { items: attachments, add: addAttachments, cite, remove: removeAttachment, setItems: setAttachments, setItemsFor: setAttachmentsFor,
     error: attachmentError, setError: setAttachmentError } = useAttachmentDraft(draftKey(environmentId, threadId));
   const [uploadedAttachments] = useState(() => new WeakMap<DraftAttachment, SentAttachment>());
   const [uploadCheckpoints] = useState(() => new WeakMap<DraftAttachment, UploadCheckpoint>());
@@ -329,10 +334,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [deleteTarget, setDeleteTarget] = useState<{ session: Session; environmentId: string } | null>(null);
   const deletedSessionsRef = useRef(new Map<string, Set<string>>());
   const [newSessionPrompt, setNewSessionPrompt] = useState('');
+  const [firstOptions,setFirstOptions] = useState<{model:string;plan:boolean;persistent:boolean}>();
+  const [firstMode,setFirstMode] = useState('');
+  const [newEditor,setNewEditor] = useState(false);
+  const newInput = useRef<HTMLTextAreaElement>(null);
   const [newSessionPermissionMode, setNewSessionPermissionMode] = useState<PermissionMode>('ask');
-  const { items: newAttachments, add: addNewAttachments, remove: removeNewAttachment,
-    setItems: setNewAttachments, error: newAttachmentError } = useAttachmentDraft();
+  const { items: newAttachments, add: addNewAttachments, cite: citeNew, remove: removeNewAttachment,
+    setItems: setNewAttachments, error: newAttachmentError } = useAttachmentDraft(environmentId);
   const closeNewSessionDialog = useCallback(() => {
+    setPicker(undefined);
+    setNewEditor(false);
     setNewSessionDialogOpen(false);
     setNewAttachments([]);
   }, [setNewAttachments]);
@@ -379,8 +390,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const followFingerprintRef = useRef('');
   const latestActivityIdRef = useRef('');
   const awaitingDesktopTurnRef = useRef<AwaitingDesktopTurn | null>(null);
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
-  const newSessionAttachmentInputRef = useRef<HTMLInputElement | null>(null);
   const newSessionAutoSendRef = useRef(false);
   const pendingNewRequestRef = useRef<string | null>(null);
   const sendingRef = useRef(new Set<string>());
@@ -450,13 +459,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
   }, [executionState, threadId, updateSessionAttention]);
   useEffect(() => {
-    if (!newSessionDialogOpen) return undefined;
+    if (!newSessionDialogOpen || picker) return undefined;
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') closeNewSessionDialog();
+      if (event.key === 'Escape') newEditor ? setNewEditor(false) : closeNewSessionDialog();
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [newSessionDialogOpen, closeNewSessionDialog]);
+  }, [newSessionDialogOpen, closeNewSessionDialog, picker, newEditor]);
 
 
   useEffect(() => {
@@ -596,6 +605,24 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   });
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId);
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
+  const { expanded, setExpanded, multiline } = useComposerLayout(composerInput,prompt,imageScope);
+  useEffect(()=>setPicker(undefined),[imageScope,online]);
+  useEffect(()=>{
+    if (!newEditor || !newSessionDialogOpen) return;
+    const panel=newInput.current?.closest<HTMLElement>('.new-session-dialog');
+    const viewport=window.visualViewport;
+    if (!panel || !viewport) return;
+    const resize=()=>{
+      panel.style.setProperty('--editor-height',viewport.height+'px');
+      panel.style.setProperty('--editor-top',viewport.offsetTop+'px');
+    };
+    resize();
+    viewport.addEventListener('resize',resize);
+    viewport.addEventListener('scroll',resize);
+    return ()=>{viewport.removeEventListener('resize',resize);viewport.removeEventListener('scroll',resize);};
+  },[newEditor,newSessionDialogOpen]);
+  const citePreview = threadId && online && !running && !uploading && attachments.length < MAX_ATTACHMENTS
+    ? (path:string) => { const ref=asReference(path); if(ref) cite([ref]); } : undefined;
   const [imageGallery, setImageGallery] = useState<{ scope: string; path: string; images: ImageViewerEntry[] } | null>(null);
   useEffect(() => {
     setImageGallery(current => current?.scope === imageScope ? current : null);
@@ -627,6 +654,20 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const engineScope=JSON.stringify([account?.key || '',environmentId]);
   const quotaKey = quotaCacheKey(account?.key || '', environmentId);
   const engineBus=useMemo(()=>new EventTarget(),[]);
+  useEffect(()=>{
+    if (!newSessionDialogOpen) return;
+    setFirstOptions(undefined);
+    setFirstMode('');
+    if (!online || !connectorStatus?.capabilities.mobileControls || !newSessionCwd.trim()) return;
+    const abort=new AbortController();
+    const timer=setTimeout(()=>{
+      void request<{model:string;plan:boolean;persistent:boolean}>('session.first-options',
+        {cwd:newSessionCwd.trim()},{signal:abort.signal}).then(options=>{
+        if (!abort.signal.aborted) setFirstOptions(options);
+      }).catch(()=>{ /* Keep the existing project defaults when capability discovery fails. */ });
+    },350);
+    return ()=>{clearTimeout(timer);abort.abort();};
+  },[request,online,newSessionDialogOpen,newSessionCwd,connectorStatus?.capabilities.mobileControls,environmentId]);
   const offersDesktop = connectorStatus?.platform==='win32' && connectorStatus.legacyCodex!==false;
   const engines=useEngineChoices(connectorStatus?.enginesV1===1,request,engineScope,offersDesktop,online,resumeEpoch);
   const nativeEngineDevice = !!account && (['darwin','linux'].includes(connectorStatus?.platform || '') || connectorStatus?.legacyCodex===false);
@@ -983,6 +1024,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       finishAssistant(text, turnProgressRef.current.files);
     } else if (message.event === 'approval.requested') {
       const nextApproval = {
+        questions: payload.kind==='user-input' ? normalizeAsyncQuestions(payload.questions) : undefined,
         approvalId: String(payload.approvalId || ''),
         threadId: String(payload.threadId || threadIdRef.current || ''),
         kind: String(payload.kind || 'action'),
@@ -1003,6 +1045,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         if (viewport.following) viewport.forceBottom = true;
       }
     } else if (message.event === 'approval.resolved') {
+      if (payload.kind==='user-input') {
+        setApproval(current=>current?.approvalId===payload.approvalId?null:current);
+        updateExecution({state:'running',activity:'working'});
+        return;
+      }
       setApproval(null);
       addTimelineNotice({
         kind: 'approval',
@@ -1736,6 +1783,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, []);
 
   const beginNewSession = useCallback(() => {
+    setNewEditor(false);
     const savedMode = normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current));
     setNewSessionPermissionMode(savedMode === 'full' && !connectorStatus?.capabilities.fullAccess ? 'ask' : savedMode);
     setNewSessionPrompt('');
@@ -2001,6 +2049,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       endUpload();
       if (!questionReplies) {
+        setExpanded(false);
         setPrompt('');
         setAttachments([]);
         composerCleared = true;
@@ -2033,6 +2082,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         ...(steering && activeTurnIdRef.current ? { expectedTurnId: activeTurnIdRef.current } : {}),
         ...(steering ? {} : {
           cwd: isExistingSession ? '' : projectCwd,
+          webQuestions: true,
+          ...(!isExistingSession && firstMode && firstOptions ? {firstMode,firstModel:firstOptions.model} : {}),
           ...(selectedPermissionMode && selectedPermissionMode !== 'custom' ? { permissionMode: selectedPermissionMode } : {}),
           ...(directDesktopDelivery ? { preferDesktop: true } : {}),
         }),
@@ -2144,7 +2195,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
   }, [
     addTimeline, connectorStatus, executionState, modelConfig, newSessionCwd, ownedTurnThreadId, attachments, uploadedAttachments, setAttachments, setAttachmentError,
-    permissionConfig, prompt, threadId,
+    permissionConfig, prompt, threadId, firstMode, firstOptions,
     loadHistory, refreshSessions, rememberAttachment, rememberImage, reportTimelineError, request, resetExecution, running,
     updateExecution, updateSessionAttention, uploading, uploadCheckpoints,
   ]);
@@ -2500,7 +2551,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             if (event.target === event.currentTarget) closeNewSessionDialog();
           }}
         >
-          <section className="new-session-dialog" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
+          <section className={`new-session-dialog${newEditor?' new-editor':''}`} role="dialog" aria-modal="true" aria-labelledby="new-session-title">
             <header className="new-session-dialog-head">
               <p className="eyebrow">CODEX ANYWHERE</p>
               <h2 id="new-session-title">{t('新建会话', 'New session')}</h2>
@@ -2540,10 +2591,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   autoComplete="off"
                 />
               </label>
-              <label className="new-session-field" htmlFor="new-session-prompt">
-                <span>{t('第一条消息', 'First message')}</span>
+              <div className="new-session-field first-message">
+                <div className="editor-heading"><label htmlFor="new-session-prompt">{t('第一条消息', 'First message')}</label>
+                  <button type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>{
+                    setNewEditor(!newEditor);newInput.current?.focus({preventScroll:true});
+                  }}>{newEditor?t('完成','Done'):t('全屏编辑','Expand')}</button></div>
                 <textarea
                   id="new-session-prompt"
+                  ref={newInput}
                   autoFocus
                   rows={4}
                   value={newSessionPrompt}
@@ -2559,11 +2614,20 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                     setNewSessionError('');
                   }}
                   onKeyDown={(event) => {
-                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitNewSession();
+                    if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter') submitNewSession();
                   }}
                   placeholder={t('告诉 Codex 要做什么…', 'Tell Codex what to do…')}
                 />
-              </label>
+              </div>
+              {firstOptions && <label className="new-session-field first-mode">
+                <span>{t('首轮模式','First turn')} · {firstOptions.model}</span>
+                <select value={firstMode} onChange={e=>setFirstMode(e.target.value)}>
+                  <option value="">{t('按项目设置','Project default')}</option>
+                  <option value="default" disabled={!firstOptions.plan}>{t('普通','Normal')}</option>
+                  <option value="plan" disabled={!firstOptions.plan}>{t('计划','Plan')}</option>
+                  <option value="persistent" disabled={!firstOptions.persistent}>{t('持续','Persistent')}</option>
+                </select>
+              </label>}
               <div className="new-session-field new-session-permissions">
                 <span>{t('访问权限', 'Access permissions')}</span>
                 <PermissionModeControl
@@ -2579,18 +2643,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 />
               </div>
               <AttachmentTray items={newAttachments} remove={removeNewAttachment} error={newAttachmentError} />
-              <input
-                ref={newSessionAttachmentInputRef}
-                className="image-input"
-                type="file" multiple
-                aria-label={t('选择附件', 'Choose attachment')}
-                onChange={(event) => {
-                  setNewSessionError('');
-                  addNewAttachments(Array.from(event.target.files || []));
-                  event.target.value = '';
-                }}
-              />
-              <button className="new-session-attach" type="button" disabled={newAttachments.length >= MAX_ATTACHMENTS} onClick={() => newSessionAttachmentInputRef.current?.click()}>
+              <button className="new-session-attach" type="button" disabled={newAttachments.length >= MAX_ATTACHMENTS} onClick={() => setPicker('new')}>
                 <span aria-hidden="true">＋</span>{t('添加附件', 'Add attachment')}
               </button>
               {newSessionError && <p className="new-session-error" role="alert">{newSessionError}</p>}
@@ -2703,7 +2756,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             <div className="conversation-controls">
               <ModelConfigControl
                 key={`model:${environmentId}:${threadId}`}
-                onOpenDesktop={openPermissionSettingsOnDesktop}
+                onOpenDesktop={canOpenSessionOnDesktop?openPermissionSettingsOnDesktop:undefined}
                 config={modelConfig}
                 hasSession={Boolean(threadId)}
                 onRefresh={refreshModelConfig}
@@ -2714,7 +2767,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               />
               <PermissionModeControl
                 key={`permission:${environmentId}:${threadId}`}
-                readOnly={connectorStatus?.mode === 'desktop'}
+                readOnly={connectorStatus?.mode === 'desktop' && !(connectorStatus.capabilities.mobileControls &&
+                  permissionConfig?.source === 'desktop' && permissionConfig.editable && permissionConfig.settingsToken)}
                 config={permissionConfig}
                 loading={permissionConfigLoading}
                 disabled={!online || executionActive}
@@ -2748,7 +2802,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         {editTarget && editTarget.environment === environmentId && editTarget.threadId === threadId
           && editTarget.selection === selectedRequestRef.current && <MessageEditDialog
           originalText={editTarget.item.text} onPrepare={prepareMessageEdit} onSubmit={submitMessageEdit} onClose={closeMessageEditor} />}
-        <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload,
+        <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, cite: citePreview, request,
+          localAssets: connectorStatus?.capabilities.mobileControls,
           readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
         <ThreadReferenceContext.Provider value={{ childIds, sessions: referenceSessions, open: openReferencedThread }}><ConversationTimeline
           onEditMessage={connectorStatus?.mode === 'desktop' && connectorStatus.capabilities.desktopNativeState === false ? undefined : openMessageEditor}
@@ -2808,6 +2863,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           )}
           <DownloadIndicator download={fileDownload?.destination === 'download' ? fileDownload : null} onCancel={cancelFileDownload} />
           {imageGallery?.scope === imageScope && <ImageViewer key={imageGallery.path}
+            onCite={citePreview}
             images={imageGallery.images}
             initialIndex={imageGallery.images.findIndex(image => image.key === imageGallery.path)}
             progress={fileDownload?.destination === 'image' ? fileDownload : null}
@@ -2820,7 +2876,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             onRestore={connectorStatus?.capabilities.sessionRestore ? () => void restoreArchivedSession() : undefined} />
         )}
 
-        {approval && (
+        {approval?.kind==='user-input' && approval.questions && <div className="native-questions">
+          <AsyncQuestionCard key={approval.approvalId} questions={approval.questions} disabled={!online}
+            answers={new Map()} onReply={async replies=>{
+              if (approval.threadId!==threadIdRef.current || approvalRef.current?.approvalId!==approval.approvalId) return false;
+              await request('question.respond',{approvalId:approval.approvalId,threadId:approval.threadId,replies});
+              setApproval(current=>current?.approvalId===approval.approvalId?null:current);
+              return true;
+            }}/>
+        </div>}
+        {approval && approval.kind!=='user-input' && (
           <ApprovalNotice approval={approval} online={online} refreshing={refreshingApproval} error={approvalStatusError}
             onAnswer={(approved) => void answerApproval(approved)}
             onRefresh={() => void refreshApprovalStatus()}
@@ -2835,7 +2900,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 environment: environmentId, cancelPendingApproval: true }) : undefined} />
         )}
 
-        {(threadId || creatingNewSession) && <footer className="composer-wrap">
+        {picker && online && (picker==='new' ? newSessionDialogOpen : !uploading && !running) &&
+          <AttachmentPicker key={imageScope} session={threadId} sessions={sessions} timeline={timeline} images={timelineAttachments}
+            urls={attachmentUrls} request={request} items={picker==='new'?newAttachments:attachments}
+            add={picker==='new'?addNewAttachments:addAttachments} cite={picker==='new'?citeNew:cite}
+            canBrowse={connectorStatus?.capabilities.fileBrowse} cwd={activeSession?.cwd} older={nextCursor}
+            close={()=>setPicker(undefined)} />}
+        {(threadId || creatingNewSession) && <footer className={`composer-wrap${expanded?' composer-expanded':''}`}>
+          {expanded && <div className="editor-heading"><button type="button" onClick={()=>setExpanded(false)}>{t('收起','Collapse')}</button>
+            <span>{prompt.length.toLocaleString()} {t('字','characters')}</span>
+            <button type="button" onClick={()=>setExpanded(false)}>{t('完成','Done')}</button></div>}
           <AttachmentTray items={attachments} remove={discardAttachment} error={attachmentError}
             disabled={uploading || running} progress={uploading && uploadProgress
               ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}
@@ -2846,29 +2920,18 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               composerInput.current?.focus();
             }}><span>{t('采用建议', 'Use suggestion')} ↵</span>{suggestedDraft}</button>}
           <div className="composer">
-            <input
-              ref={attachmentInputRef}
-              className="image-input"
-              type="file" multiple
-              aria-label={t('选择附件', 'Choose attachment')}
-              onChange={(event) => {
-                const files = Array.from(event.target.files || []);
-                event.target.value = '';
-                addAttachments(files);
-              }}
-              disabled={!online || running || uploading || attachments.length >= MAX_ATTACHMENTS}
-            />
             <button
               className="attach-button"
               type="button"
-              onClick={() => attachmentInputRef.current?.click()}
+              onClick={() => setPicker('current')}
               disabled={!online || running || uploading || attachments.length >= MAX_ATTACHMENTS}
               aria-label={t('添加附件', 'Add attachment')}
-              title={t('最多 5 个附件，单个文件最大 100 MiB', 'Up to 5 attachments, 100 MiB per file')}
+              title={t(`最多 ${MAX_ATTACHMENTS} 个附件，单个文件最大 100 MiB`, `Up to ${MAX_ATTACHMENTS} attachments, 100 MiB per file`)}
             >＋</button>
             <textarea
               rows={1}
               ref={composerInput}
+              aria-label={t('消息','Message')}
               value={prompt}
               onPaste={(event) => {
                 if (!online || running || uploading) return;
@@ -2879,7 +2942,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               }}
               onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Escape' && expanded) { event.preventDefault(); setExpanded(false); return; }
+                if (event.key !== 'Enter') return;
                 if (event.ctrlKey || event.metaKey) { event.preventDefault(); void sendTurn(); }
                 else if (!event.shiftKey && !event.altKey && !prompt && !executionActive && !attachments.length && suggestedDraft) {
                   event.preventDefault(); setPrompt(suggestedDraft);
@@ -2895,6 +2960,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               disabled={!online || uploading}
             />
             <div className="composer-actions">
+              {!expanded && multiline && <button type="button" className="expand-composer" aria-label={t('全屏编辑','Expand editor')}
+                onMouseDown={e=>e.preventDefault()} onClick={()=>{setExpanded(true); composerInput.current?.focus({preventScroll:true});}}>⤢</button>}
               <button
                   className={`send-button${uploading ? ' uploading' : ''}`}
                   disabled={

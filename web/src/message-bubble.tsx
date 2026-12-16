@@ -12,7 +12,7 @@ import {
   localFileName,
   isRasterImageFilePath,
 } from './file-utils';
-import { CodePreview } from './code-preview';
+import { CodePreview, TextReader } from './code-preview';
 import { isSvgFilePath, SvgPreview } from './svg-preview';
 import { isHtmlFilePath, HtmlPreview } from './html-preview';
 import { SpreadsheetPreview, parseDelimitedTable, type SpreadsheetSheet } from './spreadsheet-preview';
@@ -738,9 +738,9 @@ function MessageBubbleComponent({
                 </div>
               )}
               {filePreview.status === 'ready' && filePreview.kind === 'markdown' && (
-                <article className="message assistant markdown-preview-content">
+                <TextReader content={filePreview.content} label="Markdown"><article className="message assistant markdown-preview-content">
                   <MessageMarkdown filePreview text={filePreview.content} basePath={filePreview.path} onReadTextFile={onReadTextFile} onDownloadFile={openFromPreview} onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
-                </article>
+                </article></TextReader>
               )}
               {filePreview.status === 'ready' && (filePreview.kind === 'text' || filePreview.kind === 'code') && (
                 isHtmlFilePath(filePreview.path)

@@ -8,11 +8,18 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 export function PdfPreview({ file }: { file: File }) {
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
+  const [zoom,setZoom] = useState(1);
+  const [width,setWidth] = useState(0);
   const [shownPage, setShownPage] = useState(0);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry])=>setWidth(entry.contentRect.width));
+    observer.observe(view.current!);
+    return ()=>observer.disconnect();
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -55,7 +62,8 @@ export function PdfPreview({ file }: { file: File }) {
     void document.getPage(page).then(pdfPage => {
       if (closed) return;
       const natural = pdfPage.getViewport({ scale: 1 });
-      const displayWidth = Math.min(view.current?.clientWidth || 360, 860);
+      const displayWidth = Math.min(width || 360, 860) * zoom;
+      target.style.width = displayWidth + 'px';
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const scale = Math.min(displayWidth * dpr / natural.width, Math.sqrt(4_000_000 / (natural.width * natural.height)));
       const viewport = pdfPage.getViewport({ scale });
@@ -73,13 +81,16 @@ export function PdfPreview({ file }: { file: File }) {
       closed = true;
       rendering?.cancel();
     };
-  }, [document, page]);
+  }, [document, page, width, zoom]);
 
   return <section className="pdf-attachment-preview">
     {document && <nav aria-label={t('PDF 翻页', 'PDF pages')}>
       <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('上一页', 'Previous page')}</button>
       <span aria-live="polite">{page} / {document.numPages}</span>
       <button type="button" disabled={page >= document.numPages} onClick={() => setPage(page + 1)}>{t('下一页', 'Next page')}</button>
+      <button type="button" disabled={zoom<=1} aria-label={t('缩小','Zoom out')} onClick={()=>setZoom(zoom-.5)}>−</button>
+      <button type="button" onClick={()=>setZoom(1)} title={t('适宽','Fit width')}>{zoom*100}%</button>
+      <button type="button" disabled={zoom>=3} aria-label={t('放大','Zoom in')} onClick={()=>setZoom(zoom+.5)}>＋</button>
     </nav>}
     <div className="pdf-page" ref={view} aria-busy={!error && shownPage !== page}>
       {error ? <div className="markdown-preview-state failed" role="status">

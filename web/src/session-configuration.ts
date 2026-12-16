@@ -186,7 +186,8 @@ export function useSessionConfiguration({
         const tier = native?.serviceTier || 'default';
         const option = config.models.find(model => model.model === config.model)?.serviceTiers.find(value => value.id === tier);
         setModelState({ key: targetKey, value: recovered ? { ...config, source: 'desktop', readOnly: false,
-          serviceTier: tier, fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } : config });
+            ...(native?.collaborationMode ? {collaborationMode:native.collaborationMode,planSupported:true} : {}),
+            serviceTier: tier, fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } : config });
         // A cold catalog can arrive after the lightweight current model.
         retry = !config.models.length && attempt === 0;
       } catch (error) {
@@ -242,8 +243,9 @@ export function useSessionConfiguration({
       const tier = desktopState.serviceTier || 'default';
       const option = previous.value.models.find(model => model.model === desktopState.model)?.serviceTiers.find(value => value.id === tier);
       if (!previous.value.readOnly && previous.value.model === desktopState.model && previous.value.reasoningEffort === desktopState.reasoningEffort
-        && previous.value.serviceTier === tier) return previous;
+          && previous.value.serviceTier === tier && previous.value.collaborationMode===desktopState.collaborationMode) return previous;
       return { key: selectionKey, value: { ...previous.value, source: 'desktop', readOnly: !previous.value.models.length, model: desktopState.model!,
+        collaborationMode:desktopState.collaborationMode,planSupported:Boolean(desktopState.collaborationMode),
         reasoningEffort: desktopState.reasoningEffort || '', serviceTier: tier,
         fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } };
     });

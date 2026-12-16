@@ -2,7 +2,8 @@
 
 // Inherited by every control, including links, sliders and future components.
 // Remove the browser's transient tap overlay, not the control's selected state.
-:root { -webkit-tap-highlight-color: transparent; }
+:root { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+:where(body, #root, main, section, article, footer, header, dialog, .message-list, .message, textarea, input) { touch-action: manipulation; }
 
 button {
   appearance: none;

@@ -26,6 +26,8 @@ export type ModelOption = {
   isDefault: boolean;
 };
 export type SessionModelConfig = {
+  collaborationMode?: 'default' | 'plan';
+  planSupported?: boolean;
   unavailableReason?: string;
   source?: 'desktop' | 'persisted' | 'message';
   appliesOnSend?: boolean;
@@ -39,7 +41,7 @@ export type SessionModelConfig = {
   fastMode: boolean;
   models: ModelOption[];
 };
-export type ModelConfigDraft = Pick<SessionModelConfig, 'model' | 'reasoningEffort' | 'fastMode'>;
+export type ModelConfigDraft = Pick<SessionModelConfig, 'model' | 'reasoningEffort' | 'fastMode' | 'collaborationMode'>;
 export type ConnectorStatus = {
   enginesV1?: 1;
   legacyCodex?: boolean;
@@ -52,7 +54,7 @@ export type ConnectorStatus = {
   platform: string;
   codexOnline: boolean;
   activeTurn: boolean;
-  capabilities: { threadFamily?: boolean; networkAccess: boolean; fullAccess: boolean; fileUpload?: boolean; sessionArchive?: boolean; sessionDelete?: boolean;
+  capabilities: { fileBrowse?: boolean; mobileControls?: boolean; threadFamily?: boolean; networkAccess: boolean; fullAccess: boolean; fileUpload?: boolean; sessionArchive?: boolean; sessionDelete?: boolean;
     sessionArchivePendingApproval?: boolean; sessionRestore?: boolean; desktopNativeImages?: boolean; desktopNativeState?: boolean };
 };
 export type SessionPermissionConfig = {
@@ -78,6 +80,7 @@ export type AwaitingDesktopTurn = {
   seen: boolean;
 };
 export type Approval = {
+  questions?: import('../../src/shared/async-questions').AsyncQuestion[];
   source?: 'desktop';
   approvalId: string;
   threadId: string;
@@ -87,7 +90,7 @@ export type Approval = {
 };
 export type OwnedTurn = { threadId: string; turnId: string; state: 'starting' | 'running' | 'cancelling' };
 export type NativeDesktopState = { threadId: string; status: string; turnId: string | null; canStop: boolean;
-  waitingOnApproval?: boolean; approvals?: Approval[]; model?: string; reasoningEffort?: string; serviceTier?: string };
+  waitingOnApproval?: boolean; approvals?: Approval[]; model?: string; reasoningEffort?: string; serviceTier?: string; collaborationMode?: 'default'|'plan' };
 export type PendingApprovals = { approvals: Approval[]; externalApproval?: Approval;
   desktopState?: { status: string; waitingOnApproval: boolean } & Partial<NativeDesktopState>; desktopStatusUnavailable?: boolean; activeTurn?: OwnedTurn | null };
 export type BridgeMessage = {

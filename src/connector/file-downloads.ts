@@ -1,6 +1,6 @@
 import { ownerAttachmentPath } from './attachments.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, open, realpath, stat } from 'node:fs/promises';
+import { appendFile, mkdir, open, opendir, realpath, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import {
@@ -36,6 +36,7 @@ type DownloadChunk = {
   data: string;
 };
 type DownloadSession = {
+  seek?: boolean;
   id: string;
   token: string;
   clientId: string;
@@ -81,6 +82,25 @@ export class DownloadManager {
     this.clientRates = new Map();
   }
 
+  async browse(payload: DownloadPayload, cwd: string) {
+    if (!cwd || !this.allowAnyFileDownload || this.closed) throw Error('download_path_not_allowed');
+    const requested = resolveDownloadPath(payload.path);
+    const root = resolveDownloadPath(cwd);
+    if (!isPathWithinRoot(requested,root) || !isPathWithinRoot(await realpath(requested),await realpath(root))) throw Error('download_path_not_allowed');
+    const offset=Number(payload.cursor ?? 0);
+    if(!Number.isSafeInteger(offset) || offset<0 || offset>10000) throw Error('download_offset_invalid');
+    const folders:string[]=[], files:string[]=[];
+    let i=0;
+    for await(const entry of await opendir(requested)) {
+      if (i++ < offset) continue;
+      if (i>offset+80) return {folders,files,nextCursor: i<=10001 ? String(i-1) : null};
+      if (entry.name.startsWith('.') || entry.isSymbolicLink() || /[\x00-\x1f]/.test(entry.name)) continue;
+      if(entry.isDirectory()) folders.push(join(requested,entry.name));
+      if(entry.isFile()) files.push(join(requested,entry.name));
+    }
+    return {folders,files,nextCursor:null};
+  }
+
   async open(payload: DownloadPayload, clientId: unknown) {
     const owner = requireClientId(clientId);
     if (payload?.confirmed !== true) throw new Error('download_confirmation_required');
@@ -116,6 +136,7 @@ export class DownloadManager {
 
     const now = this.clock();
     const session = {
+      seek: payload.media === true && /\.(?:mp4|webm|m4v|mov|mp3|m4a|ogg|opus|wav|aac|flac)$/i.test(path),
       id: randomUUID(),
       token: randomBytes(32).toString('base64url'),
       clientId: owner,
@@ -137,6 +158,7 @@ export class DownloadManager {
       downloadToken: session.token,
       name: session.name,
       size: session.snapshot.size,
+      ...(session.seek ? {seek:true} : {}),
     };
   }
 
@@ -174,19 +196,28 @@ export class DownloadManager {
     if (!describeTextPreviewFile(fileName(requestedPath))) {
       throw new Error('text_preview_type_not_allowed');
     }
-    const document = await this.#readTextFile(requestedPath, 'text_preview');
+    let assetRoot: string | undefined;
+    if (payload.htmlSource !== undefined) {
+      const source = await realpath(await ownerAttachmentPath(resolveDownloadPath(payload.htmlSource)));
+      if (!/\.html?$/i.test(source) || !/\.(css|js)$/i.test(requestedPath) || !(await stat(source)).isFile()) {
+        throw Error('text_preview_type_not_allowed');
+      }
+      assetRoot = dirname(source);
+    }
+    const document = await this.#readTextFile(requestedPath, 'text_preview', assetRoot);
     const descriptor = describeTextPreviewFile(document.name);
     if (!descriptor) throw new Error('text_preview_type_not_allowed');
     return { ...document, ...descriptor };
   }
 
-  async #readTextFile(requestedPath: string, errorPrefix: string) {
+  async #readTextFile(requestedPath: string, errorPrefix: string, assetRoot?:string) {
     const path = await canonicalDownloadPath(await ownerAttachmentPath(requestedPath)).catch((error) => {
       if (error instanceof Error && error.message === 'download_file_not_found') {
         throw new Error(`${errorPrefix}_not_found`);
       }
       throw error;
     });
+    if (assetRoot && (!isPathWithinRoot(path, assetRoot) || !/\.(css|js)$/i.test(path))) throw Error('download_path_not_allowed');
     // Explicit text previews may read any file available to this connector's OS user.
     // Workspace roots still govern task directories and the separate download policy.
     const handle = await open(path, 'r').catch((error) => {
@@ -194,7 +225,7 @@ export class DownloadManager {
       throw error;
     });
     try {
-      const bytes = await readBoundedFile(handle, MAX_TEXT_PREVIEW_BYTES, errorPrefix);
+      const bytes = await readBoundedFile(handle, assetRoot ? 512*1024 : MAX_TEXT_PREVIEW_BYTES, errorPrefix);
       const content = decodePreviewText(bytes, errorPrefix);
       return { name: fileName(path), size: bytes.length, content };
     } finally {
@@ -209,7 +240,7 @@ export class DownloadManager {
     }
     this.#consumeRateLimit(session);
     if (session.lastChunk?.offset === offset) return session.lastChunk;
-    if (session.completed || offset !== session.nextOffset || !session.handle) {
+    if (session.completed || offset > session.snapshot.size || (!session.seek && offset !== session.nextOffset) || !session.handle) {
       throw new Error('download_offset_invalid');
     }
 
@@ -247,7 +278,7 @@ export class DownloadManager {
       data: buffer.subarray(0, bytesRead).toString('base64'),
     };
     session.lastChunk = result;
-    if (done) await this.#complete(session);
+    if (done && !session.seek) await this.#complete(session);
     return result;
   }
 
