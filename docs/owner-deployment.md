@@ -38,6 +38,8 @@ Set `ACCESS_MODE=account` and `ACCOUNT_ADMISSION=owner` to verify the existing a
 
 Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` with the new image, the existing device volume and the original `OWNER_SUB` after stopping the old Bridge and taking its backup. The migration preserves existing browser and Connector identities and revocations. The server uses `accounts.v2.json` and leaves the v1 files available for the release rollback. Keep one Bridge writer and retain the original `SESSION_BINDING_KEY`. To suspend wider access after launch, restore `ACCOUNT_ADMISSION=owner` on the v2 release.
 
+In conversation messages, the local attachment icon and title form one tap target. Linked images load on demand. Downloading an original still requires confirmation.
+
 ## Windows Connector updates
 
 Windows 0.5.0-fribench.13 checks that unlinking the verified installer actually removed the file. The running client retries after installation with a bounded delay and leaves changed packages and other versions alone.

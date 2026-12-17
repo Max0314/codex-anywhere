@@ -61,7 +61,7 @@ test('raster preview buttons handle ECS, Windows and relative Markdown links wit
     basePath: '/root/output/readme.md', onDownloadFile() {}, onPreviewImage() {},
   }));
   const { document } = parseHTML(markup);
-  assert.equal(document.querySelectorAll('.local-image-preview-button').length, 4);
+  assert.equal(document.querySelectorAll('[data-preview-image-path][aria-haspopup="dialog"]').length, 4);
   assert.equal(document.querySelectorAll('img').length, 0, 'previews are read only on demand');
   assert.equal(document.querySelector('a[href="https://example.com/d.png"]')?.getAttribute('target'), '_blank');
   assert.equal(isRasterImageFilePath('/a.PNG'), true);
@@ -69,7 +69,26 @@ test('raster preview buttons handle ECS, Windows and relative Markdown links wit
   const fallback = renderToStaticMarkup(createElement(MessageMarkdown, {
     text: '[image](/root/a.png)', onDownloadFile() {},
   }));
-  assert.doesNotMatch(fallback, /local-image-preview-button/);
+  assert.doesNotMatch(fallback, /data-preview-image-path|aria-haspopup/);
+});
+
+test('conversation attachments have a single action per label and only standalone groups discard separators', () => {
+  const markup = renderToStaticMarkup(createElement(MessageMarkdown, {
+    text: '[文件引用](D:/build/a.png) · [图片预览](/b.png) · [横屏视频](/c.png)\n\n'
+      + '[动画](/a.gif) [视频](/b.mp4) [音乐](/c.mp3) [文档](/d.pdf)\n\n'
+      + '参见 [图](/a.png) · [官网](https://example.com) 和 [代码](/a.ts)',
+    onPreviewImage() {}, onDownloadFile() {},
+  }));
+  const { document } = parseHTML(markup);
+  const groups = document.querySelectorAll('.message-attachment-group');
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].textContent, '文件引用图片预览横屏视频');
+  assert.equal(groups[0].querySelectorAll('a[data-preview-image-path]').length, 3);
+  assert.equal(groups[0].querySelectorAll('button, img').length, 0);
+  assert.equal(groups[1].querySelectorAll('.message-attachment .media-icon').length, 4);
+  assert.equal(groups[1].querySelectorAll('[data-preview-image-path]').length, 0);
+  assert.equal(document.querySelector('p:not(.message-attachment-group)')?.textContent, '参见 图 · 官网 和 代码');
+  assert.equal(document.querySelector('a[href="/a.ts"]')?.className, '');
 });
 
 test('image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads', async () => {
@@ -107,7 +126,7 @@ test('image links preview on demand, preserve original downloads, retry failures
     await click('.image-save-destinations button');
     assert.deepEqual(downloads, ['/root/a.png']);
     await click('[aria-label="关闭图片预览"]');
-    await click('[aria-label="预览图片：b.png"]');
+    await click('a[data-preview-image-path="/root/b.png"] span');
     await act(async () => pending[1].reject(new Error('local_image_not_found')));
     assert.match(document.querySelector('[role="dialog"]')!.textContent!, /图片不存在或无法读取/);
     assert.doesNotMatch(document.querySelector('[role="dialog"]')!.textContent!, /仍可下载/);
@@ -116,7 +135,7 @@ test('image links preview on demand, preserve original downloads, retry failures
     await click('[aria-label="关闭图片预览"]');
     await act(async () => pending[2].resolve('data:image/webp;base64,Yg=='));
     assert.equal(document.querySelector('[role="dialog"]'), null);
-    await click('[aria-label="预览图片：a.png"]');
+    await click('a[data-preview-image-path="/root/a.png"] svg');
     await click('[aria-label="下一张"]');
     await act(async () => pending[3].resolve('data:image/webp;base64,YQ=='));
     assert.equal(document.querySelector('.image-viewer-canvas img'), null);
@@ -127,7 +146,7 @@ test('image links preview on demand, preserve original downloads, retry failures
     });
     assert.equal(document.querySelector('[role="dialog"]'), null);
     for (const error of ['local_image_path_not_allowed', 'generated_image_path_not_allowed']) {
-      await click('[aria-label="预览图片：a.png"]');
+      await click('a[data-preview-image-path="/root/a.png"]');
       await act(async () => pending.at(-1)!.reject(new Error(error)));
       const failure = document.querySelector('.image-viewer-empty')!;
       assert.match(failure.textContent!, /这台电脑无法访问此图片/);
@@ -170,7 +189,7 @@ test('inline generated-image preview button opens without starting an original d
       onDownloadFile: () => { downloads++; },
       onReadPreviewImage: path => readLinkedImagePreview(request, path),
     })));
-    await act(async () => document.querySelector('.local-image-preview-button')!.dispatchEvent(
+    await act(async () => document.querySelector('button[data-preview-image-path]')!.dispatchEvent(
       new window.Event('click', { bubbles: true, cancelable: true }),
     ));
     assert.deepEqual(requests, [{ path, source: 'local' }, { path, source: 'generated' }]);

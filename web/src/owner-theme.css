@@ -496,8 +496,8 @@ html[data-theme] .message.agent-instructions { padding: 0; }
 html[data-theme] .message-meta { color: var(--ui-faint); gap: 6px; margin: 8px 2px 0; }
 html[data-theme] .message-time { font-size: 10px; }
 html[data-theme] .message-copy { color: var(--ui-muted); opacity: 1; width: 24px; height: 24px; }
-html[data-theme] .message a,
-html[data-theme] .progress-markdown a { color: var(--ui-link); }
+html[data-theme] .message a:where(:not(.message-attachment)),
+html[data-theme] .progress-markdown a:where(:not(.message-attachment)) { color: var(--ui-link); }
 html[data-theme] .message code,
 html[data-theme] .progress-markdown code { border: 0; background: var(--ui-panel); border-radius: 4px; padding: .18em .35em; }
 html[data-theme] .message pre,

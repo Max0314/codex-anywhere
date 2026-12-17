@@ -1,4 +1,4 @@
-import { isValidElement, memo, useMemo, type ReactNode } from 'react';
+import { Children, isValidElement, memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
@@ -6,7 +6,8 @@ import { remarkLineBreaks } from './markdown-line-breaks';
 import { remarkMarkdownFile } from './markdown-file';
 import { remarkThreadReferences, ThreadReferences } from './thread-references';
 import { t } from './i18n';
-import { isRasterImageFilePath, localFileName, localFilePathFromHref, localFilePathFromRelativeHref } from './file-utils';
+import { attachmentFileType, isRasterImageFilePath, localFileName, localFilePathFromHref, localFilePathFromRelativeHref, mediaType } from './file-utils';
+import { MediaIcon } from './media-icon';
 import { isSvgCodeClass, isSvgFilePath, LocalSvgImage, SvgPreview } from './svg-preview';
 import { isMermaidCodeClass, MermaidDiagram } from './mermaid-diagram';
 import type { TextPreviewDocument } from './app-types';
@@ -16,6 +17,14 @@ const markdownFilePlugins = [...markdownPlugins, remarkMarkdownFile];
 
 function messageUrlTransform(url: string) {
   return localFilePathFromHref(url) ? url : defaultUrlTransform(url);
+}
+
+function attachmentIcon(path: string) {
+  const mime = mediaType(path);
+  if (isRasterImageFilePath(path) || mime === 'image/gif') return 'image';
+  if (mime?.startsWith('video/')) return 'video';
+  if (mime?.startsWith('audio/')) return 'audio';
+  if (attachmentFileType(path) || /\.(?:html?|xlsx)$/i.test(path)) return 'file';
 }
 
 export const MessageMarkdown = memo(function MessageMarkdown({
@@ -41,6 +50,23 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   const plugins = useMemo(() => filePreview ? markdownFilePlugins : threadReferences ? [...markdownPlugins, remarkThreadReferences(streaming)] : markdownPlugins, [filePreview, threadReferences, streaming]);
   const components = useMemo<Components>(() => ({
+    p: ({ node, children, ...props }) => {
+      // Only collapse separators in a standalone row of local attachments.
+      let count = 0;
+      const group = node?.children.every((child, index, siblings) => {
+        if (child.type === 'text') return index > 0 && index < siblings.length - 1 && /^\s*·?\s*$/.test(child.value);
+        if (child.type !== 'element' || child.tagName !== 'a') return false;
+        const href = child.properties.href;
+        if (typeof href !== 'string') return false;
+        const path = localFilePathFromHref(href) || localFilePathFromRelativeHref(href, basePath);
+        if (!path || !attachmentIcon(path) || !(onDownloadFile || (onPreviewImage && isRasterImageFilePath(path)))) return false;
+        count++;
+        return true;
+      });
+      return group && count > 1
+        ? <p {...props} className="message-attachment-group">{Children.map(children, child => typeof child === 'string' ? null : child)}</p>
+        : <p {...props}>{children}</p>;
+    },
     aside: ({ node, children }) => {
       const ids = node?.properties?.dataThreadReferences ?? node?.properties?.['data-thread-references'];
       return typeof ids === 'string' ? <ThreadReferences ids={ids} /> : <aside>{children}</aside>;
@@ -64,14 +90,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     },
     a: ({ node: _node, href, children, ...props }) => {
       const localPath = localFilePathFromHref(href) || localFilePathFromRelativeHref(href, basePath);
-      if (localPath && isRasterImageFilePath(localPath) && onPreviewImage) {
-        return <span className="local-image-link">
-          <a {...props} href={href} onClick={(event) => {
-            event.preventDefault(); onPreviewImage(localPath);
-          }}>{children}</a>
-          <button type="button" className="local-image-preview-button" data-preview-image-path={localPath} onClick={() => onPreviewImage(localPath)}
-            aria-label={t(`预览图片：${localFileName(localPath)}`, `Preview image: ${localFileName(localPath)}`)}>{t('预览', 'Preview')}</button>
-        </span>;
+      const icon = localPath && attachmentIcon(localPath);
+      const preview = localPath && isRasterImageFilePath(localPath) ? onPreviewImage : undefined;
+      const open = preview || onDownloadFile;
+      if (localPath && icon && open) {
+        const name = localFileName(localPath);
+        return <a {...props} href={href} title={props.title || name}
+          className="message-attachment" aria-haspopup={preview ? 'dialog' : undefined}
+          data-preview-image-path={preview ? localPath : undefined}
+          onClick={event => { event.preventDefault(); open(localPath); }}>
+          <MediaIcon kind={icon} /><span>{children || name}</span>
+        </a>;
       }
       if (localPath && !onDownloadFile) return <span title={localPath}>{children}</span>;
       return localPath && onDownloadFile
@@ -87,8 +116,9 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       if (!localPath) return <img {...props} src={src} alt={alt || ''} loading="lazy" />;
       if (attachmentPath === localPath) return null;
       if (isRasterImageFilePath(localPath) && onPreviewImage) {
-        return <button type="button" className="local-image-preview-button" data-preview-image-path={localPath} onClick={() => onPreviewImage(localPath)}>
-          {alt || localFileName(localPath)} · {t('预览', 'Preview')}
+        return <button type="button" className="message-attachment" aria-haspopup="dialog" title={localFileName(localPath)}
+          data-preview-image-path={localPath} onClick={() => onPreviewImage(localPath)}>
+          <MediaIcon kind="image" /><span>{alt || localFileName(localPath)}</span>
         </button>;
       }
       if (!onDownloadFile) return <span>{alt || localFileName(localPath)}</span>;
