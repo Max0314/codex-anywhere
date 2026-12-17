@@ -38,7 +38,7 @@ type CodexGateway = {
   readStoredModelConfig?(threadId: string, catalog: any[] | Promise<any[]>, options?: { allowUnknownModel?: boolean }): Promise<any>;
   readStoredPermissionConfig?(threadId: string, options?: { readOnly?: boolean }): Promise<any>;
   updateStoredPermissionConfig?(threadId: string, value: any): Promise<any>;
-  listModels?(options?: { allowStale?: boolean }): Promise<any[]>;
+  listModels?(options?: { allowStale?: boolean; refresh?: boolean }): Promise<any[]>;
   readAccountLimits?(): Promise<any>;
   updateModelConfig(threadId: string, value: Payload): Promise<any>;
   readPermissionMode(threadId: string, options?: { fresh?: boolean }): Promise<any>;
@@ -103,12 +103,12 @@ const DESKTOP_STATUS_REFRESH_MS = 6_000;
 const MEASURED_ACTIONS = new Set(['sessions.list', 'session.model-config.read', 'session.turns.list',
   'approval.pending', 'connector.status', 'session.permissions.read', 'turn.start']);
 
-async function headerModelCatalog(codex: CodexGateway) {
+async function headerModelCatalog(codex: CodexGateway, refresh = false) {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
-      measureOperation('model.catalog', () => codex.listModels!({ allowStale: true })),
-      new Promise<any[]>(resolve => { timer = setTimeout(() => resolve([]), 1500); }),
+      measureOperation('model.catalog', () => codex.listModels!(refresh ? { refresh: true } : { allowStale: true })),
+      new Promise<any[]>(resolve => { timer = setTimeout(() => resolve([]), refresh ? 6000 : 1500); }),
     ]);
   } catch { return []; }
   finally { clearTimeout(timer); }
@@ -303,7 +303,7 @@ async function dispatchAction({
     if (mode === 'desktop') {
       if (!desktop?.controls || !codex.listModels) throw new Error('desktop_input_unsupported');
       const threadId = String(payload.threadId || '');
-      const catalog = headerModelCatalog(codex);
+      const catalog = headerModelCatalog(codex, payload.refreshCatalog === true);
       try { return await desktop.controls.modelConfig(threadId, catalog); }
       catch (error) {
         if (!codex.readStoredModelConfig) throw error;

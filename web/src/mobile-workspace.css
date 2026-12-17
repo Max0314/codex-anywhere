@@ -177,8 +177,7 @@ html[data-theme] .new-editor #new-session-prompt {
 }
 .file-picker :is(.primary, [aria-pressed='true']),
 .mode-buttons button[aria-pressed='true'],
-.reader-actions button[aria-pressed='true'],
-.question-jump {
+.reader-actions button[aria-pressed='true'] {
   color: var(--ui-on-action);
   background: var(--ui-action);
 }
@@ -327,13 +326,28 @@ html[data-theme] .composer-expanded .composer textarea {
   background: transparent;
   font-size: 13px;
 }
+.conversation-history {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.conversation-history > .message-list {
+  flex: 1;
+}
 .question-jump {
-  position: sticky;
-  top: 6px;
-  z-index: 2;
-  display: block;
-  margin: 0 auto 6px;
+  flex: none;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  background: var(--ui-panel);
   font-size: 13px;
+  font-weight: 600;
+}
+.question-delivery-note {
+  color: var(--ui-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0;
 }
 .media-stage {
   display: flex;
@@ -423,7 +437,101 @@ html[data-theme] .model-config-popover {
   max-height: 75dvh;
   overflow-y: auto;
 }
+.model-config-title {
+  font-size: 16px;
+  color: var(--ui-text);
+}
+.effort-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.effort-choices > strong {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--ui-secondary);
+}
+.effort-choices button {
+  min-height: 44px;
+  font-size: 14px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.effort-choices button[aria-pressed='true'] {
+  background: var(--ui-action);
+  border-color: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 650;
+}
+@media (min-width: 681px) {
+  .effort-choices:has(+ .model-reasoning-slider) {
+    display: none;
+  }
+}
 @media (max-width: 680px) {
+  .model-config-popover {
+    gap: 14px;
+    grid-template-columns: minmax(0, 1fr);
+    overscroll-behavior: contain;
+  }
+  .model-config-popover :is(.model-reasoning-slider, .custom-select-trigger em) {
+    display: none;
+  }
+  .model-config-popover .custom-select-trigger,
+  .model-config-popover .custom-select-option,
+  .model-config-popover .model-fast-button {
+    min-height: 44px;
+  }
+  .model-config-popover .model-fast-button {
+    width: 44px;
+  }
+  .model-config-popover .custom-select-trigger > span {
+    font-size: 15px;
+  }
+  .model-config-popover .custom-select-menu {
+    min-width: 0;
+  }
+  .model-config-popover > p,
+  .model-config-popover > .model-config-hint {
+    text-align: left;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .model-config-popover .mode-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-top: 1px solid var(--ui-border);
+    padding-top: 8px;
+  }
+  .mode-hint button {
+    flex: none;
+    min-height: 44px;
+    padding: 0;
+  }
+  .model-config-popover footer {
+    gap: 8px;
+  }
+  .model-config-popover footer button {
+    height: 46px;
+    font-size: 15px;
+    border-radius: 12px;
+    flex: 1 0 35%;
+  }
+  .model-config-popover footer button:not(.primary-action) {
+    background: var(--ui-panel);
+    color: var(--ui-text);
+    border-color: var(--ui-border);
+  }
+  .model-config-popover footer button:nth-last-child(n + 3) {
+    flex-basis: 100%;
+    background: transparent;
+  }
   html[data-theme] :is(.model-config, .permission-mode).open :is(.model-config-popover, .permission-mode-popover) {
     transform: none;
   }

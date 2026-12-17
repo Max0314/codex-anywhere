@@ -8,8 +8,10 @@ export function AsyncQuestionCard({
   disabled,
   onReply,
   timelineId,
+  forwarded = false,
 }: {
   timelineId?: string;
+  forwarded?: boolean;
   questions: AsyncQuestion[];
   answers: ReadonlyMap<string, string>;
   disabled: boolean;
@@ -146,6 +148,10 @@ export function AsyncQuestionCard({
           </fieldset>
         );
       })}
+      {forwarded && <p className="question-delivery-note">
+        {t('回答将作为消息发给 Codex。电脑端可能仍显示问题，无需重复回答。',
+          'Your answer goes to Codex as a message. If the desktop question stays open, you don’t need to answer twice.')}
+      </p>}
       {pending.length > 0 && (
         <div className="async-question-actions">
           {tooLong && (

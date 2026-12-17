@@ -18,6 +18,25 @@ const reply = { questionItemId: question.id, question: question.title, answer: '
 const row = (payload: unknown, type = 'response_item') => JSON.stringify({ type, payload, timestamp: '2026-10-12T12:55:46.161Z' }) + '\n';
 const answerRow = () => row({ type: 'message', role: 'user', content: [{ type: 'input_text', text: buildQuestionReply([reply]) }] });
 
+test('Desktop forwarding resolves questions across pages without treating other tool outputs as answers', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bridge-forwarded-question-'));
+  const path = join(directory, 'rollout.jsonl');
+  const output = '<codex_delegation><source_thread_id>current</source_thread_id><input>'
+    + buildQuestionReply([reply]).replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</input></codex_delegation>';
+  const item = { type: 'function_call_output', name: 'send_message_to_thread', output };
+  const completed = row({ type: 'item_completed', item: { ...item, type: 'FunctionCallOutput' } }, 'event_msg');
+  try {
+    await writeFile(path, row({ ...item, name: 'unrelated' }) + row({ ...item, output: buildQuestionReply([reply]) }));
+    assert.deepEqual(await readRolloutQuestionReplies(path), []);
+    await appendFile(path, row(item));
+    assert.deepEqual(await readRolloutQuestionReplies(path), [reply]);
+    await appendFile(path, completed);
+    assert.deepEqual(await readRolloutQuestionReplies(path), [reply]);
+    await writeFile(path, completed);
+    assert.deepEqual(await readRolloutQuestionReplies(path, new Set([question.id])), [reply]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('requested answers survive beyond 64 MiB, large tool rows, append and replacement', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'bridge-large-question-index-'));
   const path = join(directory, 'rollout.jsonl');
@@ -78,6 +97,11 @@ test('Desktop answers omitted from summaries and evicted from the live tail stil
     };
     const pending = renderToStaticMarkup(createElement(ConversationTimeline, props));
     assert.match(pending, /<textarea/);
+    assert.doesNotMatch(pending, /question-delivery-note/);
+    const forwarded = renderToStaticMarkup(createElement(ConversationTimeline, {
+      ...props, forwardedQuestions: true, onQuestionReply: async () => true,
+    }));
+    assert.match(forwarded, /question-jump[\s\S]*class="message-list"[\s\S]*question-delivery-note/);
     const answered = renderToStaticMarkup(createElement(ConversationTimeline, { ...props,
       resolvedQuestionAnswers: Object.fromEntries(summary.questionReplies.map((answer) => [answer.questionItemId, answer.answer])),
     }));

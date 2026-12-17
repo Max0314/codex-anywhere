@@ -493,7 +493,8 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   footer .primary-action { border-color: #4b83e9; color: var(--c-ffffff, #ffffff); background: #3f7ee9; }
   footer button:disabled { opacity: .5; }
 }
-.model-config-toolbar { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 5px; }
+.model-config-toolbar { display: flex; align-items: center; gap: 5px; }
+.model-config-toolbar .model-fast-button { flex-shrink: 0; }
 .model-fast-button {
   width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 9px; color: var(--c-878c95, #878c95); background: transparent; cursor: pointer; transition: color .16s ease, background .16s ease, border-color .16s ease;
   svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }

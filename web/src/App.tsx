@@ -2100,6 +2100,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         targetThreadId, threadIdRef.current, selectionVersion, selectedRequestRef.current,
       ) || Boolean(visibleDelivery(receipt, environmentIdRef.current, threadIdRef.current, selectedRequestRef.current));
       if (selectionStillCurrent) setMessageDelivery(receipt);
+      if (selectionStillCurrent && questionReplies) rememberQuestionReplies(questionReplies);
       if (data.threadId) {
         if (!isExistingSession) {
           const createdSession = {
@@ -2196,7 +2197,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [
     addTimeline, connectorStatus, executionState, modelConfig, newSessionCwd, ownedTurnThreadId, attachments, uploadedAttachments, setAttachments, setAttachmentError,
     permissionConfig, prompt, threadId, firstMode, firstOptions,
-    loadHistory, refreshSessions, rememberAttachment, rememberImage, reportTimelineError, request, resetExecution, running,
+    loadHistory, refreshSessions, rememberAttachment, rememberImage, rememberQuestionReplies, reportTimelineError, request, resetExecution, running,
     updateExecution, updateSessionAttention, uploading, uploadCheckpoints,
   ]);
 
@@ -2820,6 +2821,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           olderHistoryAutoLoadEnabled={olderHistoryAutoLoadEnabled}
           timeline={timeline}
           questionReplyDisabled={!online || uploading || (running && !steeringAvailable)}
+          forwardedQuestions={connectorStatus?.desktopInputTransport === 'appTools' && ownedTurnThreadId !== threadId}
           onQuestionReply={answerQuestions}
           resolvedQuestionAnswers={resolvedQuestionAnswers}
           knownAttachments={knownAttachments}

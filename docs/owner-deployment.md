@@ -38,7 +38,9 @@ Set `ACCESS_MODE=account` and `ACCOUNT_ADMISSION=owner` to verify the existing a
 
 Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` with the new image, the existing device volume and the original `OWNER_SUB` after stopping the old Bridge and taking its backup. The migration preserves existing browser and Connector identities and revocations. The server uses `accounts.v2.json` and leaves the v1 files available for the release rollback. Keep one Bridge writer and retain the original `SESSION_BINDING_KEY`. To suspend wider access after launch, restore `ACCOUNT_ADMISSION=owner` on the v2 release.
 
-## Mobile Web and Windows Connector 0.5.0-fribench.8
+## Mobile Web and Windows Connector 0.5.0-fribench.9
+
+If the Desktop send catalog omits the active model, Web retries once. Manual retries can also bypass the Connector catalog cache. Older connectors ignore the optional refresh flag. On Desktop versions with only the public send tool, asynchronous question replies are forwarded as messages. The original Desktop card can remain open. The Connector includes forwarded replies in the history index so earlier questions stay answered when paging through history.
 
 The Windows Codex composer accepts up to 20 uploads and references combined. Choose items from the current conversation, explicitly select another listed conversation on the same computer, or browse the current conversation's project directory. References insert original paths. They do not upload file contents again. A moved or removed file may no longer be available. Long messages expand into a full-screen editor. Answering a question keeps the message draft separate.
 

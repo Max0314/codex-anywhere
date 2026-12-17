@@ -41,6 +41,7 @@ It does not provide multi-user hosting, a general remote shell or automatic sess
   and explicitly enabled full access; settings and new-task defaults stay scoped to each environment.
   Supported Desktop owners read and update model, reasoning and Fast choices live. On newer versions without that interface,
   Web can save explicit model and reasoning choices for the next message when the public send tool supports them; “Follow computer” clears that choice. Fast remains computer-managed on this route.
+  On mobile, tap a supported reasoning level. If the current model is missing, use “Retry loading” or select an available model explicitly. Web never substitutes a model automatically. If mode switching is unavailable in an existing chat, change it on the computer or select a supported first-turn mode in a new chat.
   If a large conversation's full state is unavailable, native model and reasoning settings remain visible in read-only mode; unconfirmed Fast settings are not overwritten. Failed model reads offer a retry instead of showing automatic defaults.
   Existing Desktop tasks read and update permissions through the native owner while idle. Changes apply only to that chat; custom configurations are identified explicitly, and full access remains gated by the connector.
   Before Desktop takes ownership of a new chat, Web reads saved permissions and can update them while idle, without navigating the computer. Saving briefly loads and releases the task, verifies persistence, and rejects conflicting changes; ordinary reads add no polling.

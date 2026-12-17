@@ -926,8 +926,8 @@ export class CodexAppServer extends EventEmitter {
     saveSessionModelSettings(this.modelSettingsPath, this.sessionModelSettings);
   }
 
-  async listModels(options: { allowStale?: boolean } = {}): Promise<ModelOption[]> {
-    if (this.modelCatalogCache && this.modelCatalogCache.expiresAt > Date.now()) {
+  async listModels(options: { allowStale?: boolean; refresh?: boolean } = {}): Promise<ModelOption[]> {
+    if (!options.refresh && this.modelCatalogCache && this.modelCatalogCache.expiresAt > Date.now()) {
       return this.modelCatalogCache.models;
     }
     if (!this.modelCatalogRead) {
@@ -936,7 +936,7 @@ export class CodexAppServer extends EventEmitter {
       });
       this.modelCatalogRead = reading;
     }
-    if (options.allowStale && this.modelCatalogCache) {
+    if (!options.refresh && options.allowStale && this.modelCatalogCache) {
       void this.modelCatalogRead.catch(() => {});
       return this.modelCatalogCache.models;
     }

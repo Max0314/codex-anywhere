@@ -35,6 +35,7 @@ export function useSessionConfiguration({
   const [modelState, setModelState] = useState<KeyedValue<SessionModelConfig | null> | null>(null);
   const [modelLoadingKey, setModelLoadingKey] = useState<string | null>(null);
   const [modelReadAttempt, setModelReadAttempt] = useState(0);
+  const lastReadAttempt = useRef(0);
   const modelRequestRef = useRef(0);
   const refreshModelConfig = useCallback(() => setModelReadAttempt(value => value + 1), []);
   const [connectorState, setConnectorState] = useState<KeyedValue<ConnectorStatus | null> | null>(null);
@@ -169,13 +170,15 @@ export function useSessionConfiguration({
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const targetKey = selectionKey;
     setModelLoadingKey(targetKey);
+    const manual = lastReadAttempt.current !== modelReadAttempt;
+    lastReadAttempt.current = modelReadAttempt;
     const isCurrent = () => !disposed && selectionKeyRef.current === targetKey;
-    const read = async (attempt: number) => {
+    const read = async (attempt: number, refreshCatalog = false) => {
       const requestNumber = ++modelRequestRef.current;
       const isLatest = () => isCurrent() && modelRequestRef.current === requestNumber;
       let retry = false;
       try {
-        const config = await request<SessionModelConfig>('session.model-config.read', { threadId },
+        const config = await request<SessionModelConfig>('session.model-config.read', { threadId, ...(refreshCatalog && { refreshCatalog }) },
           { timeoutMs: 12_000, signal: abort.signal });
         if (!isLatest()) return;
         const native = desktopStateRef.current;
@@ -188,8 +191,9 @@ export function useSessionConfiguration({
         setModelState({ key: targetKey, value: recovered ? { ...config, source: 'desktop', readOnly: false,
             ...(native?.collaborationMode ? {collaborationMode:native.collaborationMode,planSupported:true} : {}),
             serviceTier: tier, fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } : config });
-        // A cold catalog can arrive after the lightweight current model.
-        retry = !config.models.length && attempt === 0;
+        // Retry a cold catalog once. A non-empty catalog can also predate a Desktop model update.
+        retry = attempt === 0 && (!config.models.length || Boolean(!refreshCatalog && config.appliesOnSend
+          && config.model && !config.models.some(model => model.model === config.model)));
       } catch (error) {
         if (!isLatest()) return;
         const message = error instanceof Error ? error.message : '';
@@ -197,12 +201,12 @@ export function useSessionConfiguration({
         setModelState(previous => previous?.key === targetKey ? previous : { key: targetKey, value: null });
       } finally {
         if (isLatest()) {
-          if (retry) retryTimer = setTimeout(() => { void read(1); }, 800);
+          if (retry) retryTimer = setTimeout(() => { void read(1, true); }, 800);
           else setModelLoadingKey(null);
         }
       }
     };
-    void read(0);
+    void read(0, manual);
     return () => { disposed = true; clearTimeout(retryTimer); abort.abort(); };
   }, [online, request, selectionKey, threadId, modelReadAttempt, recoveryKey]);
 

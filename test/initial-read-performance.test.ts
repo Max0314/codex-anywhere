@@ -51,6 +51,11 @@ test('catalog refresh is coalesced, stale display is immediate, strict reads sti
   const strict = app.listModels();
   release({ data: [{ model: 'new', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] });
   assert.equal((await strict)[0].model, 'new');
+  const refresh = app.listModels({ refresh: true });
+  await Promise.resolve(); assert.equal(calls, 3);
+  release({ data: [{ model: 'astra', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] });
+  assert.equal((await refresh)[0].model, 'astra');
+  assert.equal((await app.listModels())[0].model, 'astra');
   app.modelCatalogCache!.expiresAt = 0;
   app.rpcRaw = async () => { throw new Error('catalog failed'); };
   await assert.rejects(app.listModels(), /catalog failed/);

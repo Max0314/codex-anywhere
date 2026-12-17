@@ -26,6 +26,7 @@ type ConversationTimelineProps = {
   onEditMessage?: (item: TimelineItem) => void;
   editDisabled?: boolean;
   questionReplyDisabled?: boolean;
+  forwardedQuestions?: boolean;
   resolvedQuestionAnswers?: Record<string, string>;
   onQuestionReply?: (replies: QuestionReply[]) => Promise<boolean>;
   messageListRef: RefObject<HTMLDivElement | null>;
@@ -61,6 +62,7 @@ type ConversationTimelineProps = {
 export const ConversationTimeline = memo(function ConversationTimeline({
   onEditMessage, editDisabled,
   questionReplyDisabled = true,
+  forwardedQuestions = false,
   resolvedQuestionAnswers,
   onQuestionReply,
   messageListRef,
@@ -129,10 +131,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({
 
   const pending = resolvedItems.reduce((n,{item})=>n+(item.questions?.filter(q=>!questionAnswers.has(q.id)).length || 0),0);
   return (
-    <div className="message-list" ref={messageListRef} onScroll={onScroll}>
+    <div className="conversation-history">
       {!!pending && onQuestionReply && <button className="question-jump" type="button" onClick={() => {
         messageListRef.current?.querySelector('form.async-question-card')?.scrollIntoView({block:'start'});
-      }}>{t(`待回答 · ${pending} 个问题`,`Questions to answer · ${pending}`)}</button>}
+      }}>{t(`待回答 · ${pending} 个问题`,`Questions to answer · ${pending}`)} <span aria-hidden="true">›</span></button>}
+      <div className="message-list" ref={messageListRef} onScroll={onScroll}>
       <div className="message-list-content" ref={messageContentRef}>
         {threadId && initialHistoryLoaded && nextCursor && (
           <button
@@ -177,6 +180,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               key={`${environmentId}:${threadId}:${item.questions.map((question) => question.id).join(':')}`}
               timelineId={item.id} questions={item.questions} answers={questionAnswers}
               disabled={questionReplyDisabled} onReply={onQuestionReply}
+              forwarded={forwardedQuestions}
             />
           ) : (
             <MessageBubble
@@ -201,6 +205,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
             />
           ))}
         </Suspense>
+      </div>
       </div>
     </div>
   );

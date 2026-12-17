@@ -1,6 +1,7 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { parseUserMessage } from '../shared/message-content.js';
+import { toolOutputUserMessage } from './rollout-user-input.js';
 import type { QuestionReply } from '../shared/async-questions.js';
 
 const CHUNK_BYTES = 256 * 1024;
@@ -84,7 +85,8 @@ function collect(line: string, replies: Map<string, QuestionReply>, wanted?: Rea
     const input = row.type === 'response_item' && payload.type === 'message' && payload.role === 'user'
       ? (Array.isArray(payload.content) ? payload.content.map((part: { text?: string }) => part.text || '').join('\n') : '')
       : row.type === 'event_msg' && payload.type === 'user_message' ? String(payload.message || payload.text || '') : '';
-    for (const reply of parseUserMessage(input).questionReplies || []) {
+    const message = input ? parseUserMessage(input) : toolOutputUserMessage(row);
+    for (const reply of message?.questionReplies || []) {
       if (!wanted || wanted.has(reply.questionItemId)) replies.set(reply.questionItemId, reply);
     }
   } catch { /* Incomplete and malformed records are not answers. */ }

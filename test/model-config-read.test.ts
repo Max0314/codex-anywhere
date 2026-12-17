@@ -125,7 +125,7 @@ test('an older in-flight model read cannot overwrite a newly saved preference', 
   assert.equal(harness.state().modelConfigLoading, false);
 });
 
-test('message model picker explains send timing, disables unsupported Fast and exposes follow-computer reset', async () => {
+test('message model picker explains send timing, hides unsupported controls and exposes follow-computer reset', async () => {
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -142,7 +142,7 @@ test('message model picker explains send timing, disables unsupported Fast and e
     await act(async () => root.render(createElement(ModelConfigControl, props)));
     await act(async () => document.querySelector<HTMLButtonElement>('.model-config-summary')!.click());
     assert.match(document.querySelector('.model-config-hint')!.textContent!, /下一条消息|next message/);
-    assert.equal(document.querySelector<HTMLButtonElement>('.model-fast-button')!.disabled, true);
+    assert.equal(document.querySelector('.model-fast-button, .mode-buttons'), null);
     await act(async () => root.render(createElement(ModelConfigControl, { ...props, config: structuredClone(props.config) })));
     assert.ok(document.querySelector('.model-config-popover'), 'identical background refresh keeps the picker open');
     await act(async () => document.querySelector<HTMLButtonElement>('.primary-action')!.click());
@@ -156,6 +156,34 @@ test('message model picker explains send timing, disables unsupported Fast and e
     assert.equal(document.querySelector<HTMLButtonElement>('.primary-action')!.disabled, true);
     const refresh = [...document.querySelectorAll<HTMLButtonElement>('footer button')].find(button => /重试读取|Retry loading/.test(button.textContent!))!;
     await act(async () => refresh.click()); assert.equal(refreshes, 1);
+    const missing = { ...props.config, model: 'missing', hasOverride: false };
+    await act(async () => root.render(createElement(ModelConfigControl, { ...props, config: missing })));
+    const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+    await click('.model-config-summary');
+    assert.match(document.querySelector('.model-config-hint')!.textContent!, /不在可选列表|missing from the list/);
+    assert.equal(document.querySelector('input[type=range], .effort-choices'), null);
+    assert.equal(document.querySelector<HTMLButtonElement>('.primary-action')!.disabled, true);
+    assert.match(document.querySelector('footer')!.textContent!, /重试读取|Retry loading/);
+    await click('footer button');
+    assert.equal(refreshes, 2);
+    const model = { ...props.config.models[0], model: 'missing',
+      supportedReasoningEfforts: ['low','medium','high','xhigh','max','ultra'].map(reasoningEffort => ({reasoningEffort})) };
+    let choice = '';
+    await act(async () => root.render(createElement(ModelConfigControl, { ...props,
+      config: { ...missing, models: [model], reasoningEffort: 'xhigh' },
+      onSave: async draft => { choice = draft.reasoningEffort; } })));
+    await click('.model-config-summary');
+    const selected = () => document.querySelector('.effort-choices [aria-pressed=true]')!.textContent!;
+    assert.equal(document.querySelectorAll('.effort-choices button').length, 6);
+    assert.match(selected(), /极高|X-high/);
+    await click('.effort-choices button:last-child');
+    assert.match(selected(), /超强|Ultra/);
+    await click('footer button');
+    await click('.model-config-summary');
+    assert.match(selected(), /极高|X-high/);
+    await click('.effort-choices button:last-child');
+    await click('.primary-action');
+    assert.equal(choice, 'ultra');
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of saved) {
@@ -175,6 +203,23 @@ test('saved settings stay read-only until a live native update arrives', async t
   assert.equal(harness.state().modelConfig?.source, 'desktop');
   assert.equal(harness.state().modelConfig?.reasoningEffort, 'xhigh');
   assert.equal(harness.state().modelConfig?.readOnly, false);
+});
+
+test('a Desktop catalog missing the active model gets one fresh read and supports manual refresh', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const refreshes: boolean[] = [];
+  const request = (async (action: string, payload: any) => {
+    if (action !== 'session.model-config.read') return { capabilities: {} };
+    refreshes.push(Boolean(payload.refreshCatalog));
+    return { ...readConfig, appliesOnSend: true, model: 'new-astra' };
+  }) as BridgeRequest;
+  const harness = await configurationHarness(t, request);
+  await harness.render();
+  await act(async () => t.mock.timers.tick(800));
+  await act(async () => t.mock.timers.tick(100000));
+  assert.deepEqual(refreshes, [false, true]);
+  await act(async () => harness.state().refreshModelConfig());
+  assert.deepEqual(refreshes, [false, true, true]);
 });
 
 test('model initialization retries one transient failure and stops after recovery', async t => {

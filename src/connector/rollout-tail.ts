@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { userImageAttachment } from '../shared/user-image.js';
 import type { FileHandle } from 'node:fs/promises';
 import {
-  normalizeToolPurpose, parseAssistantMessage, parseInjectedUserMessage, parseUserMessage,
+  normalizeToolPurpose, parseAssistantMessage, parseUserMessage,
 } from '../shared/message-content.js';
 import type { MessageContext } from '../shared/message-content.js';
 import { mergeRunSteps, runStep, summarizeToolActivity, type RunStep } from '../shared/activity-detail.js';
@@ -13,6 +13,7 @@ import type { PermissionMode } from '../shared/permission-mode.js';
 import { publicError } from '../shared/protocol.js';
 import { asyncQuestionsFromCall, type AsyncQuestion, type QuestionReply } from '../shared/async-questions.js';
 export { readRolloutQuestionReplies } from './question-reply-index.js';
+import { toolOutputUserMessage } from './rollout-user-input.js';
 import {
   extractPlanProgressFromToolInput,
   summarizePatchChanges,
@@ -1303,19 +1304,6 @@ function rolloutRowTurnId(row: RolloutRow) {
     || row?.turnId
     || '',
   ).trim();
-}
-
-function toolOutputUserMessage(row: RolloutRow) {
-  const payload = row?.payload || {};
-  const item = row?.type === 'response_item'
-    && /^(?:function_call_output|custom_tool_call_output)$/i.test(String(payload.type || ''))
-    ? payload
-    : row?.type === 'event_msg'
-      && String(payload.type || '') === 'item_completed'
-      && /^(?:FunctionCallOutput|CustomToolCallOutput)$/i.test(String(payload.item?.type || ''))
-      ? payload.item
-      : null;
-  return parseInjectedUserMessage(item);
 }
 
 function isFinalAssistantRow(row: RolloutRow) {

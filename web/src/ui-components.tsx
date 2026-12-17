@@ -33,10 +33,11 @@ export function CustomSelect({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
-  const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const initialIndex = Math.max(0, selectedIndex);
   const selected = options[selectedIndex];
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(selectedIndex);
+  const [activeIndex, setActiveIndex] = useState(initialIndex);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -53,10 +54,10 @@ export function CustomSelect({
   }, [activeIndex, open]);
 
   useEffect(() => {
-    if (!open) setActiveIndex(selectedIndex);
-  }, [open, selectedIndex]);
+    if (!open) setActiveIndex(initialIndex);
+  }, [open, initialIndex]);
 
-  const openMenu = (index = selectedIndex) => {
+  const openMenu = (index = initialIndex) => {
     if (disabled || !options.length) return;
     setActiveIndex(index);
     setOpen(true);

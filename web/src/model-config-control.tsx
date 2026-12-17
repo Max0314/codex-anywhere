@@ -42,6 +42,13 @@ export function ModelConfigControl({
   const persistent = draft?.reasoningEffort === 'persistent';
   const plan = draft?.collaborationMode === 'plan';
   const managedPlan = config?.collaborationMode === 'plan' && !config.planSupported;
+  const showModes = draftModel && !managedPlan && (config?.planSupported || persistentAvailable);
+  const showFast = config?.fastModeSupported !== false && fastTierAvailable(draftModel);
+  const missingModel = Boolean(config?.models.length && !draftModel);
+  const missingEffort = Boolean(
+    draftModel && !allEfforts.some((o) => o.reasoningEffort === draft?.reasoningEffort),
+  );
+  const needsRefresh = !config?.models.length || missingModel || missingEffort;
   const openDesktop = async () => {
     try {
       await onOpenDesktop?.();
@@ -58,24 +65,25 @@ export function ModelConfigControl({
   const configKey = JSON.stringify(config);
 
   useEffect(() => {
-    setOpen(false);
+    if (open) return;
     setError('');
+    previous.current.clear();
     if (!config) {
       setDraft(null);
       return;
     }
-    const model = config.models.find((candidate) => candidate.model === config.model);
     if (config.reasoningEffort && config.reasoningEffort !== 'persistent')
       previous.current.set(config.model, config.reasoningEffort);
     setDraft({
       model: config.model,
       ...(config.planSupported ? { collaborationMode: config.collaborationMode || 'default' } : {}),
-      reasoningEffort:
-        config.reasoningEffort === 'persistent'
-          ? 'persistent'
-          : reasoningSliderValue(model, config.reasoningEffort),
+      reasoningEffort: config.reasoningEffort || reasoningSliderValue(selectedModel, ''),
       fastMode: config.fastMode,
     });
+  }, [configKey, open]);
+
+  useEffect(() => {
+    setOpen(false);
   }, [configKey]);
 
   useEffect(() => {
@@ -88,7 +96,7 @@ export function ModelConfigControl({
   }, [open]);
 
   const save = async () => {
-    if (!draft || saving || disabled) return;
+    if (!draft || saving || disabled || config?.readOnly || needsRefresh) return;
     setSaving(true);
     setError('');
     try {
@@ -113,7 +121,8 @@ export function ModelConfigControl({
 
   const pending = loading && !config;
   const effortPending =
-    pending || Boolean(config?.source === 'desktop' && config.serviceTier === null && !config.reasoningEffort);
+    pending ||
+    Boolean(config?.source === 'desktop' && config.serviceTier === null && !config.reasoningEffort);
   const unavailable = hasSession && !config && !loading;
   const unknownModel = Boolean(config?.appliesOnSend && !config.model);
   const displayModel =
@@ -162,7 +171,10 @@ export function ModelConfigControl({
                   : unavailable
                     ? t('重新读取当前模型', 'Retry reading the current model')
                     : disabled
-                      ? t('会话执行中，可预选并在结束后保存', 'Preselect now and save after the task finishes')
+                      ? t(
+                          '会话执行中，可预选并在结束后保存',
+                          'Preselect now and save after the task finishes',
+                        )
                       : t('配置后续轮次', 'Configure subsequent turns')
         }
       >
@@ -228,30 +240,31 @@ export function ModelConfigControl({
       )}
       {open && draft && config && !config.unavailableReason && (
         <div className="model-config-popover">
+          <strong className="model-config-title">{t('模型设置', 'Model settings')}</strong>
           <div className="model-config-toolbar">
-            <button
-              className={`model-fast-button${draft.fastMode ? ' active' : ''}`}
-              type="button"
-              aria-pressed={draft.fastMode}
-              aria-label={
-                draft.fastMode ? t('关闭快速模式', 'Turn off fast mode') : t('开启快速模式', 'Turn on fast mode')
-              }
-              title={
-                config.fastModeSupported === false
-                  ? t('快速模式请在电脑端设置', 'Set fast mode on your computer')
-                  : fastTierAvailable(draftModel)
-                    ? draft.fastMode
-                      ? t('关闭快速模式', 'Turn off fast mode')
-                      : t('开启快速模式', 'Turn on fast mode')
-                    : t('当前模型不支持快速模式', 'Fast mode is not available for this model')
-              }
-              disabled={saving || config.fastModeSupported === false || !fastTierAvailable(draftModel)}
-              onClick={() => setDraft({ ...draft, fastMode: !draft.fastMode })}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m13.3 2.5-8 10h5.9l-1 9 8.5-12h-6.1l.7-7Z" />
-              </svg>
-            </button>
+            {showFast && (
+              <button
+                className={`model-fast-button${draft.fastMode ? ' active' : ''}`}
+                type="button"
+                aria-pressed={draft.fastMode}
+                aria-label={
+                  draft.fastMode
+                    ? t('关闭快速模式', 'Turn off fast mode')
+                    : t('开启快速模式', 'Turn on fast mode')
+                }
+                title={
+                  draft.fastMode
+                    ? t('关闭快速模式', 'Turn off fast mode')
+                    : t('开启快速模式', 'Turn on fast mode')
+                }
+                disabled={saving}
+                onClick={() => setDraft({ ...draft, fastMode: !draft.fastMode })}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m13.3 2.5-8 10h5.9l-1 9 8.5-12h-6.1l.7-7Z" />
+                </svg>
+              </button>
+            )}
             <CustomSelect
               className="model-config-model-select"
               value={draft.model}
@@ -260,7 +273,7 @@ export function ModelConfigControl({
               triggerContent={
                 <>
                   <strong>{draftModel?.displayName || draft.model || t('选择模型', 'Select model')}</strong>
-                  <em>{reasoningEffortLabel(draft.reasoningEffort)}</em>
+                  {draftModel && !missingEffort && <em>{reasoningEffortLabel(draft.reasoningEffort)}</em>}
                 </>
               }
               options={config.models.map((model) => ({
@@ -275,68 +288,73 @@ export function ModelConfigControl({
                   ...draft,
                   model: nextModel.model,
                   reasoningEffort: reasoningSliderValue(nextModel, draft.reasoningEffort),
-                  fastMode: config.fastModeSupported !== false && draft.fastMode && fastTierAvailable(nextModel),
+                  fastMode:
+                    config.fastModeSupported !== false && draft.fastMode && fastTierAvailable(nextModel),
                 });
               }}
             />
           </div>
-          <div className="mode-buttons" aria-label={t('协作模式', 'Mode')}>
-            {(['default', 'plan', 'persistent'] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={
-                  mode === 'persistent'
-                    ? persistent
-                    : mode === 'plan'
-                      ? plan || managedPlan
-                      : !plan && !persistent && !managedPlan
-                }
-                disabled={
-                  saving ||
-                  (mode === 'plan'
-                    ? !config.planSupported
-                    : mode === 'persistent'
-                      ? !persistentAvailable || managedPlan
-                      : !effortOptions.length || managedPlan)
-                }
-                onClick={() => {
-                  if (!persistent) previous.current.set(draft.model, draft.reasoningEffort);
-                  const normal = reasoningSliderValue(draftModel, previous.current.get(draft.model) || '');
-                  setDraft({
-                    ...draft,
-                    ...(config.planSupported ? { collaborationMode: mode === 'plan' ? 'plan' : 'default' } : {}),
-                    reasoningEffort:
-                      mode === 'persistent'
-                        ? 'persistent'
-                        : normal === 'persistent'
-                          ? effortOptions[0]?.reasoningEffort || ''
-                          : normal,
-                  });
-                }}
-              >
-                {mode === 'persistent'
-                  ? t('持续', 'Persistent')
-                  : mode === 'plan'
-                    ? t('计划', 'Plan')
-                    : t('普通', 'Normal')}
-              </button>
-            ))}
-          </div>
-          {(!config.planSupported || !persistentAvailable) && (
-            <div className="mode-hint">
-              {t(
-                '灰色模式无法通过当前连接或模型切换。',
-                'Disabled modes are unavailable for this connection or model.',
-              )}
-              {config.appliesOnSend && onOpenDesktop && (
-                <button type="button" onClick={openDesktop}>
-                  {t('在电脑端打开', 'Open on desktop')}
-                </button>
+          {showModes && (
+            <div className="mode-buttons" role="group" aria-label={t('协作模式', 'Mode')}>
+              {(['default', 'plan', 'persistent'] as const).map((mode) =>
+                (mode === 'plan' && !config.planSupported) ||
+                (mode === 'persistent' && !persistentAvailable) ? null : (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={
+                      mode === 'persistent' ? persistent : mode === 'plan' ? plan : !plan && !persistent
+                    }
+                    disabled={saving || (mode !== 'persistent' && !effortOptions.length)}
+                    onClick={() => {
+                      if (!persistent) previous.current.set(draft.model, draft.reasoningEffort);
+                      const normal = reasoningSliderValue(
+                        draftModel,
+                        previous.current.get(draft.model) || '',
+                      );
+                      setDraft({
+                        ...draft,
+                        ...(config.planSupported
+                          ? { collaborationMode: mode === 'plan' ? 'plan' : 'default' }
+                          : {}),
+                        reasoningEffort:
+                          mode === 'persistent'
+                            ? 'persistent'
+                            : normal === 'persistent'
+                              ? effortOptions[0]?.reasoningEffort || ''
+                              : normal,
+                      });
+                    }}
+                  >
+                    {mode === 'persistent'
+                      ? t('持续', 'Persistent')
+                      : mode === 'plan'
+                        ? t('计划', 'Plan')
+                        : t('普通', 'Normal')}
+                  </button>
+                ),
               )}
             </div>
           )}
-          {persistent ? (
+          {missingModel && (
+            <p className="model-config-hint" role="status">
+              {draft.model
+                ? t(
+                    '当前模型不在可选列表中。请重新读取，或从上方选择模型。',
+                    'This model is missing from the list. Retry or choose a model above.',
+                  )
+                : t('请先选择模型。', 'Choose a model first.')}
+            </p>
+          )}
+          {missingEffort && (
+            <p className="model-config-hint" role="status">
+              {t(
+                '当前强度无法通过此连接设置。请重新读取或选择可用强度。',
+                'This effort is unavailable here. Retry or select an available effort.',
+              )}
+            </p>
+          )}
+          {persistent && persistentAvailable ? (
             <p className="model-config-hint">
               {t(
                 '持续模式固定思考强度，审批级别保持不变。',
@@ -344,32 +362,52 @@ export function ModelConfigControl({
               )}
             </p>
           ) : (
-            <label className="model-reasoning-slider">
-              <span className="visually-hidden">{t('思考强度', 'Reasoning effort')}</span>
-              <input
-                type="range"
-                min="0"
-                max={Math.max(0, effortOptions.length - 1)}
-                step="1"
-                value={effortIndex}
-                disabled={saving || effortOptions.length < 2}
-                aria-label={t('思考强度', 'Reasoning effort')}
-                aria-valuetext={reasoningEffortLabel(draft.reasoningEffort)}
-                style={{ '--reasoning-progress': `${effortProgress}%` } as CSSProperties}
-                onChange={(event) => {
-                  const nextEffort = effortOptions[Number(event.target.value)];
-                  if (nextEffort) setDraft({ ...draft, reasoningEffort: nextEffort.reasoningEffort });
-                }}
-              />
-              <span className="model-reasoning-dots" aria-hidden="true">
-                {effortOptions.map((option, index) => (
-                  <i
-                    className={`${index <= effortIndex ? 'active' : ''}${index === effortIndex ? ' current' : ''}`}
-                    key={option.reasoningEffort}
-                  />
-                ))}
-              </span>
-            </label>
+            effortOptions.length > 0 && (
+              <>
+                <div className="effort-choices" role="group" aria-label={t('思考强度', 'Reasoning effort')}>
+                  <strong>{t('思考强度', 'Reasoning effort')}</strong>
+                  {effortOptions.map(({ reasoningEffort }) => (
+                    <button
+                      type="button"
+                      key={reasoningEffort}
+                      aria-pressed={draft.reasoningEffort === reasoningEffort}
+                      disabled={saving}
+                      onClick={() => setDraft({ ...draft, reasoningEffort })}
+                    >
+                      {reasoningEffortLabel(reasoningEffort)}
+                    </button>
+                  ))}
+                </div>
+                {!missingEffort && (
+                  <label className="model-reasoning-slider">
+                    <span className="visually-hidden">{t('思考强度', 'Reasoning effort')}</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max={Math.max(0, effortOptions.length - 1)}
+                      step="1"
+                      value={effortIndex}
+                      disabled={saving || effortOptions.length < 2}
+                      aria-label={t('思考强度', 'Reasoning effort')}
+                      aria-valuetext={reasoningEffortLabel(draft.reasoningEffort)}
+                      style={{ '--reasoning-progress': `${effortProgress}%` } as CSSProperties}
+                      onChange={(event) => {
+                        const nextEffort = effortOptions[Number(event.target.value)];
+                        if (nextEffort) setDraft({ ...draft, reasoningEffort: nextEffort.reasoningEffort });
+                      }}
+                    />
+                    <span className="model-reasoning-dots" aria-hidden="true">
+                      {effortOptions.map((option, index) => (
+                        <i
+                          className={`${index <= effortIndex ? 'active' : ''}${index === effortIndex ? ' current' : ''}`}
+                          key={option.reasoningEffort}
+                        />
+                      ))}
+                    </span>
+                  </label>
+                )}
+              </>
+            )
           )}
           {!config.models.length && (
             <p className="model-config-hint" role="status">
@@ -380,15 +418,32 @@ export function ModelConfigControl({
             </p>
           )}
           {config.appliesOnSend && (
-            <p className="model-config-hint" role="status">
-              {t(
-                config.lastSavedFastMode
-                  ? '模型与思考强度将在发送下一条消息时生效。上次记录为快速模式，可在电脑端调整。'
-                  : '模型与思考强度将在发送下一条消息时生效。快速模式请在电脑端设置。',
-                config.lastSavedFastMode
-                  ? 'Model and reasoning effort apply to your next message. The last saved speed was Fast. Adjust it on your computer.'
-                  : 'Model and reasoning effort apply to your next message. Set fast mode on your computer.',
+            <>
+              {!needsRefresh && (
+                <p className="model-config-hint" role="status">
+                  {t('保存后，从下一条消息起生效。', 'Changes apply from your next message.')}
+                </p>
               )}
+              <div className="mode-hint">
+                <span>
+                  {!showModes && config.fastModeSupported === false
+                    ? t('此对话的模式和速度请在电脑端调整。', 'Change mode and speed on your computer.')
+                    : !showModes
+                      ? t('请在电脑端切换模式。', 'Change mode on your computer.')
+                      : config.fastModeSupported === false && t('请在电脑端调整速度。', 'Change speed on your computer.')}
+                  {config.lastSavedFastMode && t('上次使用了快速模式。', ' Last saved speed was Fast.')}
+                </span>
+                {onOpenDesktop && (
+                  <button type="button" onClick={openDesktop}>
+                    {t('在电脑端打开', 'Open on desktop')}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {!config.appliesOnSend && managedPlan && (
+            <p className="model-config-hint">
+              {t('当前为计划模式，请在电脑端切换。', 'Change Plan mode on your computer.')}
             </p>
           )}
           {disabled && (
@@ -398,7 +453,7 @@ export function ModelConfigControl({
           )}
           {error && <p role="alert">{error}</p>}
           <footer>
-            {!config.models.length && onRefresh && (
+            {needsRefresh && onRefresh && (
               <button
                 type="button"
                 disabled={saving}
@@ -421,13 +476,7 @@ export function ModelConfigControl({
             <button
               className="primary-action"
               type="button"
-              disabled={
-                disabled ||
-                saving ||
-                config.readOnly ||
-                !draftModel ||
-                (persistent ? !persistentAvailable : !effortOptions.length)
-              }
+              disabled={disabled || saving || config.readOnly || needsRefresh}
               onClick={() => void save()}
             >
               {saving ? t('保存中…', 'Saving…') : t('保存', 'Save')}
