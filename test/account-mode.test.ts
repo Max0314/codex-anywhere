@@ -110,6 +110,27 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
       method: 'POST', headers: { ...leftHeaders, origin, 'content-type': 'application/json' }, body: JSON.stringify({ csrf: a.csrf }),
     })).status, 404);
 
+    const updateURL=base+'/api/devices/updates';
+    const rightHeaders={...headers('two'),'x-codex-account':b.accountKey};
+    const postUpdate=(action:string,id:string,csrf=b.csrf)=>fetch(updateURL,{method:'POST',
+      headers:{...rightHeaders,origin,'content-type':'application/json'},body:JSON.stringify({action,id,csrf})});
+    rightPc.send({type:'relay.update.hello',data:{seq:10,version:'0.5.0-fribench.10',phase:'current',mode:'auto',token:'private'}});
+    assert.equal((await rightPc.take('relay.update.command')).policy.channel,'stable');
+    assert.equal((await fetch(updateURL+'?admin=1',{headers:rightHeaders})).status,403);
+    const self=await fetch(updateURL,{headers:rightHeaders}).then(r=>r.text());
+    assert.doesNotMatch(self,/Private A|private/);
+    assert.match(self,/fribench.10/);
+    const admin=await fetch(updateURL+'?admin=1',{headers:leftHeaders}).then(r=>r.text());
+    assert.doesNotMatch(admin,/Private B/);
+    assert.match(admin,/fribench.10/);
+    assert.ok(!admin.includes(pcB.id));
+    assert.equal((await postUpdate('pause','')).status,403);
+    assert.equal((await postUpdate('install',pcA.id)).status,403);
+    assert.equal((await postUpdate('install',pcB.id,'invalid')).status,403);
+    assert.equal((await postUpdate('notify',pcB.id)).status,200);
+    assert.equal((await rightPc.take('relay.update.command')).action,'notify');
+    assert.ok(!leftPc.events.some(e=>e.type==='relay.update.command'));
+
     left.send({ type: 'relay.request', requestId: 'rename', action: 'device.rename', payload: { deviceId: 'only-b', label: 'Denied' } });
     assert.equal((await left.take('relay.response')).ok, false);
     left.send({ type: 'channel.confirm', deviceId: 'shared-name', channelId: 'same-account', signature: '' });

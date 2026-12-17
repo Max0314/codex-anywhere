@@ -6,6 +6,8 @@ Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](release-0.4.5
 
 For Fribench use [account deployment](owner-deployment.md#fribench-account-mode). The commands below apply to the upstream pairing release only.
 
+Windows x64 users need to update once from Connector settings to enable [background updates and staged releases](owner-deployment.md#windows-connector-updates). Device management in the Web app offers automatic updates, notifications or manual checks. Only the site owner can publish a staged release.
+
 Codex Anywhere uses a small Linux relay as the meeting point for a browser and one or more Codex connector
 nodes. Codex, projects, attachments, and generated files remain on the selected node. Every connector makes
 an outbound connection only, so a personal computer needs neither a public IP nor a home-network inbound

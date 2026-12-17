@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHash, generateKeyPairSync, sign, randomBytes } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setImmediate as flush } from 'node:timers/promises';
+import { AutomaticUpdate } from '../src/connector/automatic-update.js';
+import { WindowsRollout } from '../src/server/windows-rollout.js';
+import type { UpdateMode, UpdateReport } from '../src/shared/update-policy.js';
+
+const policy = { paused: false, minimum: 0, channel: 'stable' } as const;
+function fixture(mode: UpdateMode = 'auto', attempted = 0) {
+  const state = {
+    now: 1,
+    busy: false,
+    staged: 0,
+    checks: 0,
+    launches: 0,
+    fail: false,
+    current: false,
+    attempted,
+    mode,
+  };
+  const history: UpdateReport[] = [];
+  const u = new AutomaticUpdate(
+    '1.0',
+    10,
+    { mode, attempted },
+    {
+      now: () => state.now,
+      busy: () => state.busy,
+      save: (value) => {
+        state.attempted = value.attempted || 0;
+        state.mode = value.mode;
+      },
+      report: (r) => history.push(r),
+      offer: async () => {
+        state.checks++;
+        if (state.fail) throw Error('签名');
+        return {
+          metadata: { version: '1.1', releaseSeq: 11, sha256: 'verified' },
+          root: '',
+          installed: {},
+          token: '',
+          current: state.current,
+        };
+      },
+      stage: async () => {
+        state.staged++;
+      },
+      launch: () => {
+        state.launches++;
+        return new Promise<void>(() => {});
+      },
+    },
+  );
+  return { u, state, history };
+}
+test('idle window restarts during transfers and checks again before authorizing the installer', async () => {
+  const { u, state } = fixture();
+  u.command(policy, 'refresh');
+  await flush();
+  assert.equal(state.staged, 1);
+  state.busy = true;
+  state.now = 180001;
+  await u.tick();
+  state.busy = false;
+  state.now += 179999;
+  await u.tick();
+  assert.equal(state.launches, 0);
+  state.now++;
+  void u.tick();
+  assert.equal(state.launches, 1);
+  assert.equal(state.attempted, 11);
+  assert.equal(u.authorize('other'), false);
+  state.busy = true;
+  assert.equal(u.authorize('verified'), false);
+  state.busy = false;
+  assert.equal(u.authorize('verified'), true);
+  assert.equal(u.authorize('verified'), false);
+});
+test('manual and notify never auto-install, explicit install still drains tasks', async () => {
+  const { u, state } = fixture('manual');
+  u.command(policy, 'refresh');
+  await flush();
+  assert.equal(state.checks, 0);
+  u.command(policy, 'check');
+  await flush();
+  assert.equal(u.report.phase, 'available');
+  u.command(policy, 'notify');
+  await flush();
+  assert.equal(state.mode, 'notify');
+  state.now += 21600000;
+  await u.tick();
+  assert.equal(state.checks, 3);
+  assert.equal(state.staged, 0);
+  state.busy = true;
+  u.command(policy, 'install');
+  await flush();
+  assert.equal(state.launches, 0);
+  state.busy = false;
+  void u.tick();
+  assert.equal(state.launches, 1);
+});
+test('pause, defer, reconnect, rollback and stale checks cannot silently launch a package', async () => {
+  const { u, state } = fixture();
+  u.command(policy, 'refresh');
+  u.command({ ...policy, paused: true }, 'refresh');
+  await flush();
+  assert.equal(state.staged, 0);
+  u.command(policy, 'refresh');
+  await flush();
+  u.command(policy, 'later');
+  state.now += 21600000;
+  await u.tick();
+  assert.equal(state.launches, 0);
+  u.offline();
+  state.now += 86400000;
+  await u.tick();
+  assert.equal(state.launches, 0);
+  u.command({ ...policy, minimum: 11 }, 'refresh');
+  await flush();
+  assert.equal(u.belowMinimum, true);
+  assert.equal(state.launches, 1);
+  const recovery = fixture('auto', 11);
+  recovery.u.command(policy, 'refresh');
+  await flush();
+  assert.equal(recovery.u.report.error, 'rollback');
+  assert.equal(recovery.state.staged, 0);
+});
+test('signature failures back off and successful checks resume at six hours', async () => {
+  const { u, state } = fixture();
+  state.fail = true;
+  u.command(policy, 'refresh');
+  await flush();
+  assert.equal(u.report.error, 'signature');
+  state.fail = false;
+  state.current = true;
+  state.now += 59999;
+  await u.tick();
+  assert.equal(state.checks, 1);
+  state.now++;
+  await u.tick();
+  assert.equal(u.report.phase, 'current');
+  state.now += 21599999;
+  await u.tick();
+  assert.equal(state.checks, 2);
+  state.now++;
+  await u.tick();
+  assert.equal(state.checks, 3);
+});
+test('signed candidate goes to owner before stable promotion and changed bytes cannot be promoted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'anywhere-rollout-'));
+  try {
+    const key = generateKeyPairSync('ed25519'),
+      id = randomBytes(8);
+    const pub = key.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
+    writeFileSync(
+      join(dir, 'release.pub'),
+      'fixture\n' + Buffer.concat([Buffer.from('Ed'), id, pub]).toString('base64'),
+    );
+    const binary = Buffer.from('installer');
+    mkdirSync(join(dir, '1.1'));
+    const file = join(dir, '1.1', 'Fribench-Codex-Connector-x64.exe');
+    writeFileSync(file, binary);
+    const meta = {
+      version: '1.1',
+      releaseSeq: 11,
+      platform: 'win32-x64',
+      bytes: binary.length,
+      sha256: createHash('sha256').update(binary).digest('hex'),
+      path: '/downloads/1.1/Fribench-Codex-Connector-x64.exe',
+      protocolMin: 5,
+      protocolMax: 5,
+    };
+    const raw = Buffer.from(JSON.stringify(meta));
+    const sig = sign(null, createHash('blake2b512').update(raw).digest(), key.privateKey);
+    const signature = [
+      'fixture',
+      Buffer.concat([Buffer.from('ED'), id, sig]).toString('base64'),
+      'trusted comment: test',
+      sign(null, Buffer.concat([sig, Buffer.from('test')]), key.privateKey).toString('base64'),
+    ].join('\n');
+    writeFileSync(
+      join(dir, 'candidate.json'),
+      JSON.stringify({ ...meta, manifest: raw.toString('base64'), signature }),
+    );
+    writeFileSync(join(dir, 'stable.json'), JSON.stringify({ version: '1.0', releaseSeq: 10 }));
+    const load = () => new WindowsRollout(dir, 'owner', () => [], dir);
+    const r = load();
+    await assert.rejects(r.action('member', { action: 'pilot', seq: 11 }));
+    await assert.rejects(r.action('owner', { action: 'pilot', seq: 12 }));
+    await r.action('owner', { action: 'pilot', seq: 11 });
+    assert.equal(load().offer('owner')?.version, '1.1');
+    assert.equal(r.offer('member')?.version, '1.0');
+    await assert.rejects(r.action('owner', { action: 'minimum', seq: 11 }));
+    writeFileSync(file, 'bad files');
+    await assert.rejects(r.action('owner', { action: 'promote', seq: 11 }));
+    writeFileSync(file, binary);
+    await r.action('owner', { action: 'promote', seq: 11 });
+    assert.equal(load().offer('member')?.version, '1.1');
+    await r.action('owner', { action: 'pause' });
+    assert.ok(load().paused);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

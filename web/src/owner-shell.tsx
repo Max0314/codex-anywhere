@@ -1,3 +1,4 @@
+import {ConnectorUpdates, notices} from './connector-updates';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { prepareAccountIdentity, type BrowserAccount } from './device-identity';
@@ -41,6 +42,10 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   const verifying = useRef(false);
   const accountMode = Boolean(window.__CODEX_ANYWHERE_CONFIG__?.multiAccount);
   const checks = useRef(0);
+  const [updateTab,setUpdateTab]=useState<'devices'|'updates'|'admin'>('devices');
+  const [admin,setAdmin]=useState(false);
+  const [notice,setNotice]=useState('');
+  const [dismissed,setDismissed]=useState('');
   const deviceRequests = useRef(0);
   const [devices, setDevices] = useState<any[] | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(null);
@@ -85,7 +90,10 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
           const profile = await r.json();
           if (!/^[a-zA-Z0-9_-]{43}$/.test(profile.accountKey)) throw Error('account_invalid');
           if (sequence !== checks.current) return;
+          setAdmin(profile.updateAdmin===true);
+          setNotice(profile.updateNotice||'');
           if (accountRef.current?.key !== profile.accountKey) {
+            setUpdateTab('devices');setDismissed('');
             setCheckingVisible(true);
             deviceRequests.current++;
             setDevices(null);
@@ -233,7 +241,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
             <a className="owner-tool-row" href="/download"><OwnerIcon name="download" /><span>下载 Windows 客户端</span></a>
             <div className="owner-account-row">
               <a className="owner-tool-row" href={accountMode ? "/_fribench/auth/switch?return_to=%2F" : "/_fribench/auth/manage?return_to=%2F"}><OwnerIcon name="account" /><span>{accountMode ? "切换 Fribench 账号" : "Fribench 账号"}</span></a>
-              <button className="owner-devices-button" title="管理设备" aria-label="管理设备" onClick={() => void listDevices()}><OwnerIcon name="devices" /></button>
+              <button className="owner-devices-button" title="管理设备" aria-label="管理设备" onClick={() => {setUpdateTab('devices'); void listDevices();}}><OwnerIcon name="devices" /></button>
             </div>
             <div className="owner-appearance"><span>外观</span><div role="group" aria-label="外观">
               {(["system", "light", "dark"] as const).map((value) => <button key={value} title={{system: "跟随系统", light: "浅色", dark: "深色"}[value]} aria-label={{system: "跟随系统", light: "浅色", dark: "深色"}[value]} aria-pressed={theme === value} onClick={() => setTheme(value)}><OwnerIcon name={value} /></button>)}
@@ -241,10 +249,20 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
           </nav>,
           toolbarTarget,
         )}
+      {access==='ready'&&!checkingVisible&&!devices&&account&&notices[notice]&&notice!==dismissed&&(
+        <div className="update-notice" role="status"><button onClick={()=>{setUpdateTab('updates');void listDevices();}}>{notices[notice]} ›</button>
+          <button aria-label="关闭更新提示" onClick={()=>setDismissed(notice)}>×</button></div>
+      )}
       {access === 'ready' && !checkingVisible && devices && (
         <div className="owner-dialog-backdrop" onClick={() => setDevices(null)}>
           <section className="owner-device-dialog" role="dialog" aria-modal="true" aria-labelledby="owner-devices-title" onClick={(event) => event.stopPropagation()}>
             <header><div><h2 id="owner-devices-title">已连接的设备</h2><p>管理电脑和浏览器的访问权限</p></div><button aria-label="关闭" onClick={() => setDevices(null)}><OwnerIcon name="close" /></button></header>
+            {account&&<nav className="update-tabs" aria-label="设备管理">
+              <button aria-pressed={updateTab==='devices'} onClick={()=>setUpdateTab('devices')}>设备</button>
+              <button aria-pressed={updateTab==='updates'} onClick={()=>setUpdateTab('updates')}>客户端更新</button>
+              {admin&&<button aria-pressed={updateTab==='admin'} onClick={()=>setUpdateTab('admin')}>发布管理</button>}
+            </nav>}
+            {account&&updateTab!=='devices' ? <ConnectorUpdates key={account.key+updateTab} account={account.key} admin={admin&&updateTab==='admin'}/> : <>
             {deviceError && <p role="alert">当前无法取得中转设备状态，请检查网络或账号登录。下方为最近取得的记录。</p>}
             <div className="owner-device-list">
             {devices.map((d) => (
@@ -263,6 +281,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
               </div>
             ))}
             </div>
+            </>}
           </section>
         </div>
       )}

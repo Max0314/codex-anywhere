@@ -1,0 +1,274 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { readOffer, stageWindows } from './owner-update.js';
+import {
+  updateModes,
+  type UpdateCommand,
+  type UpdateMode,
+  type UpdatePolicy,
+  type UpdateReport,
+} from '../shared/update-policy.js';
+
+type Offer = Awaited<ReturnType<typeof readOffer>>;
+type Settings = { mode: UpdateMode; deferUntil?: number; attempted?: number };
+type Operations = {
+  busy: () => boolean;
+  report: (report: UpdateReport) => void;
+  save: (value: Settings) => void;
+  offer: () => Promise<Offer>;
+  stage: (value: Offer) => Promise<void>;
+  launch: () => Promise<void>;
+  now: () => number;
+};
+const hour = 3600000;
+const idlePeriod = 180000;
+
+// A check never installs by itself. Only a locally verified, staged package
+// can enter the idle queue, and the installer needs a fresh grant.
+export class AutomaticUpdate {
+  private policy?: UpdatePolicy;
+  private status: UpdateReport;
+  private next = 0;
+  private idleSince: number;
+  private generation = 0;
+  private running = false;
+  private requested = false;
+  private pending?: Offer;
+  private failures = 0;
+  private forced = false;
+  private installing = false;
+  private authorized = false;
+  constructor(
+    version: string,
+    seq: number,
+    private settings: Settings,
+    private ops: Operations,
+  ) {
+    this.status = { version, seq, phase: 'idle', mode: settings.mode };
+    this.idleSince = ops.now();
+    if (settings.attempted && settings.attempted <= seq) delete settings.attempted;
+  }
+  get belowMinimum() {
+    return (this.policy?.minimum || 0) > this.status.seq;
+  }
+  get report() {
+    return { ...this.status };
+  }
+  private emit(phase: UpdateReport['phase'], error?: UpdateReport['error']) {
+    this.status = { ...this.status, mode: this.settings.mode, phase, error };
+    this.ops.report(this.report);
+  }
+  private save(changes: Partial<Settings>) {
+    const next = { ...this.settings, ...changes };
+    this.ops.save(next);
+    this.settings = next;
+  }
+  activity() {
+    this.idleSince = this.ops.now();
+  }
+  offline() {
+    this.policy = undefined;
+    this.generation++;
+    this.requested = false;
+    this.pending = undefined;
+    this.forced = false;
+  }
+  changeMode(mode: UpdateMode) {
+    if (this.installing) throw Error('正在安装');
+    if (this.policy) this.command(this.policy, mode);
+    else {
+      this.save({ mode, deferUntil: 0 });
+      this.emit('idle');
+    }
+  }
+  command(policy: UpdatePolicy, action: UpdateCommand) {
+    this.policy = policy;
+    if (this.installing) return;
+    if (updateModes.includes(action as UpdateMode) || action === 'later') {
+      try {
+        this.save(
+          action === 'later'
+            ? { deferUntil: this.ops.now() + 24 * hour }
+            : { mode: action as UpdateMode, deferUntil: 0 },
+        );
+      } catch {
+        this.emit('failed', 'storage');
+        return;
+      }
+    }
+    this.generation++;
+    this.requested = false;
+    this.pending = undefined;
+    this.forced = action === 'install';
+    this.next = 0;
+    if (policy.paused) {
+      this.emit('paused');
+      return;
+    }
+    if (this.forced || action === 'check' || this.settings.mode !== 'manual') {
+      if (!this.forced && action !== 'check' && (this.settings.deferUntil || 0) > this.ops.now()) {
+        this.next = this.settings.deferUntil!;
+        this.emit('deferred');
+        return;
+      }
+      this.requested = true;
+    } else this.emit('idle');
+    void this.tick();
+  }
+  private fail(code: UpdateReport['error']) {
+    this.pending = undefined;
+    this.forced = false;
+    this.next = this.ops.now() + Math.min(6 * hour, 60000 * 2 ** Math.min(9, this.failures++));
+    this.emit('failed', code);
+  }
+  private canInstall() {
+    return (
+      !!this.policy &&
+      !this.policy.paused &&
+      !this.ops.busy() &&
+      (this.forced || (this.settings.mode === 'auto' && this.ops.now() - this.idleSince >= idlePeriod))
+    );
+  }
+  authorize(hash: string) {
+    if (this.authorized || !this.installing || !this.canInstall() || this.pending?.metadata.sha256 !== hash)
+      return false;
+    this.authorized = true;
+    return true;
+  }
+  mayPrepare() {
+    return !this.installing || (this.authorized && this.canInstall());
+  }
+  async tick() {
+    if (this.ops.busy()) this.activity();
+    if (!this.policy || this.policy.paused || this.running || this.installing) return;
+    if (this.pending && this.canInstall()) {
+      this.installing = true;
+      this.authorized = false;
+      try {
+        this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
+        this.emit('installing');
+        await this.ops.launch();
+        // A working replacement stops this process. An unchanged process must re-check.
+        this.pending = undefined;
+        this.next = 0;
+        this.forced = false;
+        this.emit('idle');
+      } catch {
+        if (!this.authorized || this.ops.busy()) {
+          try {
+            this.save({ attempted: undefined });
+          } catch {
+            /* retain the conservative block */
+          }
+        }
+        this.fail('install');
+      } finally {
+        this.installing = false;
+      }
+      return;
+    }
+    if (!this.requested && (this.pending || this.settings.mode === 'manual' || this.next > this.ops.now())) return;
+    this.requested = false;
+    this.running = true;
+    const generation = this.generation;
+    let error: UpdateReport['error'] = 'query';
+    try {
+      this.emit('checking');
+      const offer = await this.ops.offer();
+      if (generation !== this.generation) return;
+      this.next = this.ops.now() + 6 * hour;
+      this.status.latest = offer.metadata.version;
+      if (offer.current) {
+        this.failures = 0;
+        this.emit('current');
+        return;
+      }
+      if (!this.forced) {
+        if (this.settings.attempted === offer.metadata.releaseSeq) {
+          this.emit('failed', 'rollback');
+          return;
+        }
+        if (this.settings.mode !== 'auto') {
+          this.emit('available');
+          return;
+        }
+        if ((this.settings.deferUntil || 0) > this.ops.now()) {
+          this.next = this.settings.deferUntil!;
+          this.emit('deferred');
+          return;
+        }
+      }
+      this.emit('downloading');
+      error = 'download';
+      await this.ops.stage(offer);
+      if (generation !== this.generation) return;
+      this.failures = 0;
+      this.pending = offer;
+      this.emit('waiting');
+    } catch (e) {
+      if (generation === this.generation)
+        this.fail(e instanceof Error && /签名|校验|兼容/.test(e.message) ? 'signature' : error);
+    } finally {
+      this.running = false;
+      if (this.requested || this.pending) void this.tick();
+    }
+  }
+}
+
+export function windowsUpdates(busy: Operations['busy'], report: Operations['report']) {
+  const root = process.env.BRIDGE_INSTALL_ROOT;
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !root || process.env.BRIDGE_RELEASE_CHANNEL)
+    return;
+  const installed = JSON.parse(readFileSync(join(root, 'connector-release.json'), 'utf8'));
+  const directory = join(process.env.USERPROFILE!, '.codex-anywhere', 'updates');
+  const file = join(directory, 'preferences.json');
+  let settings: Settings = { mode: 'auto' };
+  if (existsSync(file)) {
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      if (!updateModes.includes(saved.mode)) throw Error();
+      settings = saved;
+    } catch {
+      settings = { mode: 'manual' };
+    }
+  }
+  const updater = new AutomaticUpdate(installed.version, installed.releaseSeq, settings, {
+    now: Date.now,
+    busy,
+    report,
+    offer: readOffer,
+    stage: stageWindows,
+    save(value) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(file + '.tmp', JSON.stringify(value));
+      renameSync(file + '.tmp', file);
+    },
+    launch: () =>
+      new Promise<void>((ok, fail) => {
+        const child = spawn(
+          join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle',
+            'Hidden',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            join(root, 'scripts/connector-auto-update.ps1'),
+          ],
+          {
+            windowsHide: true,
+            stdio: 'ignore',
+            cwd: directory,
+          },
+        );
+        child.once('error', fail);
+        child.once('exit', (code) => (code === 0 ? ok() : fail(Error('install'))));
+        child.unref();
+      }),
+  });
+  setInterval(() => void updater.tick(), 5000).unref();
+  return updater;
+}

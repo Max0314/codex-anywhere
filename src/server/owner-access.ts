@@ -1,3 +1,4 @@
+import { WindowsRollout } from './windows-rollout.js';
 import { publisher, readRecovery, saveRecovery } from './recovery-report.js';
 import { availableReleases } from './release-catalog.js';
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -74,6 +75,7 @@ export class OwnerAccess {
   readonly secret = process.env.FRIBENCH_CLIENT_SECRET || "";
   readonly bindingKey = process.env.SESSION_BINDING_KEY || "";
   readonly file: string;
+  readonly rollout: WindowsRollout;
   private state: State;
   private intents = new Map<string, Intent>();
   private counts = new Map<string, { start: number; count: number }>();
@@ -94,6 +96,7 @@ export class OwnerAccess {
     )
       throw Error("owner_configuration_invalid");
     const directory = dirname(registry.filePath || "/data/devices.json");
+    this.rollout = new WindowsRollout(directory,this.owner,()=>this.activeDevices());
     this.file = resolve(directory, this.multiAccount ? "accounts.v2.json" : "owner-devices.v1.json");
     const stored = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : null;
     if (this.multiAccount && !stored && existsSync(resolve(directory, "owner-devices.v1.json")))
@@ -426,9 +429,8 @@ export class OwnerAccess {
     if (!this.valid(lease) || lease.device.role !== "connector")
       fail(403, "device_revoked");
     const directory = process.env.RELEASE_DIRECTORY || "";
-    const release = target ? availableReleases(directory,lease.device.sub,lease.device.id).find(row=>row.platform===target && row.channel===channel) : JSON.parse(
-      readFileSync(resolve(directory, "stable.json"), "utf8"),
-    );
+    const release = target ? availableReleases(directory,lease.device.sub,lease.device.id).find(row=>row.platform===target && row.channel===channel) : this.rollout.offer(lease.device.sub);
+    if(!target && this.rollout.policy(lease.device).paused)fail(409,'release_paused');
     if(!release) fail(404,'release_missing');
     const token = random();
     for (const [key, value] of this.downloadGrants)
@@ -511,7 +513,7 @@ export class OwnerAccess {
         const directory = process.env.RELEASE_DIRECTORY;
         const manifest = directory && resolve(directory, "stable.json");
         if (!manifest || !existsSync(manifest)) fail(503, "release_preparing");
-        const { version, bytes, windowsPublisherSigned } = JSON.parse(readFileSync(manifest, "utf8"));
+        const { version, bytes, windowsPublisherSigned } = this.rollout.stable()!;
         json(200, { version, bytes, windowsPublisherSigned: windowsPublisherSigned === true });
         return true;
       }
@@ -671,12 +673,17 @@ export class OwnerAccess {
       if (path === "/api/access" && request.method === "GET") {
         json(200, { owner: true, csrf: this.csrf(session.key), ...(this.multiAccount && {
           authenticated: true, accountKey: this.accountKey(session.sub), displayName: session.displayName,
+          updateNotice:this.rollout.notice(session.sub), updateAdmin: session.sub===this.owner,
           loginName: session.loginName, migrateLegacyBrowser: session.sub === this.owner,
         }) });
         return true;
       }
       if (this.multiAccount && /^\/api\/devices(?:\/|$)/.test(path)
         && request.headers["x-codex-account"] !== this.accountKey(session.sub)) fail(409, "account_changed");
+      if (this.multiAccount && path === "/api/devices/updates" && request.method==="GET") {
+        json(200,this.rollout.list(session.sub,url.searchParams.get('admin')==='1'));
+        return true;
+      }
       if (path === "/api/devices" && request.method === "GET") {
         json(
           200,
@@ -714,6 +721,11 @@ export class OwnerAccess {
         if (body.csrf !== this.csrf(session.key)) fail(403, "csrf_invalid");
         if (this.state.sessions[session.key]?.revoked)
           fail(403, "device_revoked");
+        if(this.multiAccount && path==='/api/devices/updates'){
+          await this.rollout.action(session.sub,body);
+          json(200,{ok:true});
+          return true;
+        }
         if (/^\/api\/pc\/intents\/[a-zA-Z0-9_-]+\/approve$/.test(path)) {
           const intent = this.intents.get(path.split("/")[4]);
           if (!intent || intent.expiry < Date.now())
@@ -789,15 +801,16 @@ export class OwnerAccess {
           fail(503, "release_preparing");
         json(
           200,
-          JSON.parse(readFileSync(resolve(directory, "stable.json"), "utf8")),
+          this.rollout.stable(),
         );
         return true;
       }
       if (path.startsWith("/downloads/")) {
         const directory = process.env.RELEASE_DIRECTORY || "";
-        const stable = resolve(directory, "stable.json");
-        const release = directory && existsSync(stable) ? JSON.parse(readFileSync(stable, "utf8")) : null;
-        if (path !== release?.path && !availableReleases(directory,session.sub,grant?.keyId).some(row=>row.path===path)) fail(404, "release_missing");
+        const release = this.rollout.stable();
+        const offered = this.rollout.offer(session.sub);
+        if (grant && this.rollout.paused && (path===release?.path || path===offered?.path)) fail(409,"release_paused");
+        if (path !== release?.path && path!==offered?.path && !availableReleases(directory,session.sub,grant?.keyId).some(row=>row.path===path)) fail(404, "release_missing");
         response.writeHead(200, {
           "X-Accel-Redirect":
             "/_connector_files/" + path.slice("/downloads/".length),

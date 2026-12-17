@@ -36,6 +36,7 @@ import type { EnginePolicy } from '../shared/engines.js';
 import { engineNames, engineWriteActions } from '../shared/engines.js';
 import type { EngineRouter } from './engine-router.js';
 import { engineFailure } from '../shared/engine-error.js';
+import { windowsUpdates } from './automatic-update.js';
 import { randomUUID } from 'node:crypto';
 
 const {
@@ -132,18 +133,22 @@ const secureChannels = new ConnectorSecureChannels({
   handleRequest: async request => {
     const writing = changesConnectorState(request.action) || engineWriteActions.has(request.action);
     const imageChunk = request.action === 'engine.image.read' && request.payload?.offset !== undefined;
+    if (writing || imageChunk) updater?.activity();
+    if (updater?.belowMinimum && ['turn.start','turn.edit','engine.send','engine.create','engine.fork','session.create'].includes(request.action)) {
+      return { type:'response', clientId:request.clientId, requestId:request.requestId, ok:false, error:'connector_update_required' };
+    }
     if (maintenance && (writing || imageChunk)) {
       return { type: 'response', clientId: request.clientId, requestId: request.requestId, ok: false, error: 'connector_update_waiting' };
     }
     if (request.action.startsWith('engine.')) {
       const base = {type:'response',clientId:request.clientId,requestId:request.requestId};
       if (!engines || !connectorAuthenticated || Date.now()-policyTime>60000) return {...base,ok:false,error:'engine_unavailable'};
-      if (imageChunk) requestsInFlight++;
+      if (writing || imageChunk) requestsInFlight++;
       try {return {...base,ok:true,data:await engines.handle(String(request.clientId),request.action,request.payload || {})};}
       catch (error) {
         const failure = engineFailure(error, typeof request.payload?.opId === 'string' ? request.payload.opId : undefined);
         return {...base,ok:false,error:failure.code,failure};
-      } finally { if (imageChunk) requestsInFlight--; }
+      } finally { if (writing || imageChunk) requestsInFlight--; }
     }
     if (ownerMode && process.platform !== 'win32' && request.action !== 'connector.status' && !request.action.startsWith('file.')) {
       return {type:'response',clientId:request.clientId,requestId:request.requestId,ok:false,error:'engine_selection_required'};
@@ -191,10 +196,17 @@ let connectorAuthenticated = false;
 let needsLogin = false;
 let maintenance = false;
 let releaseRequest: { id: string; resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null;
+function isBusy(){return !!engines?.busy() || codex.activeTurns.size > 0 || requestsInFlight > 0 || fileUploads.hasActiveTransfers() || [...downloads.sessions.values()].some(session => session.busy || !session.completed && session.expiresAt > Date.now());}
+const updater=ownerMode ? windowsUpdates(()=>isBusy() || maintenance, data=>{
+  if(connectorAuthenticated) safeSend(socket,{type:'relay.update.status',data});
+}) : undefined;
 const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(async command => {
-  // Native Desktop tasks own a separate process and continue across observer
-  // updates. Connector-owned turns and file transfers must drain first.
-  const busy = !!engines?.busy() || codex.activeTurns.size > 0 || requestsInFlight > 0 || fileUploads.hasActiveTransfers() || [...downloads.sessions.values()].some(session => session.busy || !session.completed && session.expiresAt > Date.now());
+  const busy = isBusy();
+  if(updater && /^mode (auto|notify|manual)$/.test(command)){
+    updater.changeMode(command.slice(5) as import('../shared/update-policy.js').UpdateMode);
+    return updater.report;
+  }
+  if(command.startsWith('authorize-install '))return {ready:updater?.authorize(command.slice(18))===true};
   if (command === 'reconnect') {
     if (!connectorAuthenticated) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -209,11 +221,11 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
     const desktopReady = command === 'display-status' && connectorAuthenticated
       ? (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
     const tools = command === 'display-status' && connectorAuthenticated && engines?.offered ? await engines.localTools() : undefined;
-    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, tools, maintenance, version, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
+    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
   }
   if (command === 'refresh-tools') { engines?.refreshTools(); return {}; }
   if (command === 'resume') { maintenance = false; return { maintenance }; }
-  if (command === 'prepare') { if (busy) throw Error('任务正在运行，请稍后更新。'); maintenance = true; return { ready: true }; }
+  if (command === 'prepare') { if (busy || updater && !updater.mayPrepare()) throw Error('任务正在运行，请稍后更新。'); maintenance = true; return { ready: true }; }
   if (command === 'stop') { if (!maintenance || busy) throw Error('任务正在运行，请稍后更新。'); setTimeout(() => void shutdown(), 100); return { stopping: true }; }
   if (command === 'release') {
     if (releaseRequest || socket?.readyState !== WebSocket.OPEN) throw Error('请先连接 Fribench');
@@ -288,6 +300,10 @@ function connect() {
       }
       return;
     }
+    if(message.type==='relay.update.command' && connectorAuthenticated && updater){
+      updater.command(message.policy,message.action);
+      return;
+    }
     const pendingRelease = releaseRequest;
     if (message.type === 'relay.release.result' && pendingRelease && pendingRelease.id === message.requestId) { releaseRequest = null; if(message.error)pendingRelease.reject(Error('当前平台暂无可用更新'));else pendingRelease.resolve(message.data); return; }
     if (message.type === 'auth.challenge') {
@@ -316,6 +332,7 @@ function connect() {
       needsLogin = false;
       connectorAuthenticated = true;
       reconnectAttempt = 0;
+      if(updater) safeSend(current,{type:'relay.update.hello',data:updater.report});
       if(ownerMode){fetchPolicy();clearInterval(policyTimer);policyTimer=setInterval(fetchPolicy,30000);policyTimer.unref();}
       return;
     }
@@ -329,6 +346,7 @@ function connect() {
     if ([4401, 4403, 4407].includes(code)) {needsLogin = true; engines?.close();engines=undefined;}
     socket = undefined;
     connectorAuthenticated = false;
+    updater?.offline();
     scheduleReconnect();
   });
   current.on('error', () => { current.terminate(); });

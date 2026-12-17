@@ -98,6 +98,12 @@ async function main() {
     console.log(JSON.stringify(await ownerCommand(engine === "--display" ? "display-status" : "status")));
     return;
   }
+  if(action==='update' && engine==='--mode' && ['auto','notify','manual'].includes(flag)){
+    const report=await ownerCommand('mode '+flag);
+    if(report.mode!==flag)throw Error('无法保存更新偏好');
+    console.log('已保存更新偏好');
+    return;
+  }
   if (action === "update") {
     await import("./owner-update.js").then((m) => m.exclusiveUpdate());
     return;

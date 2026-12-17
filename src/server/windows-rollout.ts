@@ -1,0 +1,225 @@
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyRelease } from '../shared/release-signature.js';
+import {
+  cleanReport,
+  releaseVersion,
+  updateModes,
+  type UpdateCommand,
+  type UpdateReport,
+} from '../shared/update-policy.js';
+import { writePrivateState, type AccountDevice } from './account-state.js';
+
+type Release = {
+  version: string;
+  releaseSeq: number;
+  sha256: string;
+  bytes: number;
+  path: string;
+  manifest: string;
+  signature: string;
+  windowsPublisherSigned?: boolean;
+};
+type RecordRow = UpdateReport & { seen: number };
+type State = {
+  paused: boolean;
+  minimum: number;
+  pilot?: Release;
+  stable?: Release;
+  devices: Record<string, RecordRow>;
+};
+const reject = (status: number): never => {
+  throw Object.assign(Error('update_request_rejected'), { status });
+};
+const key = (d: AccountDevice) =>
+  createHash('sha256')
+    .update(d.sub + ':' + d.id)
+    .digest('hex');
+const describe = (r?: Release) => r && { version: r.version, seq: r.releaseSeq };
+export class WindowsRollout {
+  private state: State;
+  private file: string;
+  private ready = new Set<string>();
+  private connectedAt = new Map<string, number>();
+  private changed = false;
+  online: (device: AccountDevice) => boolean = () => false;
+  deliver: (device: AccountDevice, action: UpdateCommand) => boolean = () => false;
+  constructor(
+    directory: string,
+    private owner: string,
+    private devices: () => AccountDevice[],
+    private downloads = process.env.RELEASE_DIRECTORY,
+  ) {
+    this.file = join(directory, 'windows-updates.json');
+    this.state = existsSync(this.file)
+      ? JSON.parse(readFileSync(this.file, 'utf8'))
+      : { paused: false, minimum: 0, devices: {} };
+  }
+  private read(name: string): Release | undefined {
+    if (!this.downloads) return;
+    const file = join(this.downloads, name + '.json');
+    if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  }
+  stable() {
+    const baseline = this.read('stable');
+    return (this.state.stable?.releaseSeq || 0) > (baseline?.releaseSeq || 0) ? this.state.stable : baseline;
+  }
+  offer(sub: string) {
+    const stable = this.stable();
+    const pilot = this.state.pilot;
+    return sub === this.owner && pilot && pilot.releaseSeq > (stable?.releaseSeq || 0) ? pilot : stable;
+  }
+  get paused() {
+    return this.state.paused;
+  }
+  notice(sub: string) {
+    if (this.state.paused) return;
+    let result: string | undefined;
+    for (const d of this.devices()) {
+      if (d.role !== 'connector' || d.sub !== sub) continue;
+      const report = this.state.devices[key(d)];
+      if (report?.phase === 'installing' && Date.now() - report.seen < 120000) return 'installing';
+      if (!this.online(d)) continue;
+      if (!this.ready.has(key(d))) {
+        if (Date.now() - (this.connectedAt.get(key(d)) || 0) > 30000) result ??= 'legacy';
+        continue;
+      }
+      if (report?.seq < this.state.minimum) return 'required';
+      if (report?.phase === 'available' || report?.phase === 'failed') result = report.phase;
+    }
+    return result;
+  }
+  policy(device: AccountDevice) {
+    return {
+      paused: this.state.paused,
+      minimum: this.state.minimum,
+      channel: device.sub === this.owner ? 'pilot' : 'stable',
+    };
+  }
+  connect(device: AccountDevice) {
+    this.ready.delete(key(device));
+    this.connectedAt.set(key(device), Date.now());
+  }
+  receive(device: AccountDevice, raw: unknown, hello: boolean) {
+    const report = cleanReport(raw as UpdateReport);
+    if (!report) return;
+    const id = key(device);
+    if (!hello && !this.ready.has(id)) return;
+    this.ready.add(id);
+    this.state.devices[id] = { ...report, seen: Date.now() };
+    this.changed = true;
+    if (hello) this.deliver(device, 'refresh');
+  }
+  flush() {
+    if (!this.changed) return;
+    const active = new Set(this.devices().map(key));
+    for (const id of Object.keys(this.state.devices)) if (!active.has(id)) delete this.state.devices[id];
+    writePrivateState(this.file, this.state);
+    this.changed = false;
+  }
+  private row(d: AccountDevice, admin: boolean) {
+    const id = key(d),
+      online = this.online(d);
+    const report = this.state.devices[id];
+    return {
+      label: admin && d.sub !== this.owner ? '电脑 ' + id.slice(0, 6) : d.label,
+      id: admin ? id.slice(0, 12) : d.id,
+      online,
+      capable: online && this.ready.has(id),
+      ...(admin && {
+        account:
+          d.sub === this.owner ? '管理员' : '用户 ' + createHash('sha256').update(d.sub).digest('hex').slice(0, 6),
+      }),
+      ...this.policy(d),
+      report,
+      latest: this.offer(d.sub)?.version,
+    };
+  }
+  list(sub: string, admin: boolean) {
+    if (admin && sub !== this.owner) reject(403);
+    let candidate: Release | undefined;
+    if (admin)
+      try {
+        candidate = this.read('candidate');
+      } catch {
+        /* invalid staging must not affect running devices */
+      }
+    return {
+      admin: sub === this.owner,
+      devices: this.devices()
+        .filter((d) => d.role === 'connector' && (admin || d.sub === sub))
+        .map((d) => this.row(d, admin)),
+      ...(admin && {
+        stable: describe(this.stable()),
+        pilot: describe(this.offer(this.owner)),
+        candidate: describe(candidate),
+        paused: this.state.paused,
+        minimum: this.state.minimum,
+      }),
+    };
+  }
+  private async verify(candidate: Release) {
+    const directory = this.downloads!;
+    const m = verifyRelease(
+      Buffer.from(candidate.manifest, 'base64'),
+      candidate.signature,
+      readFileSync(join(directory, 'release.pub'), 'utf8'),
+    );
+    if (
+      !releaseVersion(m.version) ||
+      m.platform !== 'win32-x64' ||
+      m.path !== '/downloads/' + m.version + '/Fribench-Codex-Connector-x64.exe' ||
+      !Number.isSafeInteger(m.releaseSeq) ||
+      m.releaseSeq < 1 ||
+      !Number.isSafeInteger(m.bytes) ||
+      m.bytes <= 0 ||
+      m.bytes > 256 * 1024 * 1024 ||
+      !(m.protocolMin <= 5 && m.protocolMax >= 5) ||
+      Object.keys(m).some((k) => m[k] !== candidate[k as keyof Release])
+    )
+      reject(409);
+    const path = join(directory, m.path.slice('/downloads/'.length));
+    if (statSync(path).size !== m.bytes) reject(409);
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
+    if (hash.digest('hex') !== m.sha256) reject(409);
+  }
+  private changing = false;
+  async action(sub: string, body: { action: string; id?: string; seq?: number }) {
+    const { action, id, seq } = body;
+    const targets = this.devices().filter((d) => d.role === 'connector');
+    if (['check', 'install', 'later', ...updateModes].includes(action)) {
+      const d = targets.find((item) => item.id === id && item.sub === sub);
+      if (!d) return reject(403);
+      if (!this.ready.has(key(d)) || !this.deliver(d, action as UpdateCommand)) reject(409);
+      return;
+    }
+    if (sub !== this.owner) reject(403);
+    if (this.changing) reject(409);
+    this.changing = true;
+    try {
+      const next = { ...this.state };
+      if (action === 'pause' || action === 'resume') next.paused = action === 'pause';
+      else if (action === 'minimum') {
+        if (!Number.isSafeInteger(seq) || seq! < 0 || seq! > (this.stable()?.releaseSeq || 0)) reject(400);
+        next.minimum = seq!;
+      } else if (action === 'pilot' || action === 'promote') {
+        const r = action === 'pilot' ? this.read('candidate') : this.state.pilot;
+        const current = action === 'pilot' ? this.offer(this.owner) : this.stable();
+        if (!r || r.releaseSeq !== seq || r.releaseSeq <= (current?.releaseSeq || 0)) return reject(409);
+        await this.verify(r);
+        if (action === 'pilot') next.pilot = r;
+        else next.stable = r;
+      } else if (action !== 'refresh') return reject(400);
+      if (action !== 'refresh') {
+        writePrivateState(this.file, next);
+        this.state = next;
+      }
+      for (const d of targets)
+        if (this.ready.has(key(d)) && (action !== 'pilot' || d.sub === this.owner)) this.deliver(d, 'refresh');
+    } finally {
+      this.changing = false;
+    }
+  }
+}

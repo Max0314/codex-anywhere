@@ -1,6 +1,6 @@
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
-  readFileSync,
+  readFileSync, renameSync, lstatSync,
   writeFileSync,
   mkdirSync,
   openSync,
@@ -16,49 +16,10 @@ import { engineConfigDirectory } from './engine-adapter.js';
 import { tmpdir } from 'node:os';
 import { mkdtempSync,copyFileSync,rmSync } from 'node:fs';
 
-export function verifyRelease(
-  manifest: Buffer,
-  detached: string,
-  publicText: string,
-) {
-  const pub = Buffer.from(publicText.trim().split(/\r?\n/)[1], "base64");
-  const lines = detached.trim().split(/\r?\n/);
-  const signature = Buffer.from(lines[1] || "", "base64");
-  if (
-    pub.length !== 42 ||
-    signature.length !== 74 ||
-    signature.subarray(0, 2).toString() !== "ED" ||
-    !pub.subarray(2, 10).equals(signature.subarray(2, 10)) ||
-    !lines[2]?.startsWith("trusted comment: ")
-  )
-    throw Error("更新签名不匹配");
-  const key = createPublicKey({
-    key: Buffer.concat([
-      Buffer.from("302a300506032b6570032100", "hex"),
-      pub.subarray(10),
-    ]),
-    format: "der",
-    type: "spki",
-  });
-  if (
-    !verify(
-      null,
-      createHash("blake2b512").update(manifest).digest(),
-      key,
-      signature.subarray(10),
-    ) ||
-    !verify(
-      null,
-      Buffer.concat([signature.subarray(10), Buffer.from(lines[2].slice(17))]),
-      key,
-      Buffer.from(lines[3], "base64"),
-    )
-  )
-    throw Error("更新签名无效");
-  return JSON.parse(manifest.toString("utf8"));
-}
+import {verifyRelease} from '../shared/release-signature.js';
+export {verifyRelease};
 
-async function update() {
+export async function readOffer() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
   const installed = JSON.parse(
     readFileSync(join(root, "connector-release.json"), "utf8"),
@@ -78,7 +39,7 @@ async function update() {
     && filename.endsWith(process.platform==='darwin'?'.dmg':process.platform==='linux'?'.tar.gz':'.exe');
   if (
     metadata.platform !== target ||
-    !Number.isSafeInteger(metadata.releaseSeq) || !Number.isSafeInteger(metadata.bytes) || metadata.bytes<=0 ||
+    !validVersion || !Number.isSafeInteger(metadata.releaseSeq) || !Number.isSafeInteger(metadata.bytes) || metadata.bytes<=0 ||
     !Number.isInteger(metadata.protocolMin) || !Number.isInteger(metadata.protocolMax) || !/^[a-f0-9]{64}$/.test(metadata.sha256) ||
     metadata.protocolMin > 5 ||
     metadata.protocolMax < 5 ||
@@ -86,22 +47,70 @@ async function update() {
   )
     throw Error("更新版本不兼容");
   if(metadata.releaseSeq<=installed.releaseSeq || metadata.version===installed.version){
-    console.log("当前已是最新版本");return;
+    return {installed,metadata,token,root,current:true};
   }
-  console.log("可更新至 " + metadata.version);
-  if (!process.argv.includes("--install")) return;
+  return {installed,metadata,token,root,current:false};
+}
+
+export function cachedInstaller(version:string) {
+  return join(process.env.USERPROFILE!, ".codex-anywhere", "updates", "connector-" + version + ".exe");
+}
+
+export async function fetchInstaller({metadata,token}: Awaited<ReturnType<typeof readOffer>>) {
+  if(metadata.bytes>256*1024*1024) throw Error('安装包过大');
   const response = await fetch("https://codex.fribench.cn" + metadata.path, {
+    redirect:'error',
     headers: { authorization: "Bearer " + token },
     signal: AbortSignal.timeout(120000),
   });
   if (!response.ok) throw Error("下载失败，请重试");
-  const bytes = Buffer.from(await response.arrayBuffer());
+  if(!response.body) throw Error('下载失败');
+  const chunks:Uint8Array[]=[];
+  let length=0;
+  for await(const chunk of response.body as unknown as AsyncIterable<Uint8Array>){
+    length+=chunk.byteLength;
+    if(length>metadata.bytes) throw Error('安装包大小错误');
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks);
   if (
     bytes.length !== metadata.bytes ||
     createHash("sha256").update(bytes).digest("hex") !== metadata.sha256
   )
     throw Error("安装包校验失败");
+  return bytes;
+}
+
+export async function stageWindows(offer:Awaited<ReturnType<typeof readOffer>>) {
+  const exe=cachedInstaller(offer.metadata.version);
+  mkdirSync(dirname(exe),{recursive:true});
+  if(!validCache(offer.metadata)) {
+    const bytes=await fetchInstaller(offer);
+    const temp=exe+'.'+process.pid+'.tmp';
+    try {
+      writeFileSync(temp,bytes,{flag:'wx'});
+      renameSync(temp,exe);
+    } finally {rmSync(temp,{force:true});}
+  }
+}
+function validCache(metadata:Awaited<ReturnType<typeof readOffer>>['metadata']){
+  const exe=cachedInstaller(metadata.version);
+  try {
+    const stat=lstatSync(exe);
+    return stat.isFile() && stat.size===metadata.bytes && stat.size<=256*1024*1024 &&
+      createHash("sha256").update(readFileSync(exe)).digest("hex")===metadata.sha256;
+  } catch {return false;}
+}
+
+async function update() {
+  const offer=await readOffer();
+  const {metadata,root,current}=offer;
+  if(current){console.log("当前已是最新版本");return;}
+  console.log("可更新至 " + metadata.version);
+  if (!process.argv.includes("--install")) return;
   if(process.platform!=='win32'){
+    const bytes=await fetchInstaller(offer);
+    const filename=String(metadata.path).split('/').pop()!;
     const temporary=mkdtempSync(join(tmpdir(),'fribench-update-'));
     try {
     const asset=join(temporary,filename),helper=join(temporary,'apply.mjs');
@@ -122,10 +131,11 @@ async function update() {
     "versions",
     metadata.version,
   );
-  const download = join(process.env.USERPROFILE!, ".codex-anywhere", "updates");
-  mkdirSync(download, { recursive: true });
-  const exe = join(download, "connector-" + metadata.version + ".exe");
-  writeFileSync(exe, bytes);
+  const automated=process.argv.includes('--staged');
+  if(!automated) await stageWindows(offer);
+  const exe=cachedInstaller(metadata.version);
+  if(!validCache(metadata)) throw Error('安装包校验失败');
+  if(automated && !(await ownerCommand('authorize-install '+metadata.sha256)).ready) throw Error('更新已推迟');
   const child = spawn(exe, ["/S", "/D=" + destination], {
     windowsHide: true,
     stdio: "ignore",
@@ -137,6 +147,7 @@ async function update() {
   if (code !== 0) throw Error("更新未完成。请在当前任务和文件传输结束后重试。");
   const status = await ownerCommand("status");
   if (status.version !== metadata.version) throw Error("新版尚未启动，请重新检查版本。");
+  rmSync(exe,{force:true});
   console.log("更新已安装");
 }
 export async function exclusiveUpdate() {

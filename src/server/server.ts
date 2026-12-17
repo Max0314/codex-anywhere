@@ -110,6 +110,15 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClients = () => new Map([...clients].filter(([, socket]) => !owner || leases.has(socket) && owner.valid(leases.get(socket)!)));
   const activeConnectors = () => new Map([...connectors].filter(([, socket]) => !owner || leases.has(socket) && !leases.get(socket)!.legacy && owner.valid(leases.get(socket)!)));
+  if(owner?.multiAccount){
+    const connection=(d:import('./account-state.js').AccountDevice)=>{
+      const socket=connectors.get(connectorKey(d.sub,d.routeId!));
+      const lease=socket&&leases.get(socket);
+      if(socket && lease && lease.device.id===d.id && owner.valid(lease) && socket.readyState===WebSocket.OPEN)return socket;
+    };
+    owner.rollout.online=d=>Boolean(connection(d));
+    owner.rollout.deliver=(d,action)=>safeSend(connection(d),{type:'relay.update.command',action,policy:owner.rollout.policy(d)});
+  }
   const sendPresence = () => {
     const active = activeConnectors();
     if (!owner?.multiAccount) {
@@ -207,6 +216,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           if (authenticated) {
             const identity = socketMeta.get(socket)!;
             deviceActivity.connected(socket, identity.role, identity.device.id);
+            if(owner?.multiAccount && identity.role==='connector')owner.rollout.connect(leases.get(socket)!.device);
             sessionTimer = setTimeout(() => socket.close(4005, 'authentication expired'), sessionMaxAgeMs);
             sessionTimer.unref?.();
             sendPresence();
@@ -220,6 +230,12 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           const lease = leases.get(socket)!;
           const data = enginePolicy(String(message.target), lease.device.sub, lease.device.id, lease.revision, owner.bindingKey);
           safeSend(socket, { type: 'relay.engine.policy.result', requestId: message.requestId, data });
+          return;
+        }
+        if(owner?.multiAccount && meta.role==='connector' && ['relay.update.hello','relay.update.status'].includes(message.type)){
+          const device=leases.get(socket)!.device;
+          if(connectors.get(connectorKey(device.sub,meta.deviceId))===socket)
+            owner.rollout.receive(device,message.data,message.type==='relay.update.hello');
           return;
         }
         if (owner && message.type === 'relay.release.grant' && meta.role === 'connector') {
@@ -337,7 +353,10 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         });
       });
       deviceActivity.flush();
-      activityTimer = setInterval(() => deviceActivity.flush(), ACTIVITY_INTERVAL_MS);
+      activityTimer = setInterval(() => {
+        deviceActivity.flush();
+        try {owner?.rollout.flush();} catch {console.error('Cannot save Connector update status');}
+      }, ACTIVITY_INTERVAL_MS);
       activityTimer.unref?.();
       return httpServer.address();
     },
@@ -346,6 +365,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       clearInterval(heartbeat);
       clearInterval(activityTimer);
       deviceActivity.stop();
+      owner?.rollout.flush();
       for (const socket of webSocketServer.clients) socket.close(1001, 'server shutdown');
       await new Promise<void>((resolveClose) => httpServer.close(() => resolveClose()));
     },

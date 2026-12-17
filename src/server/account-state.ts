@@ -24,6 +24,10 @@ export type AccountState = {
 };
 
 export function writeAccountState(file: string, state: AccountState) {
+  writePrivateState(file,state);
+}
+
+export function writePrivateState(file: string, state: unknown) {
   mkdirSync(dirname(file), { recursive: true });
   const temp = file + '.tmp';
   const fd = openSync(temp, 'w', 0o600);

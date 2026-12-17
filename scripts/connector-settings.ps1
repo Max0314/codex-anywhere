@@ -79,7 +79,7 @@ $form.Font = New-Object Drawing.Font('Microsoft YaHei UI',10)
 $form.BackColor = [Drawing.Color]::White
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
-$form.ClientSize = New-Object Drawing.Size(440,245)
+$form.ClientSize = New-Object Drawing.Size(440,340)
 $form.Icon = New-Object Drawing.Icon((Join-Path $appRoot 'connector.ico'))
 $layout = New-Object Windows.Forms.FlowLayoutPanel
 $layout.Dock = 'Fill'
@@ -142,6 +142,21 @@ function Start-WindowCommand($File,$Arguments) {
     $child=[Diagnostics.Process]::Start($info)
     return @{process=$child; output=$child.StandardOutput.ReadToEndAsync(); errors=$child.StandardError.ReadToEndAsync()}
 }
+$updateState = Add-StatusLabel '客户端更新' 9 '#596273'
+$modeMenu = New-Object Windows.Forms.ComboBox
+$modeMenu.DropDownStyle = 'DropDownList'
+$modeMenu.Width = 305
+$modes = @('auto','notify','manual')
+[void]$modeMenu.Items.AddRange(@('自动更新 · 空闲 3 分钟后安装','仅提醒 · 手动安装','手动检查更新'))
+$modeMenu.Enabled = $false
+$layout.Controls.Add($modeMenu)
+$modeMenu.Add_SelectionChangeCommitted({
+    if($view.action -or $modeMenu.SelectedIndex -lt 0){return}
+    $current=(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Fribench/CodexConnector/current.json') -Raw | ConvertFrom-Json).current
+    $view.kind='mode'
+    $view.action=Start-WindowCommand (Join-Path $current 'runtime/node.exe') ('"'+(Join-Path $current 'build/connector/owner-cli.js')+'" update --mode '+$modes[$modeMenu.SelectedIndex])
+    $modeMenu.Enabled=$false
+})
 $settingsFile = $PSCommandPath
 $choose.Add_LinkClicked({
     $toolsMenu.Items.Clear()
@@ -210,6 +225,13 @@ $timer.Add_Tick({
         $view.probe.process.Dispose()
         $view.probe=$null
         $view.online=$state -and $state.connected
+        $modeMenu.Enabled=($null -ne $state.update) -and -not $view.action
+        if($modeMenu.Enabled -and -not $modeMenu.DroppedDown){
+            $modeMenu.SelectedIndex=[Array]::IndexOf($modes,$state.update.mode)
+            $phases=@{idle='等待检查';checking='正在检查';current='已是最新版本';available='可更新';downloading='正在下载';waiting='等待空闲安装';installing='正在安装';paused='发布暂停';deferred='已推迟';failed='更新失败，请检查更新'}
+            $updateState.Text='客户端更新 · '+$phases[$state.update.phase]
+            if($state.update.latest -and $state.update.latest -ne $state.version){$updateState.Text+=' · '+$state.update.latest}
+        }
         $installed=@($state.tools | Where-Object { $_ -and $_.installed })
         $view.tools=@($state.tools | Where-Object { $_ -and ($_.chooseExecutable -or -not $_.installed) })
         $choose.Visible=$view.online -and $view.tools.Count -gt 0

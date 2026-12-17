@@ -763,3 +763,25 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 .workbook-table table { border-collapse: collapse; font-size: .85rem; }
 .workbook-table th, .workbook-table td { padding: .4rem .6rem; border: 1px solid var(--ui-border, #505050); white-space: pre-wrap; min-width: 4ch; }
 .workbook-table th { color: var(--ui-muted, #9c9c9c); }
+.update-tabs,.update-actions,.update-title,.update-notice{display:flex;align-items:center;gap:6px}
+.update-tabs{padding:3px;background:var(--ui-bg);border-radius:12px}
+.update-tabs button,.update-actions button,.update-panel select,.update-panel input,.update-notice button{font:inherit;font-size:13px;min-height:40px;border:1px solid var(--ui-border);border-radius:9px;padding:7px 10px;color:var(--ui-text);background:var(--ui-raised);cursor:pointer}
+.update-tabs button{flex:1;white-space:nowrap;padding-inline:3px;border-color:transparent;color:var(--ui-muted);background:transparent}
+.update-tabs button[aria-pressed=true]{border-color:var(--ui-border);background:var(--ui-raised);color:var(--ui-text)}
+.update-card{padding:16px 0;border-bottom:1px solid var(--ui-border);font-size:14px;overflow-wrap:anywhere}
+.update-card:last-child{border-bottom:0}
+.update-title{justify-content:space-between}
+.update-title span{font-size:12px;white-space:nowrap;color:var(--ui-muted)}
+.update-card p{line-height:1.6}
+.update-card .update-phase{color:var(--ui-text)}
+.update-card details,.update-card select,.update-actions{margin-top:12px}
+.update-card select{width:100%;font-size:16px}
+.update-card summary,.update-card a{cursor:pointer;font-size:13px}
+.update-card a{display:inline-block;padding:10px 0;color:inherit}
+.update-actions{flex-wrap:wrap}
+.update-actions input{min-width:0;width:5em;font-size:16px}
+.update-actions .update-primary{background:#1666cd;color:white;border-color:transparent}
+.update-panel :disabled{opacity:.55}
+.update-notice{position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);left:50%;transform:translateX(-50%);z-index:85;width:max-content;max-width:92vw;background:var(--ui-raised);border:1px solid var(--ui-border);box-shadow:var(--ui-shadow);border-radius:14px;padding:2px}
+.update-notice button{border:0;background:transparent}
+@media(max-width:480px){.owner-device-dialog:has(.update-tabs){padding:16px;min-width:0}.update-actions button{padding:6px 8px}.update-tabs button{font-size:12px}}
