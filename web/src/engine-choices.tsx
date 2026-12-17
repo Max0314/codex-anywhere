@@ -22,28 +22,39 @@ export function EnginePicker({ options, selected, onChange }: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDialogElement>(null);
+  const keyboard = useRef(false);
   const id = useId();
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     if (!open) return;
     const dialog = menu.current;
     if (!dialog) { setOpen(false); return; }
+    const items = dialog.querySelector<HTMLElement>('.engine-picker-items')!;
     const place = () => {
       const rect = trigger.current!.getBoundingClientRect();
       dialog.style.width = rect.width + 'px';
       const below = window.innerHeight - rect.bottom - 14;
       const above = rect.top - 14;
-      const up = below < dialog.scrollHeight + 2 && above > below;
+      // Measure the unconstrained list, never the modal's viewport-sized box.
+      const css = getComputedStyle(dialog);
+      const height = Math.ceil(items.getBoundingClientRect().height +
+        parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) +
+        parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth));
+      const up = below < height && above > below;
       dialog.style.left = rect.left + 'px';
-      dialog.style.maxHeight = Math.max(0, up ? above : below) + 'px';
+      dialog.style.maxHeight = Math.min(height, Math.max(0, up ? above : below)) + 'px';
       dialog.style.top = up ? 'auto' : rect.bottom + 6 + 'px';
       dialog.style.bottom = up ? window.innerHeight - rect.top + 6 + 'px' : 'auto';
     };
     dialog.showModal();
     place();
-    dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+    if (keyboard.current) dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+    else items.focus({ preventScroll: true });
+    const observer = new ResizeObserver(place);
+    observer.observe(items);
     window.addEventListener('resize', place);
     return () => {
+      observer.disconnect();
       window.removeEventListener('resize', place);
       dialog.close();
     };
@@ -54,7 +65,7 @@ export function EnginePicker({ options, selected, onChange }: {
   </div> : null;
   return <div className="engine-picker">
     <button type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog" aria-controls={id}
-      onClick={() => setOpen(true)}>
+      onClick={event => { keyboard.current = event.detail === 0; setOpen(true); }}>
       <span>{t('编程工具', 'Coding tool')}</span>
       <strong>{current ? engineLabel[current.engine] : t('选择工具', 'Choose tool')}</strong>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
@@ -66,16 +77,18 @@ export function EnginePicker({ options, selected, onChange }: {
         const r = event.currentTarget.getBoundingClientRect();
         if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) setOpen(false);
       }}>
-      {options.map(choice => <button key={choice.id} type="button" aria-pressed={choice.id === selected}
-        disabled={!choice.installed} onClick={() => {
-          setOpen(false);
-          onChange(choice.id);
-        }}>
-        <span><strong>{engineLabel[choice.engine]}</strong>
-          <small>{!choice.installed ? t('请在电脑上安装或配置', 'Install or set up on the computer')
-            : !choice.writable ? t('可查看会话', 'Read sessions') : choice.version || t('已就绪', 'Ready')}</small></span>
-        {choice.id === selected && <span className="engine-picker-check" aria-hidden="true">✓</span>}
-      </button>)}
+      <div className="engine-picker-items" tabIndex={-1}>
+        {options.map(choice => <button key={choice.id} type="button" aria-pressed={choice.id === selected}
+          disabled={!choice.installed} onClick={() => {
+            setOpen(false);
+            onChange(choice.id);
+          }}>
+          <span><strong>{engineLabel[choice.engine]}</strong>
+            <small>{!choice.installed ? t('请在电脑上安装或配置', 'Install or set up on the computer')
+              : !choice.writable ? t('可查看会话', 'Read sessions') : choice.version || t('已就绪', 'Ready')}</small></span>
+          {choice.id === selected && <span className="engine-picker-check" aria-hidden="true">✓</span>}
+        </button>)}
+      </div>
     </dialog>
   </div>;
 }

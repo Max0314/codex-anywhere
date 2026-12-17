@@ -2588,7 +2588,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
   return (
     <main className="app-shell" ref={swipeRoot}>
-      <button className={drawerOpen ? 'drawer-backdrop open' : 'drawer-backdrop'} aria-hidden={!drawerOpen} tabIndex={drawerOpen ? 0 : -1} aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />
+      <button data-drawer-toggle className={drawerOpen ? 'drawer-backdrop open' : 'drawer-backdrop'} aria-hidden={!drawerOpen} tabIndex={drawerOpen ? 0 : -1} aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />
       <SessionSidebar
         engineSelector={engines.selector}
         engineSelected={!!engines.selected || nativeEngineDevice}
@@ -2789,7 +2789,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       <section className="conversation">
         <div className="conversation-top">
         <header className="topbar">
-          <button className="icon-button mobile-only" onClick={() => setDrawerOpen(true)} aria-label={t('展开会话列表', 'Expand session list')} title={t('展开会话列表', 'Expand session list')}>
+          <button data-drawer-toggle className="icon-button mobile-only" onClick={() => setDrawerOpen(true)} aria-label={t('展开会话列表', 'Expand session list')} title={t('展开会话列表', 'Expand session list')}>
             <SidebarIcon name="panel-open" />
           </button>
           <div className="conversation-heading">

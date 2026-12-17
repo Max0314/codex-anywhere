@@ -89,7 +89,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           >
             <SidebarIcon name="search" />
           </button></>}
-          <button className="sidebar-tool mobile-only" onClick={onClose} aria-label={t('收起会话列表', 'Collapse session list')} title={t('收起会话列表', 'Collapse session list')}>
+          <button data-drawer-toggle className="sidebar-tool mobile-only" onClick={onClose} aria-label={t('收起会话列表', 'Collapse session list')} title={t('收起会话列表', 'Collapse session list')}>
             <SidebarIcon name="panel-close" />
           </button>
         </div>

@@ -42,7 +42,7 @@ In conversation messages, the local attachment icon and title form one tap targe
 
 ### Mobile conversation controls
 
-Swipe right in a conversation to open the session list and left to close it. The screen edges, editors, code blocks and image previews keep their own gestures. The coding tool menu overlays the list and dismisses on an outside tap. Media previews follow the selected appearance. The browser controls the final toolbar tint.
+Swipe right in a conversation to open the session list and left to close it. The left edge, editors, code blocks and image previews keep their own gestures. The coding tool menu fits its contents, scrolls when space is limited and dismisses on an outside tap. Appearance changes apply while the session list stays open. Media previews follow the selected appearance. The browser controls the final toolbar tint.
 
 Suggested actions insert an editable draft referring to the full previous reply. Review it before sending. When alternatives are detected, the shortcut asks to compare them. Native questions and approvals keep their own controls.
 

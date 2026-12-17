@@ -209,6 +209,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   }
   return (
     <>
+      <div className="owner-theme-inset" aria-hidden="true" />
       {access === "ready" ? (
         <>{checkingVisible && <div className="login-shell owner-account-check" role="status">
           {restoreFailed ? <button type="button" onClick={()=>void check(true)}>连接暂不可用，点击重试</button> : '正在确认登录状态…'}

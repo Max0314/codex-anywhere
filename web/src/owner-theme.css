@@ -423,10 +423,10 @@ html[data-theme="light"] {
   color-scheme: light;
 }
 html[data-theme] body { background: var(--ui-bg); }
-/* Keep the top inset opaque even while the drawer and its blurred backdrop are visible. */
+/* Keep a solid top edge outside the fixed drawer and its overlay. */
 @media (max-width:760px), (display-mode:standalone) {
-  html[data-theme] body::before {
-    content:""; position:fixed; inset:0 0 auto; height:max(1px, env(safe-area-inset-top));
+  .owner-theme-inset {
+    position:fixed; inset:0 0 auto; height:max(4px, env(safe-area-inset-top, 0px));
     background:var(--ui-bg); pointer-events:none; z-index:100;
   }
 }
@@ -552,7 +552,7 @@ html[data-theme] .custom-select-menu { color: var(--ui-text); background: var(--
 html[data-theme] .new-session-overlay,
 html[data-theme] .pairing-dialog-backdrop,
 html[data-theme] .run-details-backdrop,
-html[data-theme] .drawer-backdrop { background: var(--ui-overlay); backdrop-filter: blur(3px); }
+html[data-theme] .drawer-backdrop { background: var(--ui-overlay); top: env(safe-area-inset-top, 0px); }
 html[data-theme] .custom-select-trigger,
 html[data-theme] .permission-mode-option-icon { color: var(--ui-secondary); border-color: var(--ui-border); background: var(--ui-panel); }
 html[data-theme] .custom-select-option.active,

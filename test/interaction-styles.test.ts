@@ -50,3 +50,17 @@ test('touch scrolling and pointer drags do not change the hovered menu option', 
   assert.match(source, /onPointerMove=\{\(event\) => \{ if \(isHoverPointer\(event\)\)/);
   assert.match(source, /event.key === 'ArrowDown'/);
 });
+
+test('mobile lists reserve horizontal gestures and keep theme changes visible under the drawer', async () => {
+  assert.match(css, /\.message-list,\s*\.session-list,[^{]+\{[^}]*touch-action: pan-y pinch-zoom/);
+  const owner = await readFile('web/src/owner-theme.css', 'utf8');
+  assert.match(owner, /\.owner-theme-inset\s*\{[^}]*background:\s*var\(--ui-bg\)/);
+  assert.doesNotMatch(owner, /\.drawer-backdrop\s*\{[^}]*backdrop-filter/);
+});
+
+test('the engine menu uses non-stretching rows and scrolls instead of shrinking the choices', async () => {
+  const menu = await readFile('web/src/engine-workspace.css', 'utf8');
+  assert.match(menu, /dialog\.engine-picker-options\s*\{[^}]*overflow:\s*auto/);
+  assert.match(menu, /\.engine-picker-items\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(menu, /\.engine-picker-options button\s*\{[^}]*flex:\s*none;[^}]*min-height:\s*50px/);
+});

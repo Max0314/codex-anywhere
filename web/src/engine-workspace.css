@@ -12,9 +12,11 @@ dialog.engine-picker-options {
   background:var(--ui-raised, Canvas); color:var(--ui-text, CanvasText); box-shadow:var(--ui-shadow);
   overflow:auto; overscroll-behavior:contain; font-size:14px;
 }
-.engine-picker-options[open] { display:grid; gap:3px; }
+.engine-picker-options[open] { display:block; height:max-content; min-height:0; outline:none; }
+.engine-picker-items { outline:none; display:flex; flex-direction:column; gap:3px; }
+.engine-picker-options button:focus-visible { outline-offset:-3px; }
 .engine-picker-options::backdrop { background:transparent; }
-.engine-picker-options button { overflow-wrap:anywhere; display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 5px 9px; border: 0; border-radius: 8px; text-align: start; color: inherit; background: transparent; cursor: pointer; }
+.engine-picker-options button { flex:none; overflow-wrap:anywhere; display: flex; justify-content: space-between; align-items: center; min-height: 50px; padding: 5px 9px; border: 0; border-radius: 8px; text-align: start; color: inherit; background: transparent; cursor: pointer; }
 .engine-picker-options button[aria-pressed="true"] { background: var(--ui-panel, Canvas); }
 .engine-picker-options button:disabled { opacity: .6; cursor: default; }
 .engine-picker-options small { display: block; margin-top: 3px; color: var(--ui-muted, #888); font-size: 11px; }
