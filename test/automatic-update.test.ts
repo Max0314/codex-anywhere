@@ -1,16 +1,39 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash, generateKeyPairSync, sign, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
 import { AutomaticUpdate } from '../src/connector/automatic-update.js';
 import { WindowsRollout } from '../src/server/windows-rollout.js';
 import type { UpdateMode, UpdateReport } from '../src/shared/update-policy.js';
-import { cachedInstaller } from '../src/connector/owner-update.js';
+import { cachedInstaller, removeVerifiedInstaller } from '../src/connector/owner-update.js';
 
 const policy = { paused: false, minimum: 0, channel: 'stable' } as const;
+test('remove only the verified installer and check the result on Unicode user paths', () => {
+  const dir = mkdtempSync(join(tmpdir(), '用户 目录-'));
+  const previous = process.env.USERPROFILE;
+  try {
+    process.env.USERPROFILE = dir;
+    mkdirSync(join(dir, '.codex-anywhere', 'updates'), { recursive:true });
+    const metadata = {version:'1.2',bytes:3,sha256:createHash('sha256').update('abc').digest('hex')};
+    const path = cachedInstaller('1.2');
+    writeFileSync(path,'xyz');
+    writeFileSync(cachedInstaller('1.1'),'abc');
+    assert.equal(removeVerifiedInstaller(metadata),false);
+    assert.ok(existsSync(path));
+    writeFileSync(path,'abc');
+    assert.equal(removeVerifiedInstaller(metadata),true);
+    assert.equal(existsSync(path),false);
+    assert.ok(existsSync(cachedInstaller('1.1')));
+    assert.equal(removeVerifiedInstaller(metadata),true);
+  } finally {
+    if(previous===undefined)delete process.env.USERPROFILE;
+    else process.env.USERPROFILE=previous;
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
 function fixture(mode: UpdateMode = 'auto', attempted = 0) {
   let rejectLaunch: () => void = () => {};
   const state = {

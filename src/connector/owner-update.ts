@@ -105,6 +105,16 @@ function validCache(metadata:Awaited<ReturnType<typeof readOffer>>['metadata']){
   } catch {return false;}
 }
 
+// Windows may keep the installer mapped briefly. Only unlink this exact
+// package after verification and check that the directory entry disappeared.
+export function removeVerifiedInstaller(metadata:Awaited<ReturnType<typeof readOffer>>['metadata']){
+  const file=cachedInstaller(metadata.version);
+  if(!existsSync(file))return true;
+  if(!validCache(metadata))return false;
+  try { unlinkSync(file); } catch { /* check again below */ }
+  return !existsSync(file);
+}
+
 async function update() {
   const offer=await readOffer();
   const {metadata,root,current}=offer;
@@ -152,7 +162,7 @@ async function update() {
   if (status.version !== metadata.version) throw Error("新版尚未启动，请重新检查版本。");
   // A scanner may still be releasing the executable. Cleanup must not
   // turn a confirmed installation into a failed update.
-  try { rmSync(exe,{force:true}); } catch { /* the running version retries */ }
+  if(!removeVerifiedInstaller(metadata))console.warn('安装完成，缓存将在稍后清理。');
   console.log("更新已安装");
 }
 
@@ -163,11 +173,14 @@ export function cleanupInstalled(offer:Awaited<ReturnType<typeof readOffer>>){
   const file=cachedInstaller(metadata.version);
   if(!existsSync(file))return;
   // The previous updater can still be waiting for the supervisor's health check.
-  setTimeout(()=>{
-    try {
-      if(!existsSync(join(dirname(file),'update.lock')) && validCache(metadata))rmSync(file,{force:true});
-    } catch { /* leave locked or unexpected files alone */ }
-  },60000).unref();
+  let retries=3;
+  const attempt=()=>{
+    if(!existsSync(file))return;
+    if(!existsSync(join(dirname(file),'update.lock')) && removeVerifiedInstaller(metadata))return;
+    if(retries-->0)setTimeout(attempt,30000).unref();
+    else console.warn('安装包缓存未清理，文件已变更或被占用。');
+  };
+  setTimeout(attempt,15000).unref();
 }
 export async function exclusiveUpdate() {
   const directory = process.platform==='win32' ? join(process.env.USERPROFILE!,'.codex-anywhere','updates') : join(engineConfigDirectory(),'updates');

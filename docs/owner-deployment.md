@@ -40,6 +40,8 @@ Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` 
 
 ## Windows Connector updates
 
+Windows 0.5.0-fribench.13 checks that unlinking the verified installer actually removed the file. The running client retries after installation with a bounded delay and leaves changed packages and other versions alone.
+
 From 0.5.0-fribench.12, replacing the Windows stable manifest also notifies connected devices on the registry timer. Deferring a notification survives a manual check. Pausing publication blocks fresh downloads and the final preparation of a queued automatic install. An installation that has already stopped the previous runtime must finish. After a successful upgrade the running client retries removal of its matching installer only when the signed metadata, version, source, size and hash agree and the update lock is free.
 
 The attachment picker keeps selected references visible across sources, with per-file removal and a retry action for failed pages. Thumbnails reuse existing previews. Saving a streamed video or audio file releases the stream before opening the single download slot. The player restores its position from the downloaded file. Browsers can require a tap to resume playback.
