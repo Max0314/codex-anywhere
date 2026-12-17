@@ -8,9 +8,11 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { AutomaticUpdate } from '../src/connector/automatic-update.js';
 import { WindowsRollout } from '../src/server/windows-rollout.js';
 import type { UpdateMode, UpdateReport } from '../src/shared/update-policy.js';
+import { cachedInstaller } from '../src/connector/owner-update.js';
 
 const policy = { paused: false, minimum: 0, channel: 'stable' } as const;
 function fixture(mode: UpdateMode = 'auto', attempted = 0) {
+  let rejectLaunch: () => void = () => {};
   const state = {
     now: 1,
     busy: false,
@@ -51,12 +53,79 @@ function fixture(mode: UpdateMode = 'auto', attempted = 0) {
       },
       launch: () => {
         state.launches++;
-        return new Promise<void>(() => {});
+        return new Promise<void>((_, reject) => {
+          rejectLaunch = () => reject(Error('cancelled'));
+        });
       },
     },
   );
-  return { u, state, history };
+  return { u, state, history, cancel: () => rejectLaunch() };
 }
+test('notification snooze survives manual checks and later reconnects', async () => {
+  const { u, state } = fixture('notify');
+  u.command(policy, 'later');
+  u.command(policy, 'check');
+  await flush();
+  assert.equal(u.report.phase, 'deferred');
+  u.offline();
+  u.command(policy, 'refresh');
+  await flush();
+  assert.equal(u.report.phase, 'deferred');
+  state.now += 86400000;
+  await u.tick();
+  assert.equal(u.report.phase, 'available');
+  assert.equal(state.staged, 0);
+});
+test('release pause revokes an in-flight installation without poisoning its retry', async () => {
+  const { u, state, cancel } = fixture();
+  u.command(policy, 'install');
+  await flush();
+  assert.equal(u.authorize('verified'), true);
+  u.command({ ...policy, paused: true }, 'refresh');
+  assert.equal(u.mayPrepare(), false);
+  cancel();
+  await flush();
+  assert.equal(u.report.phase, 'paused');
+  assert.equal(state.attempted, 0);
+  u.command(policy, 'refresh');
+  await flush();
+  assert.equal(u.report.phase, 'waiting');
+  assert.throws(() => cachedInstaller('1/../../unexpected'), /不兼容/);
+});
+test('a stable manifest replacement notifies a connected device exactly once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rollout-push-'));
+  const pc = {
+    id: 'a',
+    role: 'connector' as const,
+    label: 'test',
+    publicKey: 'key',
+    revision: 1,
+    sub: 'member',
+    revoked: false,
+  };
+  try {
+    const rollout = new WindowsRollout(dir, 'owner', () => [pc], dir);
+    let count = 0;
+    rollout.online = () => true;
+    rollout.deliver = () => {
+      count++;
+      return true;
+    };
+    const file = join(dir, 'stable.json');
+    writeFileSync(file, JSON.stringify({ version: '1.0', releaseSeq: 10 }));
+    rollout.receive(pc, { version: '1.0', seq: 10, phase: 'idle', mode: 'auto' }, true);
+    rollout.flush();
+    assert.equal(count, 1);
+    writeFileSync(file, JSON.stringify({ version: '1.1', releaseSeq: 11 }));
+    rollout.flush();
+    rollout.flush();
+    assert.equal(count, 2);
+    await rollout.action('owner', { action: 'pause' });
+    await assert.rejects(rollout.action('member', { action: 'install', id: 'a' }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 test('idle window restarts during transfers and checks again before authorizing the installer', async () => {
   const { u, state } = fixture();
   u.command(policy, 'refresh');

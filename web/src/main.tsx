@@ -6,6 +6,7 @@ import { takePairingInput } from './pairing-input';
 import './styles.scss';
 import './owner-theme.css';
 import './mobile-workspace.css';
+import './attachment-surfaces.css';
 
 void removeObsoleteWorkers().catch(() => undefined);
 

@@ -4,6 +4,7 @@ import type { AttachmentProgress } from './file-upload';
 import { ImageUploadProgress } from './image-upload-progress';
 import { formatBytes, isUploadImage } from './image-utils';
 import { t } from './i18n';
+import { MediaIcon } from './media-icon';
 
 function AttachmentIcon({ file }: { file: File }) {
   const [url, setUrl] = useState('');
@@ -16,7 +17,8 @@ function AttachmentIcon({ file }: { file: File }) {
   return url ? <img src={url} alt="" /> : <span className="attachment-file-icon" aria-hidden="true">▤</span>;
 }
 
-export function AttachmentTray({ items, error, remove, disabled, progress, onPause }: {
+export function AttachmentTray({ items, error, remove, disabled, progress, onPause, urls }: {
+  urls?:Record<string,string>;
   items: DraftAttachment[]; error: string; remove: (id: string) => void;
   disabled?: boolean; progress?: AttachmentProgress | null; onPause?: () => void;
 }) {
@@ -26,7 +28,8 @@ export function AttachmentTray({ items, error, remove, disabled, progress, onPau
     {items.length > 0 && <>
       <small>{t('附件', 'Attachments')} {items.length}/{MAX_ATTACHMENTS}</small>
       <ul>{items.map(({ id, file, reference }) => <li key={id} className="image-preview">
-        {reference ? <span className="attachment-file-icon" aria-hidden="true">↗</span> : <AttachmentIcon file={file} />}
+        {reference ? urls?.[file.path] ? <img alt="" src={urls[file.path]}/> :
+          <span className="attachment-file-icon" aria-hidden="true"><MediaIcon kind="cite"/></span> : <AttachmentIcon file={file} />}
         <div className="image-preview-details"><strong title={reference ? file.path : file.name}>{file.name}</strong><small>{reference ? t('电脑原文件', 'Reference') : formatBytes(file.size)}</small></div>
         <button type="button" disabled={disabled} onClick={() => remove(id)}
           aria-label={t(`移除 ${file.name}`, `Remove ${file.name}`)}>×</button>

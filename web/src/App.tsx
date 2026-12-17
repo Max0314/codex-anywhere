@@ -2679,7 +2679,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   onChange={async (mode) => { setNewSessionPermissionMode(mode); setNewSessionError(''); }}
                 />
               </div>
-              <AttachmentTray items={newAttachments} remove={removeNewAttachment} error={newAttachmentError} />
+              <AttachmentTray items={newAttachments} urls={attachmentUrls} remove={removeNewAttachment} error={newAttachmentError} />
               <button className="new-session-attach" type="button" disabled={newAttachments.length >= MAX_ATTACHMENTS} onClick={() => setPicker('new')}>
                 <span aria-hidden="true">＋</span>{t('添加附件', 'Add attachment')}
               </button>
@@ -2950,7 +2950,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           {expanded && <div className="editor-heading"><button type="button" onClick={()=>setExpanded(false)}>{t('收起','Collapse')}</button>
             <span>{prompt.length.toLocaleString()} {t('字','characters')}</span>
             <button type="button" onClick={()=>setExpanded(false)}>{t('完成','Done')}</button></div>}
-          <AttachmentTray items={attachments} remove={discardAttachment} error={attachmentError}
+          <AttachmentTray items={attachments} urls={attachmentUrls} remove={discardAttachment} error={attachmentError}
             disabled={uploading || running} progress={uploading && uploadProgress
               ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}
             onPause={uploading ? pauseUpload : undefined} />

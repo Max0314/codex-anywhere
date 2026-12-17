@@ -1,0 +1,110 @@
+.media-icon { width:20px; height:20px; flex:none; vertical-align:middle }
+.file-picker[open] { --wash:color-mix(in srgb,var(--ui-text) 6%,transparent); --accent:#2189ed;
+  background:var(--ui-raised); box-shadow:var(--ui-shadow); padding:14px 18px max(14px,env(safe-area-inset-bottom)); gap:12px; overscroll-behavior:contain }
+.file-picker header { display:grid; grid-template-columns:1fr auto 1fr }
+.file-picker header strong { font-size:16px; font-weight:600 }
+.file-picker header button { background:var(--wash); border:0; width:40px; border-radius:24px; padding:0; justify-self:start }
+.file-picker header .primary { width:auto; padding:0 15px; font-weight:600; font-size:14px; justify-self:end; background:var(--ui-action); color:var(--ui-on-action) }
+.file-picker header .primary:disabled { opacity:1; color:var(--ui-muted); background:var(--wash) }
+.file-picker .upload-sources {gap:9px}
+.file-picker .upload-sources label { display:flex; flex-direction:column; gap:6px; align-items:center; justify-content:center; min-width:0; min-height:72px; background:var(--wash); border:0; border-radius:16px; font:inherit; font-size:13px; line-height:1.4 }
+.file-picker .upload-sources svg {width:23px;height:23px}
+.file-picker .picker-source {gap:8px}
+.picker-location,.picker-search {display:flex; gap:9px; align-items:center; padding:0 11px; border-radius:13px; color:var(--ui-muted)}
+.picker-search { background:var(--wash) }
+.file-picker .picker-source :is(input,select){min-width:0;width:100%;border:0;background:transparent;padding:0;border-radius:4px}
+.picker-location:focus-within,.picker-search:focus-within {outline:2px solid var(--accent)}
+.file-picker .picker-source :is(input,select):focus {outline:none}
+.file-picker .picker-location select {font-weight:550;appearance:none;-webkit-appearance:none}
+.picker-location::after {content:"";width:7px;height:7px;margin-right:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);pointer-events:none}
+.picker-location option { color:var(--ui-text); background:var(--ui-raised)}
+.file-picker .picker-source > button {font-size:13px;text-align:start;background:none;min-width:0}
+.file-picker .picker-source nav {display:flex; gap:5px; overflow:auto; scrollbar-width:none}
+.file-picker .picker-source nav button {flex:none;min-height:38px;padding:0 14px;border:0;background:transparent;color:var(--ui-muted);font-size:14px;border-radius:22px}
+.file-picker .picker-source nav button[aria-pressed=true]{color:var(--ui-text);background:var(--wash);font-weight:600}
+.file-picker .picker-files button {padding:9px 8px;gap:11px;min-height:56px;font-size:14px;font-weight:500;color:var(--ui-text)}
+.file-picker .picker-files button[aria-pressed=true]{color:var(--ui-text);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.file-picker .picker-files button[aria-pressed=true]:disabled{opacity:.68;background:none}
+.picker-files b{display:grid;place-items:center;background:var(--wash);color:var(--ui-muted)}
+.picker-files b[data-kind=image] {color:#269572;background:#28b6861c}
+.picker-files b[data-kind=video],.picker-files b[data-kind=audio] {color:#9974e5;background:#9875f51a}
+.picker-files b[data-kind=file] {color:var(--accent);background:#308bee16}
+.picker-files span {min-width:0}
+.picker-files small {font-size:12px;color:var(--ui-muted);opacity:1;unicode-bidi:plaintext;direction:ltr;font-weight:400}
+.picker-files i {width:21px;height:21px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--ui-muted) 60%,transparent);display:grid;place-items:center;flex:none}
+.picker-files [aria-pressed=true] i {background:var(--accent);color:white;border:0}
+.picker-files i svg {width:16px;height:16px;stroke-width:2.6}
+.picker-files p {text-align:center;font-size:13px;color:var(--ui-muted)}
+.file-picker .picker-files button:not([aria-pressed]):not(:has(b)){justify-content:center;color:var(--ui-muted);min-height:44px}
+.picked-files {display:flex;gap:6px;overflow-x:auto;flex:none;scrollbar-width:none}
+.file-picker .picked-files button {display:flex;align-items:center;gap:6px;max-width:65%;flex:none;background:var(--wash);border:0;padding:6px 9px;font-size:13px}
+.picked-files span {overflow:hidden;text-overflow:ellipsis}
+.picked-files img {width:28px;height:28px;object-fit:cover;border-radius:6px}
+.picked-files svg {width:16px;height:16px}
+.file-picker > small {display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:0 4px}
+.attachment-tray .image-preview {background:var(--ui-panel);border-color:var(--ui-border);border-radius:14px}
+.attachment-tray .image-preview button {width:36px;height:36px;border-radius:50%;background:transparent}
+.attachment-tray .attachment-file-icon {background:#308bee16;color:#288ae8}
+
+dialog.image-viewer,dialog.attachment-viewer.media-viewer {background:#101010; color:#fafafa; color-scheme:dark; --ui-muted:#b4b4b4; --ui-panel:#242424; --ui-text:#fafafa; --ui-border:#ffffff24; padding:0}
+dialog.image-viewer .image-viewer-header,dialog.media-viewer>header {
+  background:transparent;border:0; display:flex; flex-wrap:nowrap; align-items:center;
+  padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));gap:10px;flex:none
+}
+.image-viewer .image-viewer-header>div,.media-viewer .attachment-viewer-title {flex:1;gap:4px;min-width:0}
+.image-viewer-header strong,.media-viewer .attachment-viewer-title strong {font-size:14px;line-height:1.35;font-weight:550}
+.image-viewer .image-viewer-header small,.media-viewer .attachment-viewer-title small {font-size:12px;color:#b0b0b0}
+.media-viewer .markdown-lightbox-actions {flex:none;overflow:visible;gap:7px}
+dialog.image-viewer .image-viewer-header button,dialog.attachment-viewer .markdown-lightbox-actions :is(button,a) {border-radius:24px;border:0;height:44px;min-height:44px;font-size:14px;gap:6px}
+dialog.image-viewer .image-viewer-header button,dialog.media-viewer .markdown-lightbox-actions :is(button,a),.image-viewer button.image-viewer-zoom,.image-viewer button.image-viewer-arrow {
+ background:#ffffff18;color:#f7f7f7;border:0;backdrop-filter:blur(14px)
+}
+dialog.image-viewer .image-viewer-header .cite-image,dialog.media-viewer .markdown-lightbox-actions .cite-media {padding:0 14px;background:#f2f2f2;color:#161616;font-weight:550}
+dialog.attachment-viewer .markdown-lightbox-actions button.save-media {width:44px;padding:0}
+dialog.attachment-viewer .markdown-lightbox-actions button.save-media span {display:none}
+dialog.attachment-viewer .markdown-lightbox-actions .save-media.ready {color:#459dfb;min-width:44px;padding:0 12px}
+dialog.attachment-viewer .markdown-lightbox-actions svg {width:19px;height:19px}
+.image-viewer .image-viewer-footer,.image-viewer .image-viewer-thumbs {background:transparent;border:0}
+.image-viewer .image-viewer-thumbs button {border:2px solid transparent;background:transparent;border-radius:11px;opacity:.66}
+.image-viewer .image-viewer-thumbs button[aria-current=true] {border-color:white;opacity:1}
+.image-viewer .image-viewer-actions {gap:10px}
+.image-viewer .image-viewer-actions button {border-radius:28px;padding:0 18px;height:44px;background:#ffffff18;color:#fafafa;border:0;font-weight:500}
+.image-viewer .image-viewer-actions button[aria-expanded=true] {background:#fafafa;color:#171717}
+.image-viewer .image-viewer-note {color:#aaa;margin-bottom:10px}
+.image-viewer .image-viewer-footer {overflow:auto;max-height:50dvh}
+.image-viewer button.image-viewer-arrow,.image-viewer button.image-viewer-zoom {background:#2229;box-shadow:0 0 0 1px #fff2 inset}
+dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe-area-inset-bottom)) env(safe-area-inset-left);display:flex;flex-direction:column;overscroll-behavior:contain}
+.media-viewer .media-stage {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;justify-items:center;gap:12px}
+.media-viewer .media-stage:has(audio) {display:flex;min-height:min-content;padding:0 16px}
+.media-viewer .media-stage:not(:has(video,img,audio)){display:flex;padding:0 20px;color:#bbb}
+.media-viewer .media-stage :is(img,video){max-height:100%;min-height:0;object-fit:contain}
+.media-viewer .media-stage video {height:100%;width:min(100%,1200px);background:#080808}
+.media-viewer .media-rate {display:flex;align-items:center;gap:10px;border-radius:30px;background:#ffffff14;color:#ccc;font-size:13px;padding:0 12px 0 18px}
+.media-viewer .media-rate select {border:0;background:none;color:white;min-height:44px;padding:0 4px}
+.media-rate option {background:#212121}
+.media-viewer .attachment-viewer-status {background:#1b1b1b;flex:none}
+.media-loading,.media-audio-title {display:grid;justify-items:center;gap:16px;max-width:100%;font-size:14px;overflow-wrap:anywhere}
+.media-loading svg,.media-audio-title svg {width:56px;height:56px;color:#aaa}
+@media(max-width:650px){
+ .file-picker[open]{padding-inline:12px;gap:9px}
+ .image-viewer .image-viewer-thumbs {justify-content:safe center}
+ dialog.media-viewer .markdown-lightbox-actions {gap:5px}
+ dialog.media-viewer>header {padding-inline:10px;gap:6px}
+ dialog.attachment-viewer .markdown-lightbox-actions .save-media.ready svg {display:none}
+ dialog.media-viewer .markdown-lightbox-actions .cite-media {padding-inline:11px}
+}
+@media(max-width:360px) {
+ dialog.attachment-viewer .markdown-lightbox-actions .cite-media svg {display:none}
+ dialog.attachment-viewer .markdown-lightbox-actions .save-media.ready svg {display:block}
+ dialog.attachment-viewer .markdown-lightbox-actions .save-media.ready span {display:none}
+ .file-picker .picker-source nav button{padding-inline:10px}
+}
+@media(max-height:480px){
+ .file-picker[open]{gap:6px}
+ .file-picker .upload-sources label{flex-direction:row;min-height:44px}
+ .image-viewer .image-viewer-note:empty,.image-viewer .image-viewer-thumbs {display:none}
+ .image-viewer .image-viewer-layout.multi{grid-template:"image" minmax(0,1fr) "actions" auto / minmax(0,1fr)}
+ .media-viewer .media-stage:has(video){display:flex;position:relative;gap:0}
+ .media-viewer .media-stage video{max-height:100%}
+ .media-viewer .media-rate:has(select){flex:none}
+}

@@ -809,7 +809,7 @@ export class OwnerAccess {
         const directory = process.env.RELEASE_DIRECTORY || "";
         const release = this.rollout.stable();
         const offered = this.rollout.offer(session.sub);
-        if (grant && this.rollout.paused && (path===release?.path || path===offered?.path)) fail(409,"release_paused");
+        if (this.rollout.paused && (path===release?.path || path===offered?.path)) fail(409,"release_paused");
         if (path !== release?.path && path!==offered?.path && !availableReleases(directory,session.sub,grant?.keyId).some(row=>row.path===path)) fail(404, "release_missing");
         response.writeHead(200, {
           "X-Accel-Redirect":

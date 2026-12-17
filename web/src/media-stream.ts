@@ -75,13 +75,14 @@ export async function openStream(path: string, type: string, request: BridgeRequ
     port.postMessage({ type, size });
   };
   navigator.serviceWorker.addEventListener('message', receive);
+  let drained: Promise<unknown> | undefined;
   signal.addEventListener(
     'abort',
     () => {
       navigator.serviceWorker.removeEventListener('message', receive);
-      void tail.finally(close);
+      drained = tail.then(close, close);
     },
     { once: true },
   );
-  return { url, size };
+  return { url, size, drained: () => drained };
 }

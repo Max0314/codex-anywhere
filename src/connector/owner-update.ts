@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync,copyFileSync,rmSync } from 'node:fs';
 
 import {verifyRelease} from '../shared/release-signature.js';
+import { releaseVersion } from '../shared/update-policy.js';
 export {verifyRelease};
 
 export async function readOffer() {
@@ -33,7 +34,7 @@ export async function readOffer() {
   const target=process.platform+'-'+process.arch;
   const portable=process.platform!=='win32' || !!installed.channel;
   const filename=String(metadata.path || '').split('/').pop() || '';
-  const validVersion=typeof metadata.version==='string' && /^\d[0-9a-z.-]*$/i.test(metadata.version);
+  const validVersion=releaseVersion(metadata.version);
   const targetPath=validVersion && /^[a-z0-9][\w.-]*$/i.test(filename)
     && metadata.path==='/downloads/'+target+'/'+metadata.version+'/'+filename
     && filename.endsWith(process.platform==='darwin'?'.dmg':process.platform==='linux'?'.tar.gz':'.exe');
@@ -43,7 +44,8 @@ export async function readOffer() {
     !Number.isInteger(metadata.protocolMin) || !Number.isInteger(metadata.protocolMax) || !/^[a-f0-9]{64}$/.test(metadata.sha256) ||
     metadata.protocolMin > 5 ||
     metadata.protocolMax < 5 ||
-    !(portable ? targetPath && metadata.channel===installed.channel : /^\/downloads\/[\w.-]+\/[\w.-]+\.exe$/.test(metadata.path))
+    !(portable ? targetPath && metadata.channel===installed.channel :
+      metadata.path==='/downloads/'+metadata.version+'/'+filename && /^[\w.-]+\.exe$/i.test(filename))
   )
     throw Error("更新版本不兼容");
   if(metadata.releaseSeq<=installed.releaseSeq || metadata.version===installed.version){
@@ -53,6 +55,7 @@ export async function readOffer() {
 }
 
 export function cachedInstaller(version:string) {
+  if(!releaseVersion(version))throw Error('更新版本不兼容');
   return join(process.env.USERPROFILE!, ".codex-anywhere", "updates", "connector-" + version + ".exe");
 }
 
@@ -147,8 +150,24 @@ async function update() {
   if (code !== 0) throw Error("更新未完成。请在当前任务和文件传输结束后重试。");
   const status = await ownerCommand("status");
   if (status.version !== metadata.version) throw Error("新版尚未启动，请重新检查版本。");
-  rmSync(exe,{force:true});
+  // A scanner may still be releasing the executable. Cleanup must not
+  // turn a confirmed installation into a failed update.
+  try { rmSync(exe,{force:true}); } catch { /* the running version retries */ }
   console.log("更新已安装");
+}
+
+export function cleanupInstalled(offer:Awaited<ReturnType<typeof readOffer>>){
+  const {installed,metadata}=offer;
+  if(!offer.current || process.platform!=='win32'||installed.version!==metadata.version||
+    installed.releaseSeq!==metadata.releaseSeq||installed.sourceSha!==metadata.sourceSha)return;
+  const file=cachedInstaller(metadata.version);
+  if(!existsSync(file))return;
+  // The previous updater can still be waiting for the supervisor's health check.
+  setTimeout(()=>{
+    try {
+      if(!existsSync(join(dirname(file),'update.lock')) && validCache(metadata))rmSync(file,{force:true});
+    } catch { /* leave locked or unexpected files alone */ }
+  },60000).unref();
 }
 export async function exclusiveUpdate() {
   const directory = process.platform==='win32' ? join(process.env.USERPROFILE!,'.codex-anywhere','updates') : join(engineConfigDirectory(),'updates');

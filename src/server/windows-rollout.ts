@@ -43,6 +43,7 @@ export class WindowsRollout {
   private ready = new Set<string>();
   private connectedAt = new Map<string, number>();
   private changed = false;
+  private baseline?: number;
   online: (device: AccountDevice) => boolean = () => false;
   deliver: (device: AccountDevice, action: UpdateCommand) => boolean = () => false;
   constructor(
@@ -109,9 +110,22 @@ export class WindowsRollout {
     this.ready.add(id);
     this.state.devices[id] = { ...report, seen: Date.now() };
     this.changed = true;
-    if (hello) this.deliver(device, 'refresh');
+    if (hello) {
+      this.deliver(device, 'refresh');
+      this.baseline ??= this.stable()?.releaseSeq ?? 0;
+    }
   }
   flush() {
+    // Ops may replace stable.json after the new Bridge has accepted connections.
+    // Poll on the existing registry timer instead of creating a watcher per device.
+    if (this.ready.size) {
+      const seq = this.stable()?.releaseSeq;
+      if (seq && seq !== this.baseline) {
+        this.baseline = seq;
+        for (const d of this.devices())
+          if (d.role === 'connector' && this.ready.has(key(d)) && this.online(d)) this.deliver(d, 'refresh');
+      }
+    }
     if (!this.changed) return;
     const active = new Set(this.devices().map(key));
     for (const id of Object.keys(this.state.devices)) if (!active.has(id)) delete this.state.devices[id];
@@ -175,6 +189,8 @@ export class WindowsRollout {
       !Number.isSafeInteger(m.bytes) ||
       m.bytes <= 0 ||
       m.bytes > 256 * 1024 * 1024 ||
+      !Number.isSafeInteger(m.protocolMin) ||
+      !Number.isSafeInteger(m.protocolMax) ||
       !(m.protocolMin <= 5 && m.protocolMax >= 5) ||
       Object.keys(m).some((k) => m[k] !== candidate[k as keyof Release])
     )
@@ -192,6 +208,7 @@ export class WindowsRollout {
     if (['check', 'install', 'later', ...updateModes].includes(action)) {
       const d = targets.find((item) => item.id === id && item.sub === sub);
       if (!d) return reject(403);
+      if (this.state.paused && (action === 'install' || action === 'check')) reject(409);
       if (!this.ready.has(key(d)) || !this.deliver(d, action as UpdateCommand)) reject(409);
       return;
     }
@@ -209,12 +226,14 @@ export class WindowsRollout {
         const current = action === 'pilot' ? this.offer(this.owner) : this.stable();
         if (!r || r.releaseSeq !== seq || r.releaseSeq <= (current?.releaseSeq || 0)) return reject(409);
         await this.verify(r);
+        if (r.releaseSeq <= (this.stable()?.releaseSeq || 0)) return reject(409);
         if (action === 'pilot') next.pilot = r;
         else next.stable = r;
       } else if (action !== 'refresh') return reject(400);
       if (action !== 'refresh') {
         writePrivateState(this.file, next);
         this.state = next;
+        if (action === 'promote') this.baseline = next.stable?.releaseSeq;
       }
       for (const d of targets)
         if (this.ready.has(key(d)) && (action !== 'pilot' || d.sub === this.owner)) this.deliver(d, 'refresh');

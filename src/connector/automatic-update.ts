@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readOffer, stageWindows } from './owner-update.js';
+import { cleanupInstalled, readOffer, stageWindows } from './owner-update.js';
 import {
   updateModes,
   type UpdateCommand,
@@ -38,6 +38,7 @@ export class AutomaticUpdate {
   private failures = 0;
   private forced = false;
   private installing = false;
+  private interrupted = false;
   private authorized = false;
   constructor(
     version: string,
@@ -68,6 +69,7 @@ export class AutomaticUpdate {
     this.idleSince = this.ops.now();
   }
   offline() {
+    if (this.installing) this.interrupted = true;
     this.policy = undefined;
     this.generation++;
     this.requested = false;
@@ -84,7 +86,11 @@ export class AutomaticUpdate {
   }
   command(policy: UpdatePolicy, action: UpdateCommand) {
     this.policy = policy;
-    if (this.installing) return;
+    if (this.installing) {
+      if (policy.paused) this.interrupted = true;
+      if (this.authorized || action === 'refresh' || action === 'check' || action === 'install') return;
+      this.interrupted = true;
+    }
     if (updateModes.includes(action as UpdateMode) || action === 'later') {
       try {
         this.save(
@@ -124,6 +130,7 @@ export class AutomaticUpdate {
   }
   private canInstall() {
     return (
+      (!this.installing || !this.interrupted) &&
       !!this.policy &&
       !this.policy.paused &&
       !this.ops.busy() &&
@@ -144,6 +151,7 @@ export class AutomaticUpdate {
     if (!this.policy || this.policy.paused || this.running || this.installing) return;
     if (this.pending && this.canInstall()) {
       this.installing = true;
+      this.interrupted = false;
       this.authorized = false;
       try {
         this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
@@ -155,16 +163,22 @@ export class AutomaticUpdate {
         this.forced = false;
         this.emit('idle');
       } catch {
-        if (!this.authorized || this.ops.busy()) {
+        if (!this.authorized || this.ops.busy() || this.interrupted) {
           try {
             this.save({ attempted: undefined });
           } catch {
             /* retain the conservative block */
           }
         }
-        this.fail('install');
+        if (this.interrupted) {
+          this.pending = undefined;
+          this.forced = false;
+        } else this.fail('install');
       } finally {
         this.installing = false;
+        if (this.interrupted && this.policy) {
+          this.command(this.policy, 'refresh');
+        }
       }
       return;
     }
@@ -189,13 +203,13 @@ export class AutomaticUpdate {
           this.emit('failed', 'rollback');
           return;
         }
-        if (this.settings.mode !== 'auto') {
-          this.emit('available');
-          return;
-        }
         if ((this.settings.deferUntil || 0) > this.ops.now()) {
           this.next = this.settings.deferUntil!;
           this.emit('deferred');
+          return;
+        }
+        if (this.settings.mode !== 'auto') {
+          this.emit('available');
           return;
         }
       }
@@ -237,7 +251,11 @@ export function windowsUpdates(busy: Operations['busy'], report: Operations['rep
     now: Date.now,
     busy,
     report,
-    offer: readOffer,
+    offer: async () => {
+      const offer = await readOffer();
+      cleanupInstalled(offer);
+      return offer;
+    },
     stage: stageWindows,
     save(value) {
       mkdirSync(directory, { recursive: true });

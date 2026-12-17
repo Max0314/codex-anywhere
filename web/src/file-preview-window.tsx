@@ -16,6 +16,7 @@ import { formatBytes } from './image-utils';
 import { t } from './i18n';
 import { mediaLimit, openStream } from './media-stream';
 import { mediaType } from './file-utils';
+import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
 
 const PdfPreview = lazy(() => import('./pdf-preview').then((module) => ({ default: module.PdfPreview })));
@@ -82,6 +83,8 @@ export function FilePreviewWindow({
   const gif = mime === 'image/gif';
   const [stream, setStream] = useState('');
   const streaming = useRef<AbortController | null>(null);
+  const releaseStream = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
+  const resume = useRef<{ time: number; playing: boolean } | null>(null);
   const [decodeFailed, setDecodeFailed] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [rate, setRate] = useState(1);
@@ -97,11 +100,23 @@ export function FilePreviewWindow({
       setBusy(intent);
       setFailure(undefined);
       setNotice('');
+      const current = player.current;
+      if (current && current.readyState && !current.ended) {
+        resume.current = { time: current.currentTime, playing: !current.paused };
+        current.pause();
+      }
       streaming.current?.abort();
       streaming.current = null;
       setStream('');
       setDecodeFailed(false);
       try {
+        // One download per device. Drain the current range reader before
+        // asking the Connector for a new capability.
+        if (releaseStream.current) {
+          await releaseStream.current();
+          if (controller.signal.aborted) return;
+          releaseStream.current = undefined;
+        }
         if (intent === 'details') {
           const details = await source.readDetails(path, controller.signal);
           if (!details) return;
@@ -112,6 +127,7 @@ export function FilePreviewWindow({
             if (controller.signal.aborted) return;
             if (opened) {
               streaming.current = controller;
+              releaseStream.current = opened.drained;
               setInfo({ name, size: opened.size });
               setStream(opened.url);
               return;
@@ -128,7 +144,9 @@ export function FilePreviewWindow({
           setInfo({ name: original.name, size: original.size });
           if (intent === 'preview' && !mime) setShowPdf(true);
           if (intent === 'download')
-            setNotice(t('原文件已就绪，点击「保存文件」。', 'The file is ready. Tap Save file.'));
+            setNotice(
+              t('原文件已就绪，点右上角的下载按钮保存。', 'Ready. Use the download button above to save.'),
+            );
         }
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -156,8 +174,10 @@ export function FilePreviewWindow({
   );
   useEffect(() => {
     if (!active) return;
-    if (dialog.current?.showModal) dialog.current.showModal();
-    else dialog.current?.setAttribute('open', '');
+    if (dialog.current?.showModal) {
+      dialog.current.showModal();
+      dialog.current.focus({ preventScroll: true });
+    } else dialog.current?.setAttribute('open', '');
     let closed = false;
     queueMicrotask(() => {
       if (closed) return;
@@ -194,7 +214,9 @@ export function FilePreviewWindow({
     access?.progress?.path === path && access.progress.destination === 'viewer' ? access.progress : null;
   const percent = progress?.size ? Math.min(100, Math.floor((progress.received / progress.size) * 100)) : null;
   const title = info?.name || name;
-  const src = stream || (file && file.size <= mediaLimit ? fileUrl : '');
+  // A user-requested download is already local. Play that exact file even
+  // when its size is above the automatic buffering threshold.
+  const src = stream || (file ? fileUrl : '');
   const mediaProps = {
     controls: true,
     src,
@@ -205,13 +227,24 @@ export function FilePreviewWindow({
       } else setDecodeFailed(true);
     },
     onLoadedMetadata: () => {
-      if (player.current) player.current.playbackRate = rate;
+      const node = player.current;
+      if (!node) return;
+      node.playbackRate = rate;
+      const saved = resume.current;
+      if (saved) {
+        resume.current = null;
+        if (Number.isFinite(node.duration)) node.currentTime = Math.min(saved.time, node.duration);
+        if (saved.playing)
+          void node.play().catch(() => {
+            /* user gesture required */
+          });
+      }
     },
   };
   const size = info ? (info.size < 1024 ? info.size + ' B' : formatBytes(info.size)) : '';
   return createPortal(
     <dialog
-      className={`markdown-lightbox attachment-viewer${immersive ? ' immersive' : ''}`}
+      className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${immersive ? ' immersive' : ''}`}
       ref={dialog}
       role="dialog"
       aria-label={t('文件预览', 'File preview')}
@@ -231,12 +264,14 @@ export function FilePreviewWindow({
         <div className="markdown-lightbox-actions">
           {access?.cite && (
             <button
+              className="cite-media"
               type="button"
               onClick={() => {
                 access.cite?.(path);
                 onClose();
               }}
             >
+              <MediaIcon kind="cite" />
               {t('引用', 'Use')}
             </button>
           )}
@@ -246,21 +281,34 @@ export function FilePreviewWindow({
             </button>
           )}
           {file && fileUrl ? (
-            <a href={fileUrl} download={file.name} onClick={() => setNotice('')}>
+            <a
+              href={fileUrl}
+              download={file.name}
+              onClick={() => setNotice('')}
+              aria-label={t('保存文件', 'Save file')}
+              className="save-media ready"
+            >
               <DownloadFileIcon />
-              {t('保存文件', 'Save file')}
+              <span>{t('保存文件', 'Save file')}</span>
             </a>
           ) : (
             <button
               type="button"
+              aria-label={t('下载原文件', 'Download original')}
+              className="save-media"
               disabled={Boolean(busy || progress)}
               onClick={() => (access ? void read('download') : onDownload())}
             >
               <DownloadFileIcon />
-              {t('下载原文件', 'Download original')}
+              <span>{t('下载原文件', 'Download original')}</span>
             </button>
           )}
-          <button type="button" onClick={onClose} aria-label={t('关闭预览', 'Close preview')}>
+          <button
+            type="button"
+            className="close-media"
+            onClick={onClose}
+            aria-label={t('关闭预览', 'Close preview')}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="m6 6 12 12M18 6 6 18" />
             </svg>
@@ -283,6 +331,20 @@ export function FilePreviewWindow({
         )}
         {mime && (
           <section className="media-stage">
+            {busy && !src && (
+              <div className="media-loading" role="status">
+                <MediaIcon kind={gif ? 'image' : mime.startsWith('video') ? 'video' : 'audio'} />
+                {busy === 'download'
+                  ? t('正在准备原文件，保留播放位置…', 'Preparing original. Playback position saved…')
+                  : t('正在载入…', 'Loading…')}
+              </div>
+            )}
+            {mime.startsWith('audio') && src && !decodeFailed && (
+              <div className="media-audio-title">
+                <MediaIcon kind="audio" />
+                <strong>{title}</strong>
+              </div>
+            )}
             {src &&
               !decodeFailed &&
               (gif ? (
@@ -306,7 +368,7 @@ export function FilePreviewWindow({
                 />
               ))}
             {src && !decodeFailed && !gif && (
-              <label>
+              <label className="media-rate">
                 {t('播放速度', 'Speed')}{' '}
                 <select
                   value={rate}
@@ -332,7 +394,7 @@ export function FilePreviewWindow({
                 )}
               </p>
             )}
-            {!busy && !failure && (!src || decodeFailed) && (
+            {!busy && (!failure || failure.intent === 'download') && (!src || decodeFailed) && (
               <button
                 type="button"
                 onClick={() => {

@@ -1,3 +1,4 @@
+import { MediaIcon } from './media-icon';
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { canShareImage, shareImage } from './image-save';
@@ -331,7 +332,10 @@ export function ImageViewer({ images, initialIndex = 0, progress, onClose, onCit
   const next = index < images.length - 1 ? () => setIndex(index + 1) : undefined;
 
   useEffect(() => {
-    if (dialog.current?.showModal) dialog.current.showModal();
+    if (dialog.current?.showModal) {
+      dialog.current.showModal();
+      dialog.current.focus({preventScroll:true});
+    }
     else dialog.current?.setAttribute('open', '');
   }, []);
 
@@ -346,7 +350,7 @@ export function ImageViewer({ images, initialIndex = 0, progress, onClose, onCit
       <header className="image-viewer-header">
         <div><strong title={image.name}>{image.name}</strong>
           {images.length > 1 && <small aria-live="polite">{index + 1} / {images.length}</small>}</div>
-        {onCite && <button type="button" className="cite-image" onClick={()=>{onCite(image.key);onClose();}}>{t('引用','Use')}</button>}
+        {onCite && <button type="button" className="cite-image" onClick={()=>{onCite(image.key);onClose();}}><MediaIcon kind="cite"/>{t('引用','Use')}</button>}
         <button type="button" aria-label={t('关闭图片预览', 'Close image preview')} onClick={onClose}><ViewerIcon icon="close" /></button>
       </header>
       <div className={images.length > 1 ? 'image-viewer-layout multi' : 'image-viewer-layout'}>
