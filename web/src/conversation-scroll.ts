@@ -11,6 +11,7 @@ export class ConversationScroll {
   private suspended = false;
   private height = 0;
   private windowHeight = 0;
+  private rows?: NodeListOf<HTMLElement>;
 
   reset() {
     this.following = true;
@@ -18,9 +19,11 @@ export class ConversationScroll {
     this.anchors = [];
     this.lastTop = null;
     this.height = this.windowHeight = 0;
+    this.rows = undefined;
   }
 
-  capture(root: HTMLElement) {
+  capture(root: HTMLElement, reuseRows = false) {
+    if (!reuseRows) this.rows = undefined;
     if (this.suspended || root.clientHeight <= 0) return;
     this.lastTop = root.scrollTop;
     this.height = root.scrollHeight;
@@ -28,7 +31,7 @@ export class ConversationScroll {
     if (this.following) { this.anchors = []; return; }
     const top = root.getBoundingClientRect().top;
     const anchors: Anchor[] = [];
-    const rows = root.querySelectorAll<HTMLElement>('[data-timeline-id]');
+    const rows = this.rows ??= root.querySelectorAll<HTMLElement>('[data-timeline-id]');
     if (!rows.length) return;
     // Rows are in timeline order. Avoid measuring every earlier message on a swipe.
     let start = 0, end = rows.length;
@@ -71,22 +74,25 @@ export class ConversationScroll {
     // Resume only at the bottom, not while reading within the old 180px zone.
     this.following = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
     this.forceBottom = false;
-    this.capture(root);
+    this.capture(root, this.height === root.scrollHeight && this.windowHeight === root.clientHeight);
     return true;
   }
 
   restore(root: HTMLElement) {
+    this.rows = undefined;
     if (this.suspended || root.clientHeight <= 0) return;
     if (this.forceBottom || this.following) {
       this.forceBottom = false;
       this.following = true;
       if (root.scrollHeight - root.clientHeight - root.scrollTop > 1) root.scrollTop = root.scrollHeight;
     } else {
-      const nodes = new Map([...root.querySelectorAll<HTMLElement>('[data-timeline-id]')]
-        .map((node) => [node.dataset.timelineId, node]));
+      const rows = this.rows = root.querySelectorAll<HTMLElement>('[data-timeline-id]');
       const top = root.getBoundingClientRect().top;
       for (const anchor of this.anchors) {
-        let node = nodes.get(anchor.id);
+        let node: HTMLElement | undefined;
+        for (const row of rows) {
+          if (row.dataset.timelineId === anchor.id) { node = row; break; }
+        }
         if (!node) continue;
         if (anchor.part) {
           const parts = [...node.querySelectorAll<HTMLElement>(READING_PARTS)];
@@ -100,7 +106,7 @@ export class ConversationScroll {
         break;
       }
     }
-    this.capture(root);
+    this.capture(root, true);
   }
 
   suspend(root: HTMLElement) {

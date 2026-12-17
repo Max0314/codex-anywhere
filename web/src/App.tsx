@@ -79,8 +79,9 @@ import {
 } from './ui-components';
 import { ConversationTimeline, preloadMessageBubble } from './conversation-timeline';
 import { useConversationScroll } from './use-conversation-scroll';
+import { ConnectionProbe } from './connection-probe';
 import { useTimelineImages } from './timeline-images';
-import { loadHistoryPage } from './history-page-loader';
+import { HistoryReads, loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { SessionSidebar } from './session-sidebar';
 import { EnginePicker, useEngineChoices } from './engine-choices';
@@ -265,8 +266,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [resolvedQuestionAnswers, setResolvedQuestionAnswers] = useState<Record<string, string>>({});
   const visibleQuestionIdsRef = useRef<string[]>([]);
-  visibleQuestionIdsRef.current = [...new Set(timeline.flatMap((item) => item.questions?.map((question) => question.id) || []))]
-    .filter((id) => !Object.prototype.hasOwnProperty.call(resolvedQuestionAnswers, id)).slice(-512);
+  visibleQuestionIdsRef.current = useMemo(() =>
+    [...new Set(timeline.flatMap(item => item.questions?.map(question => question.id) || []))]
+      .filter(id => !Object.hasOwn(resolvedQuestionAnswers, id)).slice(-512), [timeline, resolvedQuestionAnswers]);
   const rememberQuestionReplies = useCallback((replies: QuestionReply[] = []) => {
     // Each reply is validated independently; a history page may cover many
     // separate question batches (the per-call maximum is not a page maximum).
@@ -280,6 +282,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [olderHistoryError, setOlderHistoryError] = useState(false);
   const [olderHistoryAutoLoadEnabled, setOlderHistoryAutoLoadEnabled] = useState(false);
   const [initialHistoryLoaded, setInitialHistoryLoaded] = useState(false);
+  const [headPending, setHeadPending] = useState(false);
+  const [headError, setHeadError] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [prompt, setPrompt] = useState('');
@@ -377,7 +381,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const sessionStatusesRef = useRef(new SessionStatusOverlay());
   const messageHandlerRef = useRef<(message: BridgeMessage) => void>(() => {});
   const lastServerActivityRef = useRef(0);
-  const probeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const probe = useMemo(() => new ConnectionProbe(), []);
   const scheduleReconnectRef = useRef<(immediate?: boolean) => void>(() => {});
   const threadIdRef = useRef<string | null>(null);
   const selectedRequestRef = useRef(0);
@@ -397,7 +401,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const sessionRefreshInFlightRef = useRef<{ environment: string; channel: BrowserSecureChannel | null } | null>(null);
   const olderHistoryLoadingRef = useRef<number | null>(null);
   const historyReadRef = useRef(0);
+  const historyReads = useMemo(() => new HistoryReads(), []);
   const initialHistoryAttemptRef = useRef('');
+  const lastHistorySync = useRef(0);
+  const pagedBack = useRef(false);
+  const firstPollDelay = useRef(100);
   const liveHistoryHydratedThreadRef = useRef<string | null>(null);
   const runningRef = useRef(running);
   const ownedTurnThreadIdRef = useRef(ownedTurnThreadId);
@@ -700,7 +708,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   );
 
   const { attachmentUrls, rememberImage, retryImages, observeImage } = useTimelineImages(
-    `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
+    `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch + resumeEpoch, request,
   );
   const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
     const turn = timeline.find(item => item.attachment?.source === 'generated' && item.attachment.path === path)?.historyTurnId;
@@ -750,6 +758,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const beginSecureChannel = useCallback((routeDeviceId = environmentIdRef.current) => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    historyReads.cancel();
     secureChannelRef.current?.clear();
     sessionStatusesRef.current = new SessionStatusOverlay();
     const channel = new BrowserSecureChannel({
@@ -782,14 +791,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     });
     secureChannelRef.current = channel;
     return channel.start();
-  }, [refreshSessions, replayPendingRequests, request]);
+  }, [refreshSessions, replayPendingRequests, request, historyReads]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
     if(message.type==='event' && (message.event==='engine.policy.changed' || message.event==='engine.inventory.changed')){setResumeEpoch(n=>n+1);return;}
     if(message.type==='event' && message.event==='engine.event'){
       engineBus.dispatchEvent(new CustomEvent('update',{detail:message.payload}));return;
     }
-    if (message.type === 'event' && /^(turn\.|tool\.|desktop\.)/.test(message.event || '')) executionVersionRef.current++;
     if (message.selectionEpoch !== undefined && message.selectionEpoch !== selectedRequestRef.current) return;
     if (message.event === 'thread.text-snapshot') {
       const payload = message.payload || {};
@@ -886,6 +894,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       const routeDeviceId = environmentIdRef.current;
       const connected = devices.includes(routeDeviceId);
       if (!connected) {
+        historyReads.cancel();
         secureChannelRef.current?.clear();
         secureChannelRef.current = null;
         connectorOnlineRef.current = false;
@@ -903,9 +912,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       return;
     }
     if (message.type !== 'event') return;
-    if (['turn.started', 'turn.ended', 'turn.error', 'approval.requested', 'approval.resolved'].includes(message.event || '')) {
-      executionVersionRef.current += 1;
-    }
     const payload = message.payload || {};
     if (message.event === 'sessions.status') {
       if (sessionStatusesRef.current.accept(payload as SessionStatusSnapshot)) {
@@ -917,6 +923,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const eventThreadId = String(payload.threadId || '');
     if (message.event === 'desktop.state') {
       if (eventThreadId === threadIdRef.current) {
+        executionVersionRef.current++;
         const state = payload as NativeDesktopState;
         setNativeState({ environmentId: environmentIdRef.current, value: state });
         approvalPollRef.current?.push({ approvals: state.approvals || [], desktopState: { ...state, waitingOnApproval: Boolean(state.waitingOnApproval) },
@@ -939,6 +946,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       return;
     }
+    if (message.event !== 'turn.started' && /^(turn\.|tool\.|approval\.)/.test(message.event || '')) {
+      executionVersionRef.current++;
+    }
     if (message.event === 'turn.started') {
       const selectedThreadId = threadIdRef.current;
       const previousOwnedThreadId = ownedTurnThreadIdRef.current;
@@ -951,6 +961,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         updateSessionAttention((current) => ({ ...current, [nextThreadId]: 'running' }));
         return;
       }
+      executionVersionRef.current++;
       activeTurnIdRef.current = String(payload.turnId || '');
       receiveRunSteps(activeTurnIdRef.current, []);
       runningRef.current = true;
@@ -1173,6 +1184,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (existing && !replaceExisting && (
       existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING
     )) return;
+    probe.cancel();
+    historyReads.cancel();
     if (existing) {
       socketRef.current = null;
       existing.close(1000, 'connection replaced');
@@ -1197,13 +1210,18 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     socket.addEventListener('message', (incoming) => {
       if (socketRef.current !== socket) return;
       lastServerActivityRef.current = Date.now();
-      if (probeTimer.current) {
-        clearTimeout(probeTimer.current);
-        probeTimer.current = null;
-        if (connectorOnlineRef.current && secureChannelRef.current?.isReady()) setOnline(true);
-      }
       try {
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
+        const recovery = probe.received(socket);
+        if (recovery && socketAuthenticatedRef.current && connectorOnlineRef.current && secureChannelRef.current?.isReady()) {
+          setOnline(true);
+          setStatusText(environmentOnlineLabel(environmentIdRef.current, environmentLabelsRef.current));
+          if (recovery === 'resume') {
+            setResumeEpoch(current => current + 1);
+            void refreshSessions();
+            void approvalPollRef.current?.refresh();
+          }
+        }
         if (message.type === 'auth.challenge') {
           const protocol = requireCurrentProtocol(message.protocol, Boolean(window.__CODEX_ANYWHERE_CONFIG__?.owner));
           const challenge = String(message.challenge || '');
@@ -1248,6 +1266,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       const replayPending = reconnectWantedRef.current
         && ![4003, 4401, 4403, 4406, 4407, 4429].includes(event.code);
+      probe.cancel();
+      historyReads.cancel();
       socketRef.current = null;
       socketAuthenticatedRef.current = false;
       onlineEnvironmentIdsRef.current = [];
@@ -1320,7 +1340,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     });
   }, [
     clearReconnectTimer, finishInitialBootstrap, hasAuthenticationMaterial,
-    rejectPendingRequests, stopPairing, updateExecution,
+    rejectPendingRequests, stopPairing, updateExecution, probe, refreshSessions, historyReads,
   ]);
 
   const scheduleReconnect = useCallback((immediate = false) => {
@@ -1384,19 +1404,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     return () => window.removeEventListener('hashchange', receivePairingLink);
   }, [stopPairing]);
 
-  const pingSocket = useCallback((socket: WebSocket, probe: boolean) => {
-    if (probeTimer.current) return;
+  const pingSocket = useCallback((socket: WebSocket, check: boolean, wake = false) => {
+    if (navigator.onLine === false) return;
+    if (check && !probe.start(socket, wake, () => {
+      if (socketRef.current === socket && document.visibilityState === 'visible') scheduleReconnectRef.current(true);
+    })) return;
     try {
       if (!sendWebSocketFrame(socket, {type:'ping', at:Date.now()})) throw Error('closed');
-    } catch { scheduleReconnectRef.current(true); return; }
-    if (!probe) return;
-    // Mobile OS timers can be suspended much longer than the heartbeat.
-    // Any server frame cancels the probe, including a delayed pong.
-    probeTimer.current = setTimeout(() => {
-      probeTimer.current = null;
-      if (socketRef.current === socket && document.visibilityState === 'visible') scheduleReconnectRef.current(true);
-    }, 2500);
-  }, []);
+    } catch { probe.cancel(); scheduleReconnectRef.current(true); }
+  }, [probe]);
 
   useEffect(() => {
     reconnectWantedRef.current = hasAuthenticationMaterial();
@@ -1406,7 +1422,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (!reconnectWantedRef.current) return;
       const socket = socketRef.current;
       if (socket?.readyState === WebSocket.OPEN && socketAuthenticatedRef.current) {
-        pingSocket(socket, true);
+        pingSocket(socket, true, true);
         return;
       }
       if (socket && [0,1].includes(socket.readyState) && Date.now()-lastServerActivityRef.current<10_000) return;
@@ -1415,6 +1431,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     };
     const handleOnline = () => reconnectNow();
     const handleOffline = () => {
+      probe.cancel();
+      clearReconnectTimer();
       setOnline(false);
       setConnecting(false);
       setStatusText(t('等待网络恢复', 'Waiting for network'));
@@ -1423,14 +1441,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const handleVisibility = (event: Event) => {
       if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
       if (document.visibilityState === 'hidden') {
-        if (probeTimer.current) clearTimeout(probeTimer.current);
-        probeTimer.current = null;
+        probe.cancel();
         lastWake = 0;
       }
       if (document.visibilityState === 'visible') {
         if (Date.now() - lastWake < 500) return;
         lastWake = Date.now();
-        if (socketAuthenticatedRef.current && secureChannelRef.current?.isReady()) setResumeEpoch((current) => current + 1);
         reconnectNow();
       }
     };
@@ -1440,8 +1456,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     window.addEventListener('pageshow', handleVisibility);
     return () => {
       reconnectWantedRef.current = false;
-      if (probeTimer.current) clearTimeout(probeTimer.current);
-      probeTimer.current = null;
+      probe.cancel();
       clearReconnectTimer();
       if (pairingTimeoutRef.current) clearTimeout(pairingTimeoutRef.current);
       pairingTimeoutRef.current = null;
@@ -1456,7 +1471,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       socket?.close(1000, 'page closed');
       rejectPendingRequests(t('页面已关闭', 'Page closed'));
     };
-  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket]);
+  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket, probe]);
 
   useEffect(() => {
     const heartbeat = setInterval(() => {
@@ -1474,72 +1489,79 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (document.visibilityState === 'visible') void refreshSessions();
     };
     const timer = setInterval(refreshVisibleSessions, SESSION_STATUS_REFRESH_MS);
-    document.addEventListener('visibilitychange', refreshVisibleSessions);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshVisibleSessions);
     };
   }, [authenticated, online, refreshSessions]);
 
-  const loadHistory = useCallback(async (targetThreadId: string, cursor: string | null, requestVersion: number, firstPage?: HistoryPage) => {
+  const loadHistory = useCallback(async (targetThreadId: string, cursor: string | null, requestVersion: number, firstPage?: HistoryPage, recover = false) => {
+    if (requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId) return;
+    const signal = historyReads.start(cursor);
+    if (!cursor) {
+      setHeadPending(true);
+      setHeadError(false);
+      signal.addEventListener('abort', () => setHeadPending(false), { once: true });
+      if (!recover) pagedBack.current = false;
+    }
     const readId = ++historyReadRef.current;
     const executionAtRead = executionVersionRef.current;
-    if (!cursor && window.__CODEX_ANYWHERE_CONFIG__?.owner) void request('session.subscribe', { threadId: targetThreadId, selectionEpoch: requestVersion }).catch(() => undefined);
+    if (!cursor && !recover && window.__CODEX_ANYWHERE_CONFIG__?.owner) void request('session.subscribe', { threadId: targetThreadId, selectionEpoch: requestVersion }, { signal }).catch(() => undefined);
     const requestChannel = secureChannelRef.current;
     if (!cursor) initialHistoryAttemptRef.current = `${requestVersion}:${connectionEpoch}:${resumeEpoch}`;
-    setHistoryLoading(true);
+    if (!recover) setHistoryLoading(true);
     if (cursor) setOlderHistoryError(false);
     let publishedConversation = false;
     try {
       const { page, snapshot, items, historyFailed } = await loadHistoryPage(request, targetThreadId, cursor, HISTORY_PAGE_SIZE, ({ page: earlyPage, items }) => {
-        if (cursor || requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId || requestChannel !== secureChannelRef.current) return;
+        if (signal.aborted || requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId || requestChannel !== secureChannelRef.current) return;
         const turnIds = new Set(items.map(item => item.historyTurnId).filter((id): id is string => Boolean(id)));
-        setTimeline(current => mergeHistorySnapshot(current, items, turnIds, { partial: true }));
+        setTimeline(current => !current.length ? items : executionAtRead !== executionVersionRef.current
+          ? prependHistoryPage(items, current) : mergeHistorySnapshot(current, items, turnIds, { partial: true }));
         setInitialHistoryLoaded(true);
-        setHistoryLoading(false);
-        setNextCursor(earlyPage.nextCursor || null);
+        if (!recover) setHistoryLoading(false);
+        if (!pagedBack.current) setNextCursor(earlyPage.nextCursor || null);
         publishedConversation = true;
         finishInitialBootstrap();
-      }, firstPage);
-      if (selectedRequestRef.current !== requestVersion || threadIdRef.current !== targetThreadId
+      }, firstPage, signal);
+      if (signal.aborted || selectedRequestRef.current !== requestVersion || threadIdRef.current !== targetThreadId
         || secureChannelRef.current !== requestChannel) {
         return;
       }
-      if (historyFailed) setStatusText('历史加载失败，当前显示实时内容，请重试。');
+      if (historyFailed) setHeadError(true);
+      if (!cursor) lastHistorySync.current = Date.now();
       if (!cursor && executionAtRead !== executionVersionRef.current) {
         // The live read may have finished before a delayed/failed history read.
         // Fill missing history without replacing newer streamed content or state.
         if (!publishedConversation) setTimeline(current => prependHistoryPage(items, current));
         rememberQuestionReplies(page.questionReplies);
         rememberQuestionReplies(snapshot?.questionReplies);
-        if (!publishedConversation) setNextCursor(page.nextCursor || null);
+        if (!publishedConversation && !recover) setNextCursor(page.nextCursor || null);
         setInitialHistoryLoaded(true);
         finishInitialBootstrap();
         return;
       }
       if (cursor) {
+        if (page.nextCursor === cursor) throw new Error('history_cursor_stalled');
+        pagedBack.current = true;
         if (messageListRef.current && !viewport.following) viewport.capture(messageListRef.current);
         setTimeline((current) => prependHistoryPage(items, current));
       }
       else {
         const state = snapshot || page;
         setContextUsage(normalizeContextUsage(state.contextUsage) || normalizeContextUsage(page.contextUsage) || null);
-        if (!publishedConversation) {
-          viewport.following = true;
-          viewport.forceBottom = true;
-        }
         // The user can already have paged back while the initial live tail was in flight.
         // Keep those pages and their DOM anchors when the slower read completes.
         const combined = startTimelineCompaction(items, state.activityId || '', epochMillis(state.compactionStartedAt));
-        if (publishedConversation) {
+        if (publishedConversation || historyFailed) {
           const ids = new Set(combined.map(item=>item.historyTurnId).filter((id): id is string=>Boolean(id)));
-          setTimeline(current => mergeHistorySnapshot(current, combined, ids, {partial:true}));
+          setTimeline(current => !current.length ? combined : mergeHistorySnapshot(current, combined, ids, {partial:true}));
         } else setTimeline(combined);
         followFingerprintRef.current = historyFingerprint(state.turns, state.turnProgress);
         latestActivityIdRef.current = state.activityId || '';
         receiveRunSteps(state.activityId || '', state.activitySteps || page.activitySteps);
-        if (snapshot) liveHistoryHydratedThreadRef.current = targetThreadId;
         const latestStatus = state.turns[0]?.status;
+        if (snapshot) liveHistoryHydratedThreadRef.current = targetThreadId;
+        firstPollDelay.current = !snapshot ? 800 : latestStatus === 'inProgress' ? 1500 : 6000;
         const active = latestStatus === 'inProgress';
         const failed = latestStatus === 'failed';
         updateExecution({
@@ -1558,28 +1580,30 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       rememberQuestionReplies(page.questionReplies);
       rememberQuestionReplies(snapshot?.questionReplies);
-      if (!publishedConversation) setNextCursor(page.nextCursor || null);
+      if (!publishedConversation && !recover) setNextCursor(page.nextCursor || null);
       if (cursor) setOlderHistoryError(false);
       setInitialHistoryLoaded(true);
-    } catch (error) {
-      if (selectedRequestRef.current === requestVersion) {
+    } catch {
+      if (!signal.aborted && selectedRequestRef.current === requestVersion && requestChannel === secureChannelRef.current) {
         if (cursor) setOlderHistoryError(true);
-        else reportTimelineError(error);
+        else setHeadError(true);
       }
     } finally {
+      if (!cursor && selectedRequestRef.current === requestVersion && !signal.aborted) setHeadPending(false);
       if (selectedRequestRef.current === requestVersion && readId === historyReadRef.current) setHistoryLoading(false);
     }
-  }, [connectionEpoch, resumeEpoch, receiveRunSteps, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
+  }, [connectionEpoch, resumeEpoch, receiveRunSteps, rememberQuestionReplies, request, updateExecution, historyReads]);
 
   useEffect(() => {
     // An initial read can time out while mobile timers are suspended. Re-enter
     // the selected conversation after recovery instead of leaving it stuck.
     const key = `${selectedRequestRef.current}:${connectionEpoch}:${resumeEpoch}`;
-    if (online && threadId && !initialHistoryLoaded && !historyLoading && initialHistoryAttemptRef.current !== key) {
-      void loadHistory(threadId, null, selectedRequestRef.current);
-    }
+    if (!online || !threadId || historyLoading || headPending || initialHistoryAttemptRef.current === key) return;
+    if (!initialHistoryLoaded || headError || (lastHistorySync.current && Date.now() - lastHistorySync.current > 15_000)) {
+      void loadHistory(threadId, null, selectedRequestRef.current, undefined, initialHistoryLoaded);
+    } else initialHistoryAttemptRef.current = key;
     // Retry on an actual recovery, not continuously after a permanent failure.
-  }, [connectionEpoch, resumeEpoch, online, threadId, initialHistoryLoaded, historyLoading, loadHistory]);
+  }, [connectionEpoch, resumeEpoch, online, threadId, initialHistoryLoaded, headPending, headError, historyLoading, loadHistory]);
 
   useEffect(() => {
     if (!threadId) {
@@ -1587,7 +1611,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setFollowState('idle');
       return;
     }
-    if (!initialHistoryLoaded || running || !online) return;
+    if (!initialHistoryLoaded || headPending || running || !online) return;
     let disposed = false;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1603,13 +1627,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       try {
         const requestChannel = secureChannelRef.current;
+        const executionAtRead = executionVersionRef.current;
         const page = await request<HistoryPage>('session.turns.list', {
           threadId,
           limit: 2,
           mode: 'live',
           questionIds: visibleQuestionIdsRef.current,
-        }, { signal: controller.signal });
+        }, { signal: controller.signal, timeoutMs: 12_000 });
         if (disposed || threadIdRef.current !== threadId || secureChannelRef.current !== requestChannel) return;
+        if (executionVersionRef.current !== executionAtRead) { schedule(1500); return; }
+        lastHistorySync.current = Date.now();
         rememberQuestionReplies(page.questionReplies);
         const nextContextUsage = normalizeContextUsage(page.contextUsage);
         if (nextContextUsage) setContextUsage(nextContextUsage);
@@ -1632,10 +1659,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             : null,
           progress: inProgress ? normalizeTurnProgress(page.turnProgress) : {},
         }));
-        const latestItems = attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress);
-        if (liveHistoryHydratedThreadRef.current !== threadId) {
-          liveHistoryHydratedThreadRef.current = threadId;
-        }
+        const historyChanged = previousFingerprint !== fingerprint;
+        const latestItems = historyChanged || awaitingDesktopTurnRef.current
+          ? attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress) : [];
         const awaitingDesktopTurn = awaitingDesktopTurnRef.current;
         const awaitedMessageSeen = Boolean(awaitingDesktopTurn
           && latestItems.some((item) => item.kind === 'user' && item.text.trim() === awaitingDesktopTurn.text));
@@ -1649,7 +1675,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         }
         followFingerprintRef.current = fingerprint;
         latestActivityIdRef.current = page.activityId || latestActivityIdRef.current;
-        setFollowState(inProgress || changed ? 'following' : 'synced');
+        // When the initial live request timed out, the first successful poll
+        // still represents existing progress. Animate only subsequent updates.
+        const hydrating = liveHistoryHydratedThreadRef.current !== threadId;
+        liveHistoryHydratedThreadRef.current = threadId;
+        setFollowState(hydrating ? 'checking' : inProgress || changed ? 'following' : 'synced');
 
         if (inProgress) setExecutionState('running');
         else if (failed) {
@@ -1666,7 +1696,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           setExecutionState((current) => current === 'running' || current === 'waiting' ? 'completed' : current);
         }
 
-        const historyChanged = !previousFingerprint || previousFingerprint !== fingerprint;
         if (viewport.following && (historyChanged || page.compactionStartedAt)) viewport.forceBottom = true;
         const latestTurnIds = new Set(latestItems
           .map((item) => item.historyTurnId)
@@ -1686,13 +1715,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     };
 
     setFollowState('checking');
-    schedule(liveHistoryHydratedThreadRef.current === threadId ? 100 : 800);
+    // Reuse the live read already completed by the first page. A reconnect,
+    // pending question or a later wake still needs an immediate follow-up.
+    schedule(visibleQuestionIdsRef.current.length ? 100 : firstPollDelay.current);
+    firstPollDelay.current = 100;
     return () => {
       disposed = true;
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [connectionEpoch, resumeEpoch, initialHistoryLoaded, online, rememberQuestionReplies, request, running, threadId, updateExecution]);
+  }, [connectionEpoch, resumeEpoch, initialHistoryLoaded, headPending, online, rememberQuestionReplies, request, running, threadId, updateExecution]);
 
   useEffect(() => {
     if (authenticated && online) preloadMessageBubble();
@@ -1716,6 +1748,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     cancelFileDownload();
     selectedRequestRef.current += 1;
     const requestVersion = selectedRequestRef.current;
+    historyReads.cancel();
+    lastHistorySync.current = 0;
+    liveHistoryHydratedThreadRef.current = null;
+    pagedBack.current = false;
+    setHeadPending(false);
+    setHeadError(false);
     setOpenedSession(session);
     setThreadId(nextThreadId);
     threadIdRef.current = nextThreadId;
@@ -1731,7 +1769,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setOlderHistoryAutoLoadEnabled(false);
     setInitialHistoryLoaded(!nextThreadId);
     setHistoryLoading(false);
-    liveHistoryHydratedThreadRef.current = null;
+    firstPollDelay.current = 100;
     followFingerprintRef.current = '';
     latestActivityIdRef.current = '';
     runStepsId.current = '';
@@ -1752,7 +1790,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       preloadMessageBubble();
       void loadHistory(nextThreadId, null, requestVersion, firstPage);
     }
-  }, [cancelFileDownload, loadHistory, prompt, resetExecutionPresentation, pauseUpload, updateSessionAttention]);
+  }, [cancelFileDownload, loadHistory, prompt, resetExecutionPresentation, pauseUpload, updateSessionAttention, historyReads]);
 
   const selectEnvironment = useCallback((value: string) => {
     const nextEnvironmentId = normalizeEnvironmentId(value);
@@ -2001,6 +2039,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [closeNewSessionDialog, newSessionCwd, newAttachments, newSessionPrompt, newSessionPermissionMode, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setAttachmentsFor]);
 
   const sendTurn = useCallback(async (questionReplies?: QuestionReply[]) => {
+    if (!connectorOnlineRef.current || !secureChannelRef.current?.isReady() || navigator.onLine === false) return;
     // A question response is independent of the message/attachment draft.
     if (questionReplies && (!threadId || threadId !== threadIdRef.current)) return;
     const text = questionReplies ? buildQuestionReply(questionReplies) : prompt.trim();
@@ -2357,12 +2396,17 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
     const targetEnvironment = environmentIdRef.current;
     const isCurrent = () => threadIdRef.current === threadId && environmentIdRef.current === targetEnvironment;
+    const abort = new AbortController();
     let snapshotVersion = executionVersionRef.current;
     const poller = createApprovalPoller({
-      read: () => { snapshotVersion = executionVersionRef.current; return request<PendingApprovals>('approval.pending', { threadId }); },
+      visible: () => document.visibilityState === 'visible',
+      read: () => {
+        snapshotVersion = executionVersionRef.current;
+        return request<PendingApprovals>('approval.pending', { threadId }, { signal: abort.signal, timeoutMs: 12_000 });
+      },
       onError: () => { if (isCurrent()) setApprovalStatusError(t('状态查询失败，正在自动重试。', 'Status check failed; retrying automatically.')); },
-      apply: (result) => {
-        if (!isCurrent() || snapshotVersion !== executionVersionRef.current
+      apply: (result, source) => {
+        if (!isCurrent() || (source === 'poll' && snapshotVersion !== executionVersionRef.current)
           || sendingRef.current.has(JSON.stringify([environmentIdRef.current, threadId]))) return;
         if (result.desktopStatusUnavailable) {
           setNativeState(null);
@@ -2410,6 +2454,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     void poller.refresh();
     return () => {
       poller.stop();
+      abort.abort();
       if (approvalPollRef.current === poller) approvalPollRef.current = null;
     };
   }, [authenticated, connectionEpoch, environmentId, online, request, threadId, updateExecution]);
@@ -2852,6 +2897,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           environmentId={environmentId}
           creatingNewSession={creatingNewSession}
           initialHistoryLoaded={initialHistoryLoaded}
+          onRetryHistory={headError && online && threadId && !historyLoading && !headPending
+            ? () => {
+              if (!pagedBack.current) jumpToLatest();
+              void loadHistory(threadId, null, selectedRequestRef.current, undefined, initialHistoryLoaded);
+            } : undefined}
           nextCursor={nextCursor}
           historyLoading={historyLoading}
           olderHistoryError={olderHistoryError}
@@ -2867,7 +2917,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           imageOnline={online}
           onRetryImages={retryImages}
           executionActive={executionActive}
-          progressAnimationReady={followState !== 'checking'}
+          progressAnimationReady={!headPending && followState !== 'checking'}
           liveProgressItemId={liveProgressItemId}
           onScroll={handleMessageScroll}
           onLoadOlder={loadOlder}
@@ -2996,8 +3046,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   ? t('向当前任务追加指令…', 'Steer the current run…')
                   : directDesktopDeliveryAvailable
                     ? t('直接发送到当前任务…', 'Send to the current run…')
-                  : online ? t('发送给当前 Codex…', 'Send to the current Codex…') : t('当前执行环境离线', 'Current environment is offline')}
-              disabled={!online || uploading}
+                  : online ? t('发送给当前 Codex…', 'Send to the current Codex…') : t('离线，可继续编辑草稿…', 'Offline. Continue drafting…')}
+              disabled={uploading || (!online && !threadId)}
             />
             <div className="composer-actions">
               {!expanded && multiline && <button type="button" className="expand-composer" aria-label={t('全屏编辑','Expand editor')}

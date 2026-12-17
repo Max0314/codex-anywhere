@@ -59,9 +59,10 @@ export class CodexDesktopClient {
       read: async threadId => ({ ...await this.readThreadState({ threadId }), threadId,
         turnId: null, canStop: false, approvals: [], model: '', reasoningEffort: '', serviceTier: '' }),
     });
-    this.messageModels = new DesktopMessageModels(async () => {
+    this.messageModels = new DesktopMessageModels(async (refresh) => {
       if (await this.legacyInputAvailable()) throw new Error('desktop_model_settings_changed');
       const client = await this.getClient();
+      if (refresh || (toolExpiry.get(client) ?? Infinity) <= Date.now()) await refreshDesktopTools(client, 4000);
       const fields = client.toolDefinitions.get('send_message_to_thread')?.inputSchema?.properties;
       if (!supportsAppToolsInput(client) || fields?.model?.type !== 'string' || fields?.thinking?.type !== 'string') {
         throw new Error('desktop_controls_unsupported');
@@ -331,7 +332,12 @@ export class CodexDesktopClient {
   }
 
   async getClient(timeoutMs = this.timeoutMs): Promise<NativePipeClient> {
-    if (this.client?.connected) return this.client;
+    if (this.client?.connected) {
+      const client = this.client;
+      if ((toolExpiry.get(client) ?? Infinity) <= Date.now()) await refreshDesktopTools(client, Math.min(timeoutMs, 4000));
+      if (this.client !== client || !client.connected) throw new Error('desktop_app_unavailable');
+      return client;
+    }
     if (this.discovery) return this.discovery;
     const generation = this.generation;
     const discovery = this.discoverClient(timeoutMs).then(client => {
@@ -406,16 +412,33 @@ function requireThreadId(value: unknown): string {
   return id;
 }
 
+const toolExpiry = new WeakMap<NativePipeClient, number>();
+const toolReads = new WeakMap<NativePipeClient, Promise<void>>();
+
+// Desktop may update tool schemas without dropping the connection. Swap the
+// complete inventory atomically and never replay a mutation to test support.
+function refreshDesktopTools(client: NativePipeClient, timeoutMs: number) {
+  const pending = toolReads.get(client);
+  if (pending) return pending;
+  const read = (async () => {
+    const result = await client.request('tools/list', { threadStartKind: 'all' }, timeoutMs);
+    if (!Array.isArray(result?.tools)) throw Error('desktop_controls_unsupported');
+    const definitions = new Map<string, JsonObject>();
+    for (const tool of result.tools) {
+      if (tool?.namespace === 'codex_app' && typeof tool.name === 'string') definitions.set(tool.name, tool);
+    }
+    client.toolDefinitions = definitions;
+    client.tools = new Set(definitions.keys());
+    toolExpiry.set(client, Date.now() + 60_000);
+  })().finally(() => toolReads.delete(client));
+  toolReads.set(client, read);
+  return read;
+}
+
 async function probePipe(pipePath: string, timeoutMs: number): Promise<NativePipeClient | null> {
   const client = new NativePipeClient(pipePath);
   try {
-    const result = await client.request('tools/list', { threadStartKind: 'all' }, timeoutMs);
-    client.tools = new Set((Array.isArray(result?.tools) ? result.tools : [])
-      .filter((tool: JsonObject) => tool.namespace === 'codex_app' && typeof tool.name === 'string')
-      .map((tool: JsonObject) => tool.name));
-    client.toolDefinitions = new Map((Array.isArray(result?.tools) ? result.tools : [])
-      .filter((tool: JsonObject) => tool.namespace === 'codex_app' && typeof tool.name === 'string')
-      .map((tool: JsonObject) => [tool.name, tool]));
+    await refreshDesktopTools(client, timeoutMs);
     if (!client.tools.has('send_message_to_thread')) {
       client.close();
       return null;

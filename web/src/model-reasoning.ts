@@ -7,7 +7,7 @@ export function reasoningEffortLabel(value: string) {
     none: ['无', 'None'], minimal: ['轻度', 'Light'], low: ['轻度', 'Light'], medium: ['中', 'Medium'],
     high: ['高', 'High'], xhigh: ['极高', 'X-high'], max: ['最大', 'Max'], ultra: ['超强', 'Ultra'],
   };
-  return labels[value] ? t(...labels[value]) : value;
+  return Object.hasOwn(labels, value) ? t(...labels[value]) : value;
 }
 
 export function reasoningSliderOptions(model: ModelOption | undefined) {

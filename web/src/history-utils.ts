@@ -280,6 +280,7 @@ export function historyFingerprint(turns: Turn[], progress?: unknown) {
       completedAt: turn.completedAt,
       items: turn.items?.map((item) => ({
         type: item.type,
+        name: item.name,
         turnId: item.turnId,
         phase: item.phase,
         status: item.status,
@@ -488,25 +489,42 @@ export function mergeHistorySnapshot(
       || (item.kind === 'progress' && next.kind === 'progress' && !item.attachment && !item.visualization
         && !next.attachment && !next.visualization
         && item.historyTurnId === next.historyTurnId && next.text.includes(item.text))));
+  if (!omitted.length) return result;
+  // A long turn can have thousands of rows outside the live tail. Index its
+  // surviving neighbours once instead of re-scanning the result for every pair.
+  const survivors = new Set(result.map(item => item.id));
+  const successorAt: (TimelineItem | undefined)[] = [];
+  let following: TimelineItem | undefined;
+  for (let i = current.length - 1; i >= 0; i--) {
+    successorAt[i] = following;
+    if (survivors.has(current[i].id)) following = current[i];
+  }
+  const insertBefore = new Map<string, TimelineItem[]>();
+  let previousIndex = -1;
   for (const item of omitted) {
-    const previousIndex = current.indexOf(item);
-    const successor = current.slice(previousIndex + 1).find((other) => result.some((next) => next.id === other.id));
-    let index = successor ? result.findIndex((next) => next.id === successor.id) : -1;
-    if (index < 0) {
-      const time = timelineTime(item);
-      index = time == null ? -1 : result.findIndex((next) => {
-        const nextTime = timelineTime(next);
-        return nextTime != null && nextTime > time;
-      });
+    previousIndex = current.indexOf(item, previousIndex + 1);
+    const successor = successorAt[previousIndex];
+    if (successor) {
+      const group = insertBefore.get(successor.id) || [];
+      group.push(item);
+      insertBefore.set(successor.id, group);
+      survivors.add(item.id);
+      continue;
     }
+    const time = timelineTime(item);
+    let index = time == null ? -1 : result.findIndex((next) => {
+      const nextTime = timelineTime(next);
+      return nextTime != null && nextTime > time;
+    });
     if (index < 0) {
-      const predecessor = current.slice(0, previousIndex).reverse().find((other) => result.some((next) => next.id === other.id));
+      const predecessor = current.slice(0, previousIndex).reverse().find(other => survivors.has(other.id));
       index = predecessor ? result.findIndex((next) => next.id === predecessor.id) + 1
         : Math.max(0, result.findIndex((next) => next.historyTurnId === item.historyTurnId));
     }
     result.splice(index, 0, item);
+    survivors.add(item.id);
   }
-  return result;
+  return insertBefore.size ? result.flatMap(item => [...(insertBefore.get(item.id) || []), item]) : result;
 }
 
 function timelineTime(item: TimelineItem) {

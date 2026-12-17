@@ -17,7 +17,7 @@ export function useConversationScroll(
     const root = rootRef.current;
     const content = contentRef.current;
     if (!root || !content) return undefined;
-    const pauseOnWheel = (event: WheelEvent) => { if (event.deltaY < 0) controller.pause(root); };
+    const pauseOnWheel = (event: WheelEvent) => { if (controller.following && event.deltaY < 0) controller.pause(root); };
     const pauseOnKey = (event: KeyboardEvent) => {
       if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) controller.pause(root);
     };
@@ -26,7 +26,7 @@ export function useConversationScroll(
     const touchMove = (event: TouchEvent) => {
       const next = event.touches[0]?.clientY;
       if (next == null || touchY == null) return;
-      if (next - touchY > 2) controller.pause(root);
+      if (controller.following && next - touchY > 2) controller.pause(root);
       touchY = next;
     };
     const visibility = () => {

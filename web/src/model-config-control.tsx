@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as SliderPointer } from 'react';
 import { friendlyError } from './app-utils';
+import { tierSpeed } from '../../src/shared/service-tier';
 import { t } from './i18n';
 import { CustomSelect } from './ui-components';
 import type { ModelConfigDraft, ModelOption, SessionModelConfig } from './app-types';
 import { reasoningEffortLabel, reasoningSliderOptions, reasoningSliderValue } from './model-reasoning';
 
 function fastTierAvailable(model: ModelOption | undefined) {
-  return Boolean(model?.serviceTiers.some((tier) => /(?:fast|priority)/i.test(`${tier.id} ${tier.name}`)));
+  return Boolean(model?.serviceTiers.some(tier => tierSpeed(tier.id, tier.name) === 'fast'));
 }
 
 export function ModelConfigControl({
@@ -59,12 +60,7 @@ export function ModelConfigControl({
     config?.desktopSpeeds?.filter(
       (speed) =>
         speed === 'standard' ||
-        tiers.some((tier) => {
-          const tierName = (tier.id + ' ' + tier.name).toLowerCase().replace(/[ _-]/g, '');
-          return speed === 'ultrafast'
-            ? tierName.includes('ultrafast')
-            : speed === 'fast' && !tierName.includes('ultrafast') && /priority|fast/.test(tierName);
-        }),
+        tiers.some(tier => tierSpeed(tier.id, tier.name) === speed),
     );
   const hasSpeed = Boolean(speeds?.length);
   const missing = !draftModel || !allEfforts.some((o) => o.reasoningEffort === draft?.reasoningEffort);
@@ -74,7 +70,8 @@ export function ModelConfigControl({
     effortOptions.findIndex((o) => o.reasoningEffort === draft?.reasoningEffort),
   );
   const progress = effortOptions.length > 1 ? (effortIndex / (effortOptions.length - 1)) * 100 : 0;
-  const configKey = JSON.stringify(config);
+  const configKey = JSON.stringify([config?.model, config?.reasoningEffort, config?.fastMode,
+    config?.collaborationMode, config?.planSupported, config?.hasOverride, selectedModel?.defaultReasoningEffort]);
   const restoreDraft = () => {
     if (!config) return setDraft(null);
     const value = config.reasoningEffort || reasoningSliderValue(selectedModel, '');
@@ -310,6 +307,8 @@ export function ModelConfigControl({
           <p className="model-config-hint" role="status">
             {friendlyError(new Error(config.unavailableReason))}
           </p>
+          {onRefresh && <button type="button" disabled={saving || loading}
+            onClick={() => { setOpen(false); onRefresh(); }}>{t('重新检测可用设置', 'Refresh available controls')}</button>}
           {config.hasOverride && onReset && (
             <button type="button" disabled={disabled || saving} onClick={reset}>
               {t('跟随电脑端', 'Follow computer')}
@@ -493,7 +492,7 @@ export function ModelConfigControl({
           {panel === 'speed' && (
             <div className="model-panel">
               <strong>{t('回答速度', 'Response speed')}</strong>
-              {hasSpeed && onSpeed ? (
+              {hasSpeed && onSpeed && !missing ? (
                 <>
                   <div className="mode-buttons">
                     {speeds!.map((speed) => (
@@ -572,7 +571,10 @@ export function ModelConfigControl({
               {(!config.planSupported || !persistentAvailable || managedPlan) && (
                 <>
                   <span>
-                    {config.appliesOnSend
+                    {config.appliesOnSend && !config.planSupported && !persistentAvailable
+                      ? t('当前桌面接口未开放已有会话的计划和持续模式。请在电脑端切换，或新建会话时选择。',
+                          'Desktop does not expose Plan or Persistent for this chat. Switch on Desktop or choose a mode in a new chat.')
+                      : config.appliesOnSend
                       ? t(
                           '此连接未开放全部模式。可在电脑端切换，或在手机新建会话时选择首轮模式。',
                           'Some modes require Desktop. You can also select a first-turn mode in a new chat.',
@@ -587,6 +589,10 @@ export function ModelConfigControl({
                 </>
               )}
             </div>
+          )}
+          {!missing && onRefresh && (panel === 'mode' || panel === 'speed') && (
+            <button type="button" className="model-link" disabled={saving || loading}
+              onClick={() => { setOpen(false); onRefresh(); }}>{t('重新检测可用设置', 'Refresh available controls')}</button>
           )}
           {missing && (
             <div className="model-panel">

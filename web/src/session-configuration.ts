@@ -2,6 +2,7 @@ import {
   useCallback, useEffect, useRef, useState,
 } from 'react';
 import { t } from './i18n';
+import { tierSpeed } from '../../src/shared/service-tier';
 import { loadEnvironmentValue, storeEnvironmentValue } from './execution-environments';
 import { normalizePermissionMode, type PermissionMode } from '../../src/shared/permission-mode';
 import type { BridgeRequest } from './bridge-request-manager';
@@ -133,7 +134,7 @@ export function useSessionConfiguration({
   }, [request, threadId]);
 
   const savePermissionMode = useCallback(async (mode: PermissionMode) => {
-    permissionRequestRef.current += 1;
+    const requestNumber = ++permissionRequestRef.current;
     setPermissionLoadingKey(null);
     const targetKey = selectionKeyRef.current;
     const targetThreadId = threadId;
@@ -155,7 +156,7 @@ export function useSessionConfiguration({
       };
     }
     if (!nextConfig.source) storeEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentId, mode);
-    if (selectionKeyRef.current === targetKey) {
+    if (selectionKeyRef.current === targetKey && permissionRequestRef.current === requestNumber) {
       setPermissionState({ key: targetKey, value: nextConfig });
     }
   }, [connectorStatus, environmentId, permissionConfig, request, threadId]);
@@ -184,13 +185,13 @@ export function useSessionConfiguration({
         const native = desktopStateRef.current;
         // A native snapshot can arrive before the catalog response. Do not
         // downgrade an already recovered header until the next 15-second poll.
-        const recovered = !config.appliesOnSend && config.readOnly && config.models.length && native?.threadId === threadId
+        const recovered = !config.appliesOnSend && !config.unavailableReason && config.readOnly && config.models.length && native?.threadId === threadId
           && native.status !== 'unknown' && native.model === config.model && native.reasoningEffort === config.reasoningEffort;
         const tier = native?.serviceTier || 'default';
         const option = config.models.find(model => model.model === config.model)?.serviceTiers.find(value => value.id === tier);
         setModelState({ key: targetKey, value: recovered ? { ...config, source: 'desktop', readOnly: false,
             ...(native?.collaborationMode ? {collaborationMode:native.collaborationMode,planSupported:true} : {}),
-            serviceTier: tier, fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } : config });
+            serviceTier: tier, fastMode: tierSpeed(tier, option?.name) === 'fast' } : config });
         // Retry a cold catalog once. A non-empty catalog can also predate a Desktop model update.
         retry = attempt === 0 && (!config.models.length || Boolean(!refreshCatalog && config.appliesOnSend
           && config.model && !config.models.some(model => model.model === config.model)));
@@ -198,7 +199,9 @@ export function useSessionConfiguration({
         if (!isLatest()) return;
         const message = error instanceof Error ? error.message : '';
         retry = attempt === 0 && /^(?:desktop_input_not_ready|desktop_input_unavailable|desktop_model_unavailable|desktop_state_\w+|request_timeout)$|timeout/i.test(message);
-        setModelState(previous => previous?.key === targetKey ? previous : { key: targetKey, value: null });
+        setModelState(previous => previous?.key === targetKey && previous.value
+          ? { key: targetKey, value: { ...previous.value, readOnly: true, desktopSpeeds: [], unavailableReason: 'model_catalog_unavailable' } }
+          : { key: targetKey, value: null });
       } finally {
         if (isLatest()) {
           if (retry) retryTimer = setTimeout(() => { void read(1, true); }, 800);
@@ -242,12 +245,12 @@ export function useSessionConfiguration({
   }, [request, threadId]);
 
   useEffect(() => {
-    if (!desktopState?.model || desktopState.threadId !== threadId) return;
+    if (!desktopState?.model || desktopState.threadId !== threadId || desktopState.status === 'unknown') return;
     setModelState(previous => {
-      if (previous?.key === selectionKey && previous.value?.appliesOnSend) return previous;
+      if (previous?.key === selectionKey && (previous.value?.appliesOnSend || previous.value?.unavailableReason)) return previous;
       if (previous?.key !== selectionKey || !previous.value) return { key: selectionKey, value: {
         model: desktopState.model!, reasoningEffort: desktopState.reasoningEffort || '',
-        serviceTier: desktopState.serviceTier || null, fastMode: /fast|priority/i.test(desktopState.serviceTier || ''),
+        serviceTier: desktopState.serviceTier || null, fastMode: tierSpeed(desktopState.serviceTier || '') === 'fast',
         source: 'desktop', readOnly: true, models: [],
       } };
       const tier = desktopState.serviceTier || 'default';
@@ -257,7 +260,7 @@ export function useSessionConfiguration({
       return { key: selectionKey, value: { ...previous.value, source: 'desktop', readOnly: !previous.value.models.length, model: desktopState.model!,
         collaborationMode:desktopState.collaborationMode,planSupported:Boolean(desktopState.collaborationMode),
         reasoningEffort: desktopState.reasoningEffort || '', serviceTier: tier,
-        fastMode: /fast|priority/i.test(`${tier} ${option?.name || ''}`) } };
+        fastMode: tierSpeed(tier, option?.name) === 'fast' } };
     });
   }, [desktopState, selectionKey, threadId]);
 

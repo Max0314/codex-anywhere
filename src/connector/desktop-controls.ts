@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { selectServiceTier, tierSpeed } from '../shared/service-tier.js';
 import { DesktopUserInput, classifyDesktopError } from './desktop-user-input.js';
 import { measureOperation } from './operation-metrics.js';
 import { desktopPermissionConfig, desktopPermissionSettings, type PermissionCapabilities } from './desktop-permissions.js';
@@ -160,16 +161,16 @@ export class DesktopControls {
     const tier = models.find(m => m.model === owner.settings.model)?.serviceTiers?.find((t: Value) => t.id === serviceTier);
     return { model: owner.settings.model, reasoningEffort, serviceTier,
       ...(current && summary?.collaborationMode ? {collaborationMode:summary.collaborationMode,planSupported:true} : {}),
-      fastMode: Boolean(serviceTier && /fast|priority/i.test(`${serviceTier} ${tier?.name || ''}`)),
+      fastMode: Boolean(serviceTier && tierSpeed(serviceTier, tier?.name) === 'fast'),
       source: 'desktop' as const, readOnly: !current || !models.length, models };
   }
   async updateModel(threadId: string, value: Value, models: Value[]) {
     const model = models.find(m => m.model === value.model);
     if (!model) throw new Error('model_not_available');
     if (!model.supportedReasoningEfforts.some((r: Value) => r.reasoningEffort === value.reasoningEffort)) throw new Error('reasoning_effort_not_available');
-    const tier = value.fastMode === true ? model.serviceTiers.find((t: Value) => /fast|priority/i.test(`${t.id} ${t.name}`))
-      : model.serviceTiers.find((t: Value) => t.id === model.defaultServiceTier) || model.serviceTiers.find((t: Value) => /default|standard/i.test(`${t.id} ${t.name}`)) || { id: 'default' };
-    if (!tier) throw new Error('fast_mode_not_available');
+    const fast = value.fastMode === true;
+    const serviceTier = selectServiceTier(model.serviceTiers, model.defaultServiceTier, fast) || (fast ? null : 'default');
+    if (!serviceTier) throw new Error('fast_mode_not_available');
     const before = await this.snapshot(threadId, true, false);
     if (before.summary.status === 'active' || before.state.threadGoal?.status === 'active' || before.state.requests?.length) throw new Error('model_config_turn_active');
     if (before.summary.status !== 'idle') throw new Error('desktop_model_unavailable');
@@ -179,7 +180,7 @@ export class DesktopControls {
     const collaborationMode = mode && {mode,settings:{model:model.model,reasoning_effort:value.reasoningEffort,developer_instructions:null}};
     try {
       const result = await this.input.pipe.request('thread-follower-update-thread-settings', {
-        conversationId: threadId, threadSettings: { model: model.model, effort: value.reasoningEffort, serviceTier: tier.id,
+        conversationId: threadId, threadSettings: { model: model.model, effort: value.reasoningEffort, serviceTier,
           ...(collaborationMode ? {collaborationMode} : {}) },
         condition: { ifModelEquals: before.state.latestModel, ifEffortEquals: before.state.latestReasoningEffort },
       }, 15000, before.owner);
@@ -190,12 +191,12 @@ export class DesktopControls {
     }
     await this.input.state.waitFor(threadId, before.owner, state => {
       const summary = desktopSummary(state, before.owner);
-      return summary.model === model.model && summary.reasoningEffort === value.reasoningEffort && summary.serviceTier === tier.id
+      return summary.model === model.model && summary.reasoningEffort === value.reasoningEffort && summary.serviceTier === serviceTier
         && (!mode || summary.collaborationMode === mode);
     }).catch(() => { throw new Error('desktop_settings_unconfirmed'); });
     const after = await this.modelConfig(threadId, models);
     if (mode && after.collaborationMode !== mode) throw Error('desktop_settings_unconfirmed');
-    if (after.model !== model.model || after.reasoningEffort !== value.reasoningEffort || after.serviceTier !== tier.id) throw new Error('desktop_settings_changed');
+    if (after.model !== model.model || after.reasoningEffort !== value.reasoningEffort || after.serviceTier !== serviceTier) throw new Error('desktop_settings_changed');
     return after;
   }
 

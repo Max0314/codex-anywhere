@@ -61,6 +61,31 @@ test('catalog refresh is coalesced, stale display is immediate, strict reads sti
   await assert.rejects(app.listModels(), /catalog failed/);
 });
 
+test('catalog pagination merges models, rejects cycles and never reuses an old runtime', async () => {
+  const app = new CodexAppServer();
+  app.ensureStarted = async () => {};
+  const model = (id: string) => ({ model: id, supportedReasoningEfforts: [null, { reasoningEffort: 'new_level' }] });
+  const calls: unknown[] = [];
+  app.rpcRaw = async (_method, params) => {
+    calls.push(params?.cursor);
+    return (params?.cursor ? { data: [model('a'), model('b')] }
+      : { data: [model('a'), null, { ...model('hidden'), hidden: true }], nextCursor: 'two' }) as any;
+  };
+  const [one, two] = await Promise.all([app.listModels(), app.listModels()]);
+  assert.deepEqual(calls, [undefined, 'two']);
+  assert.deepEqual(one.map(m => m.model), ['a', 'b']);
+  assert.equal(one, two);
+  app.rpcRaw = async () => ({ data: [model('c')], nextCursor: 'cycle' }) as any;
+  await assert.rejects(app.listModels({ refresh: true }), /model_catalog_unavailable/);
+  assert.equal(await app.listModels(), one);
+  app.child = {} as NonNullable<typeof app.child>;
+  app.handleExit(new Error('replaced'));
+  assert.equal(app.modelCatalogCache, null);
+  app.rpcRaw = async () => ({ data: [] }) as any;
+  await assert.rejects(app.listModels(), /model_catalog_unavailable/);
+  assert.equal(app.modelCatalogCache, null);
+});
+
 test('operation diagnostics are bounded and exclude error details and payloads', async () => {
   for (let i = 0; i < 140; i++) await measureOperation('model.owner', async () => null);
   await assert.rejects(measureOperation('model.catalog', async () => { throw new Error('timeout secret-path-token'); }));

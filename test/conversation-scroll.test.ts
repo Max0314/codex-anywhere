@@ -36,6 +36,25 @@ test('reading even 80px above the bottom survives live updates; reaching bottom 
   assert.equal(controller.onScroll(root), false, 'own correction is not user input');
 });
 
+test('a continuous swipe reuses the timeline index until content changes', () => {
+  const {root,controller,rows}=viewport();
+  const query = root.querySelectorAll.bind(root);
+  let scans = 0;
+  root.querySelectorAll = ((s: string) => { scans++; return query(s); }) as HTMLElement['querySelectorAll'];
+  controller.restore(root);
+  controller.pause(root);
+  for (let i = 0; i < 80; i++) {
+    root.scrollTop -= 3;
+    controller.onScroll(root);
+  }
+  assert.equal(scans, 1);
+  rows.forEach(row => { row.y += 310; });
+  root.scrollHeight += 310;
+  controller.restore(root);
+  assert.equal(scans, 2);
+  assert.equal(root.scrollTop, 570);
+});
+
 test('mobile layout changes stay at the latest edge, and jumping there cancels an older-page anchor', () => {
   const {root,controller,rows}=viewport();
   controller.restore(root);

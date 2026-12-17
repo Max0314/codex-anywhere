@@ -1,5 +1,6 @@
 import { editIdentifier, editText, editToken, messageEditInput } from './message-edit.js';
 import { spawn } from 'node:child_process';
+import { selectServiceTier, tierSpeed } from '../shared/service-tier.js';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -151,6 +152,7 @@ export class CodexAppServer extends EventEmitter {
   sessionPermissionModes: Map<string, PermissionMode>;
   modelCatalogCache: { expiresAt: number; models: ModelOption[] } | null;
   private modelCatalogRead: Promise<ModelOption[]> | null = null;
+  private planRead?: Promise<boolean>;
   private sessionListReads = new Map<string, Promise<any[]>>();
   private historyReplacement = 0;
   turnDiffs: Map<string, TurnDiffDocument>;
@@ -620,11 +622,17 @@ export class CodexAppServer extends EventEmitter {
       readOnly: true, source: 'persisted' as const, models };
   }
 
-  private async supportsPlan() {
-    try {
-      const result = await this.rpcRaw('collaborationMode/list', {}, 3000);
-      return ['default','plan'].every(mode => result.data.some((item:JsonObject) => item.mode === mode));
-    } catch { return false; }
+  private supportsPlan() {
+    if (!this.planRead) {
+      const reading = this.rpcRaw('collaborationMode/list', {}, 3000).then(result =>
+        Array.isArray(result?.data) && ['default','plan'].every(mode =>
+          result.data.some((item: JsonObject) => item?.mode === mode)),
+      ).catch(() => false).finally(() => {
+        if (this.planRead === reading) this.planRead = undefined;
+      });
+      this.planRead = reading;
+    }
+    return this.planRead;
   }
 
   async firstTurnOptions(directory: unknown) {
@@ -701,11 +709,8 @@ export class CodexAppServer extends EventEmitter {
       throw new Error('reasoning_effort_not_available');
     }
     const fastMode = value.fastMode === true;
-    const fastTier = model.serviceTiers.find((tier) => /(?:fast|priority)/i.test(`${tier.id} ${tier.name}`));
-    if (fastMode && !fastTier) throw new Error('fast_mode_not_available');
-    const standardTier = model.serviceTiers.find((tier) => tier.id === model.defaultServiceTier)
-      || model.serviceTiers.find((tier) => /default|standard/i.test(`${tier.id} ${tier.name}`));
-    const serviceTier = fastMode ? fastTier!.id : standardTier?.id || model.defaultServiceTier || null;
+    const serviceTier = selectServiceTier(model.serviceTiers, model.defaultServiceTier, fastMode) || null;
+    if (fastMode && !serviceTier) throw new Error('fast_mode_not_available');
     const params = {
       threadId: resolvedThreadId,
       model: model.model,
@@ -948,23 +953,42 @@ export class CodexAppServer extends EventEmitter {
 
   private async readModelCatalog(): Promise<ModelOption[]> {
     await this.ensureStarted();
-    const result = await this.rpcRaw('model/list', { limit: 100, includeHidden: false });
-    const models = (Array.isArray(result?.data) ? result.data : []).map((model: JsonObject) => ({
+    const runtime = this.child;
+    const catalog = new Map<string, JsonObject>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const result = await this.rpcRaw('model/list', { limit: 100, includeHidden: false, ...(cursor && { cursor }) }, 6000);
+      if (runtime !== this.child || !Array.isArray(result?.data) || result.data.length > 100) throw Error('model_catalog_unavailable');
+      for (const model of result.data) {
+        const id = model?.model || model?.id;
+        if (typeof id === 'string' && id && !model.hidden && !catalog.has(id)) catalog.set(id, model);
+      }
+      const next = result.nextCursor;
+      if (next == null || next === '') break;
+      if (typeof next !== 'string' || next.length > 4096 || cursors.has(next) || cursors.size >= 9) {
+        throw Error('model_catalog_unavailable');
+      }
+      cursors.add(next);
+      cursor = next;
+    } while (cursor);
+    const models = [...catalog.values()].map((model: JsonObject) => ({
       model: String(model.model || model.id || ''),
       displayName: String(model.displayName || model.model || model.id || ''),
       description: String(model.description || ''),
       supportedReasoningEfforts: (Array.isArray(model.supportedReasoningEfforts)
-        ? model.supportedReasoningEfforts : []).map((option: JsonObject) => ({
+        ? model.supportedReasoningEfforts : []).filter((o: JsonObject) => typeof o?.reasoningEffort === 'string').map((option: JsonObject) => ({
         reasoningEffort: String(option.reasoningEffort || ''),
         description: String(option.description || ''),
       })).filter((option: { reasoningEffort: string }) => option.reasoningEffort),
       defaultReasoningEffort: String(model.defaultReasoningEffort || ''),
-      serviceTiers: (Array.isArray(model.serviceTiers) ? model.serviceTiers : []).map((tier: JsonObject) => ({
+      serviceTiers: (Array.isArray(model.serviceTiers) ? model.serviceTiers : []).filter((t: JsonObject) => typeof t?.id === 'string').map((tier: JsonObject) => ({
         id: String(tier.id || ''), name: String(tier.name || ''), description: String(tier.description || ''),
       })).filter((tier: { id: string }) => tier.id),
       defaultServiceTier: model.defaultServiceTier == null ? null : String(model.defaultServiceTier),
       isDefault: model.isDefault === true,
     })).filter((model: ModelOption) => model.model && model.supportedReasoningEfforts.length);
+    if (!models.length) throw Error('model_catalog_unavailable');
     this.modelCatalogCache = { expiresAt: Date.now() + 5 * 60_000, models };
     return models;
   }
@@ -1628,6 +1652,9 @@ export class CodexAppServer extends EventEmitter {
   handleExit(error: Error, child = this.child) {
     if (!child || this.child !== child) return;
     this.child = null;
+    this.modelCatalogCache = null;
+    this.modelCatalogRead = null;
+    this.planRead = undefined;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(error);
@@ -1645,7 +1672,7 @@ function isFastServiceTier(serviceTier: unknown, models: ModelOption[], selected
   const tierId = String(serviceTier || '');
   const model = models.find((candidate) => candidate.model === String(selectedModel || ''));
   const tier = model?.serviceTiers.find((candidate) => candidate.id === tierId);
-  return /(?:fast|priority)/i.test(`${tierId} ${tier?.name || ''}`);
+  return tierSpeed(tierId, tier?.name) === 'fast';
 }
 
 function normalizeModelReasoningEffort(model: ModelOption, value: unknown) {

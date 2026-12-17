@@ -66,7 +66,7 @@ export function friendlyError(error: unknown) {
   if (message === 'desktop_request_too_large') return t('消息超过桌面通道大小限制，尚未发送。请缩短内容后重试。', 'The message exceeds the desktop channel size limit and was not sent. Shorten it and try again.');
   if (message === 'desktop_input_unavailable') return t('桌面原生输入通道尚未就绪。请打开目标会话并确认 Codex 已更新后重试。', 'Desktop native input is not ready. Open the target chat and check your Codex version before retrying.');
   if (message === 'desktop_input_unsupported') return t('当前 Codex 版本不支持此原生操作，需要更新 Connector 的协议适配。', 'This Codex version does not support this native operation. Update the Connector protocol adapter.');
-  if (message === 'desktop_controls_unsupported') return t('当前 Codex 版本未提供远程控制接口，请在电脑端修改设置或停止任务。消息仍可发送。', 'This Codex version does not expose remote controls. Change settings or stop the task on your computer. Messaging remains available.');
+  if (message === 'desktop_controls_unsupported') return t('当前 Codex 版本未提供此控制接口，请在电脑端操作。', 'This Codex version does not expose this control. Use Desktop.');
   if (message === 'desktop_state_incompatible') return t('Codex 桌面状态格式已变化，当前无法确认设置。请更新 Anywhere 连接器后重试。', 'The Codex Desktop state format changed. Update the Anywhere Connector and retry to confirm settings.');
   if (message === 'desktop_input_not_ready' || message.startsWith('desktop_state_')) return t('暂时无法读取桌面会话状态，请在电脑上打开该会话后重试。', 'Desktop chat state is unavailable. Open the chat on your computer and retry.');
   if (message === 'desktop_settings_changed') return t('桌面设置已变化，未能确认本次修改。请刷新后检查设置。', 'Desktop settings changed. Refresh and check the current settings.');
@@ -87,6 +87,7 @@ export function friendlyError(error: unknown) {
   if (message.startsWith('desktop_rename_failed:')) return t('桌面 Codex 未能修改会话名称，请确认桌面应用可用后重试。', 'Codex Desktop could not rename the task. Make sure the desktop app is available and try again.');
   if (message === 'session_delivery_mismatch') return t('桌面返回了不同的会话标识，页面已阻止自动切换。请刷新会话列表后重试。', 'Desktop returned a different session ID, so the page blocked the automatic switch. Refresh the session list and try again.');
   if (message === 'model_config_turn_active') return t('当前任务仍在执行，完成后再修改模型配置。', 'Wait for the current run to finish before changing model settings.');
+  if (message === 'model_catalog_unavailable') return t('模型目录未能完整读取，请重新检测可用设置。', 'The model list is incomplete. Refresh available controls.');
   if (message === 'model_not_available') return t('所选模型当前不可用，请重新选择。', 'The selected model is unavailable. Choose another model.');
   if (message === 'reasoning_effort_not_available') return t('当前模型不支持所选思考强度。', 'This model does not support the selected reasoning effort.');
   if (message === 'fast_mode_not_available') return t('当前模型不支持快速模式。', 'Fast mode is not available for this model.');

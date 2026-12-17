@@ -312,7 +312,7 @@ async function dispatchAction({
           allowUnknownModel: (error as Error).message === 'desktop_controls_unsupported' && Boolean(desktop.messageModels),
         }));
         if ((error as Error).message === 'desktop_controls_unsupported' && desktop.messageModels) {
-          try { return await desktop.messageModels.read(threadId, config); }
+          try { return await desktop.messageModels.read(threadId, config, payload.refreshCatalog === true); }
           catch (modelError) { if ((modelError as Error).message !== 'desktop_controls_unsupported') throw modelError; }
         }
         return (error as Error).message === 'desktop_controls_unsupported'

@@ -36,6 +36,7 @@ type ConversationTimelineProps = {
   environmentId: string;
   creatingNewSession: boolean;
   initialHistoryLoaded: boolean;
+  onRetryHistory?: () => void;
   nextCursor: string | null;
   historyLoading: boolean;
   olderHistoryError: boolean;
@@ -73,6 +74,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   environmentId,
   creatingNewSession,
   initialHistoryLoaded,
+  onRetryHistory,
   nextCursor,
   historyLoading,
   olderHistoryError,
@@ -140,6 +142,9 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       }}>{t(`待回答 · ${pending} 个问题`,`Questions to answer · ${pending}`)} <span aria-hidden="true">›</span></button>}
       <div className="message-list" ref={messageListRef} onScroll={onScroll}>
       <div className="message-list-content" ref={messageContentRef}>
+        {onRetryHistory && <button type="button" className="load-older failed" onClick={onRetryHistory}>
+          {t('最近记录未加载完整，点击重试', 'Recent messages incomplete. Tap to retry')}
+        </button>}
         {threadId && initialHistoryLoaded && nextCursor && (
           <button
             ref={olderHistorySentinelRef}
@@ -160,7 +165,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         {awaitingVisibleHistory && (
           <div className="history-skeleton">{t('正在加载最近记录…', 'Loading recent messages…')}</div>
         )}
-        {!timeline.length && !awaitingVisibleHistory && (
+        {!timeline.length && !awaitingVisibleHistory && !onRetryHistory && (
           <div className="empty-conversation">
             <div className="brand-mark small">C</div>
             <h2>{threadId

@@ -2,25 +2,55 @@ import type { HistoryPage } from './app-types';
 import type { BridgeRequest } from './bridge-request-manager';
 import { attachLatestAssistantFileChanges, historyItems, mergeHistorySnapshot } from './history-utils';
 
+// Pagination may overlap the first live read, but a new head invalidates both
+// old reads (notably after an edit). Abort removes obsolete frames from replay.
+export class HistoryReads {
+  private head?: AbortController;
+  private older?: AbortController;
+  start(cursor: string | null) {
+    if (!cursor) this.cancel();
+    else this.older?.abort();
+    const read = new AbortController();
+    if (cursor) this.older = read;
+    else this.head = read;
+    return read.signal;
+  }
+  cancel() {
+    this.head?.abort();
+    this.older?.abort();
+    this.head = this.older = undefined;
+  }
+}
+
 export async function loadHistoryPage(
   request: BridgeRequest, threadId: string, cursor: string | null, limit: number,
   onConversation?: (result: { page: HistoryPage; items: ReturnType<typeof historyItems> }) => void,
   firstPage?: HistoryPage,
+  signal?: AbortSignal,
 ) {
+  const project = (page: HistoryPage) => attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress);
+  let projected: ReturnType<typeof project> | undefined;
   const results = await Promise.allSettled([
-    (firstPage ? Promise.resolve(firstPage) : request<HistoryPage>('session.turns.list', { threadId, cursor, limit, mode: 'conversation' })).then(page => { onConversation?.({ page, items: attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress) }); return page; }),
+    (firstPage ? Promise.resolve(firstPage) : request<HistoryPage>('session.turns.list',
+      { threadId, cursor, limit, mode: 'conversation' }, { signal, timeoutMs: 20_000 })).then(page => {
+      signal?.throwIfAborted();
+      projected = project(page);
+      if (!cursor) onConversation?.({ page, items: projected });
+      return page;
+    }),
     cursor ? Promise.resolve(null) : request<HistoryPage>(
-      'session.turns.list', { threadId, limit: 2, mode: 'live' }, { timeoutMs: 5_000 },
+      'session.turns.list', { threadId, limit: 2, mode: 'live' }, { timeoutMs: 5_000, ...(signal && { signal }) },
     ).catch(() => null),
   ]);
+  signal?.throwIfAborted();
   const historyFailed = results[0].status === 'rejected';
   const live = results[1].status === 'fulfilled' ? results[1].value : null;
   const page = results[0].status === 'fulfilled' ? results[0].value : live;
   if (!page) throw results[0].status === 'rejected' ? results[0].reason : new Error('history_unavailable');
-  const current = attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress);
+  const current = historyFailed ? project(page) : projected!;
   const snapshot = live?.turns.length ? live : null;
-  if (!snapshot) return { page, snapshot, items: current, historyFailed };
-  const latest = attachLatestAssistantFileChanges(historyItems(snapshot.turns, snapshot.source), snapshot.turnProgress);
+  if (!snapshot || historyFailed) return { page, snapshot, items: current, historyFailed };
+  const latest = project(snapshot);
   const turnIds = new Set(latest.map((item) => item.historyTurnId).filter((id): id is string => Boolean(id)));
   // A bounded live tail can omit the user's input or a final answer that the
   // summary already has. Retain those messages when adding process details.

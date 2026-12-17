@@ -2,6 +2,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CodexDesktopClient, supportsAppToolsInput } from '../src/connector/codex-desktop.js';
 import { NativeRequestError } from '../src/connector/desktop-native-pipe.js';
+import { selectServiceTier, tierSpeed } from '../src/shared/service-tier.js';
+
+test('fast and ultrafast are distinct and standard never implicitly opts into priority', () => {
+  const tiers = [{ id: 'ultrafast', name: 'Ultra Fast' }, { id: 'priority', name: 'Fast' }];
+  assert.equal(selectServiceTier(tiers, 'priority', true), 'priority');
+  assert.equal(selectServiceTier(tiers, 'priority', false), undefined);
+  assert.equal(selectServiceTier(tiers.slice(0, 1), null, true), undefined);
+  assert.equal(tierSpeed('standard', 'Fast'), 'standard');
+  assert.equal(tierSpeed('new', 'Ultra Fast'), 'ultrafast');
+  assert.equal(tierSpeed('fastest'), undefined);
+});
+
+test('Desktop schema refresh coalesces reads, marks a removed mode and never calls a write tool', async () => {
+  const { desktop, client } = fixture();
+  const current = {model:'astra', models:[{ model:'astra', supportedReasoningEfforts: [{reasoningEffort:'high'}] }]};
+  let calls = 0;
+  const schema = structuredClone(inputSchema);
+  Object.assign(schema.properties, {collaborationMode:{type:'string', enum:['default','plan']}});
+  client.request = (async (method: string) => {
+    assert.equal(method, 'tools/list');
+    calls++;
+    return { tools: [{namespace:'codex_app',name:'send_message_to_thread',inputSchema: calls === 1 ? schema : inputSchema}] };
+  }) as any;
+  try {
+    const read = () => desktop.messageModels.read('a', current, true);
+    const [config] = await Promise.all([read(),read()]);
+    assert.equal(config.planSupported, true);
+    assert.equal(calls, 1);
+    await desktop.messageModels.update('a', {model:'astra',reasoningEffort:'high',fastMode:false,collaborationMode:'plan'},current);
+    const changed = await read();
+    assert.equal(changed.readOnly, true);
+    assert.equal(changed.hasOverride, true);
+    await assert.rejects(desktop.sendMessage({ ...message, threadId:'a' }), /desktop_input_settings_failed/);
+    assert.equal((await desktop.messageModels.reset('a',current)).hasOverride,false);
+    assert.equal(calls,2);
+  } finally { desktop.close(); }
+});
 
 const inputSchema = { type: 'object', properties: {
   threadId: { type: 'string' }, prompt: { type: 'string' }, hostId: { type: 'string' },

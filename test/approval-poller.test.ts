@@ -72,3 +72,37 @@ test('native pushes apply approvals immediately and reduce polling while preserv
     assert.equal(reads, 2, 'push does not eliminate recovery checks');
   } finally { poller.stop(); }
 });
+test('a native approval push supersedes an older poll and is identified as fresh', async () => {
+  let finish!: (result: PendingApprovals) => void;
+  const applied: string[] = [];
+  const poller = createApprovalPoller({
+    read: () => new Promise(resolve => { finish = resolve; }),
+    apply: (result, source) => applied.push(source + '-' + result.approvals.length),
+    onError: () => assert.fail(),
+  });
+  try {
+    const pending = poller.refresh();
+    await Promise.resolve();
+    poller.push({ approvals: [{approvalId:'new', threadId:'one', kind:'command'}] });
+    finish({approvals: []});
+    await pending;
+    assert.deepEqual(applied, ['push-1']);
+  } finally { poller.stop(); }
+});
+
+test('hidden tabs pause background reads, while a verified wake can refresh immediately', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let visible = false;
+  let reads = 0;
+  const poller = createApprovalPoller({
+    visible: () => visible, read: async () => { reads++; return { approvals: [] }; },
+    apply() {}, onError() { assert.fail(); },
+  });
+  await poller.refresh();
+  t.mock.timers.tick(4000);
+  assert.equal(reads, 0);
+  visible = true;
+  await poller.refresh();
+  assert.equal(reads, 1);
+  poller.stop();
+});

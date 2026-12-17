@@ -40,6 +40,12 @@ Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` 
 
 In conversation messages, the local attachment icon and title form one tap target. Linked images load on demand. Downloading an original still requires confirmation.
 
+### Recovery and Codex capability checks
+
+The Web app keeps the current timeline while checking a resumed connection. It coalesces rapid wake-ups, refreshes a recent page after a longer gap and keeps an older reading position anchored. Offline drafts remain in memory in the open tab. Reconnecting does not submit a draft. The thumbnail cache targets 48 entries and 16 MiB of encoded data, allowing visible images to stay until they leave the viewport.
+
+After a Codex update, run `npm run build:node` and `node scripts/check-codex-compat.mjs` on the PC. The check lists runtime capabilities for Astra or the default model without opening a chat or sending a message. On Windows it distinguishes Desktop message controls from app-server capabilities. Exit 2 means no compatible Desktop input was detected. It does not verify actual delivery. The mode and speed panels can refresh the inventory. A removed mode can be cleared by following Desktop again.
+
 ## Windows Connector updates
 
 Windows 0.5.0-fribench.13 checks that unlinking the verified installer actually removed the file. The running client retries after installation with a bounded delay and leaves changed packages and other versions alone.

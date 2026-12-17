@@ -8,7 +8,7 @@ export type MessageModelFields = { model: Value; thinking: Value; speeds?: strin
 export class DesktopMessageModels {
   private settings;
 
-  constructor(private fields: () => Promise<MessageModelFields>, private filePath?: string) {
+  constructor(private fields: (refresh?: boolean) => Promise<MessageModelFields>, private filePath?: string) {
     this.settings = loadSessionModelSettings(filePath);
   }
 
@@ -18,10 +18,10 @@ export class DesktopMessageModels {
       ...(value.collaborationMode ? {collaborationMode:value.collaborationMode} : {}) } : undefined;
   }
 
-  async read(threadId: string, current: Value) {
+  async read(threadId: string, current: Value, refresh = false) {
     const preference = this.snapshot(threadId);
     let fields: MessageModelFields;
-    try { fields = await this.fields(); }
+    try { fields = await this.fields(refresh); }
     catch (error) {
       if ((error as Error).message !== 'desktop_controls_unsupported') throw error;
       // Keep a previous choice visible and clearable if a future host removes
@@ -40,20 +40,21 @@ export class DesktopMessageModels {
       }).filter((model: Value) => model.supportedReasoningEfforts.length);
     const mode = fields.collaborationMode;
     const planSupported = Boolean(mode && Array.isArray(mode.enum) && accepts(mode,'plan') && accepts(mode,'default'));
+    const incompatible = preference?.collaborationMode && !planSupported;
     return { ...current, model: preference?.model || current.model,
-      desktopSpeeds:fields.speeds, planSupported,
+      desktopSpeeds:incompatible ? [] : fields.speeds, planSupported,
       collaborationMode:preference?.collaborationMode || current.collaborationMode,
       reasoningEffort: preference?.thinking || current.reasoningEffort,
       serviceTier: null, fastMode: false, fastModeSupported: false,
       lastSavedFastMode: current.serviceTier == null ? undefined : current.fastMode === true,
       source: 'message', appliesOnSend: true, hasOverride: Boolean(preference),
-      readOnly: !models.length, unavailableReason: undefined, models };
+      readOnly: !models.length || Boolean(incompatible), unavailableReason: incompatible ? 'desktop_input_settings_failed' : undefined, models };
   }
 
   async update(threadId: string, draft: Value, current: Value) {
     requireThread(threadId);
     const config = await this.read(threadId, current);
-    const mode = draft.collaborationMode;
+    const mode = draft.collaborationMode ?? this.snapshot(threadId)?.collaborationMode;
     if (mode !== undefined && (!config.planSupported || !['default','plan'].includes(mode)
       || (mode === 'plan' && draft.reasoningEffort === 'persistent'))) throw Error('desktop_controls_unsupported');
     if (config.unavailableReason) throw new Error(config.unavailableReason);
@@ -81,6 +82,7 @@ export class DesktopMessageModels {
     next.delete(threadId);
     saveSessionModelSettings(this.filePath, next);
     this.settings = next;
+    if (config.unavailableReason === 'desktop_input_settings_failed') return this.read(threadId, current);
     return { ...config, model: current.model, reasoningEffort: current.reasoningEffort,
       collaborationMode:current.collaborationMode, hasOverride: false };
   }
@@ -88,7 +90,7 @@ export class DesktopMessageModels {
 
 export function accepts(field: Value, value: string) {
   return typeof value === 'string' && Boolean(value) && value.length <= 160
-    && field.type === 'string' && (!Array.isArray(field.enum) || field.enum.includes(value));
+    && field.type === 'string' && (field.enum === undefined || (Array.isArray(field.enum) && field.enum.includes(value)));
 }
 
 function requireThread(threadId: string) {
