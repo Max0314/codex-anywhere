@@ -60,6 +60,8 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
     }, 100);
     return () => clearInterval(timer);
   }, [access, account?.key]);
+  // Only the status-bar surface needs a fresh paint, not the app or its scroll position.
+  const [phoneInset, setPhoneInset] = useState('');
   const [theme, setTheme] = useState(
     () => { try { return localStorage.getItem("bridge.theme") || "system"; } catch { return "system"; } },
   );
@@ -152,7 +154,11 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   useLayoutEffect(() => {
     try { localStorage.setItem("bridge.theme", theme); } catch { /* keep the in-page theme */ }
     const media = matchMedia("(prefers-color-scheme: dark)");
+    const standalone = matchMedia("(display-mode: standalone)");
+    let frame = 0;
     const apply = () => {
+      const phone = /iPhone/i.test(navigator.userAgent) &&
+        (standalone.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
       const dark = theme === "dark" || (theme === "system" && media.matches);
       const scheme = dark ? "dark" : "light";
       const color = dark ? "#212121" : "#ffffff";
@@ -161,18 +167,32 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       root.style.colorScheme = scheme;
       root.style.backgroundColor = color;
       document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", scheme);
-      // Some mobile browsers only resample the toolbar on a newly inserted declaration.
-      const previous = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (previous?.content === color) return;
-      const meta = document.createElement("meta");
-      meta.name = "theme-color";
-      meta.content = color;
-      if (previous) previous.replaceWith(meta);
-      else document.head.append(meta);
+      root.toggleAttribute("data-iphone-standalone", phone);
+      setPhoneInset(phone ? color : '');
+      // On Home Screen the previous drawer layer can still be composited when
+      // the meta element changes. Publish the tint after the new inset is mounted.
+      cancelAnimationFrame(frame);
+      const publish = () => {
+        const previous = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+        if (!phone && previous?.content === color) return;
+        const meta = document.createElement("meta");
+        meta.name = "theme-color";
+        meta.content = color;
+        if (previous) previous.replaceWith(meta);
+        else document.head.append(meta);
+      };
+      if (phone) frame = requestAnimationFrame(publish);
+      else publish();
     };
     apply();
     media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    standalone.addEventListener("change", apply);
+    return () => {
+      cancelAnimationFrame(frame);
+      media.removeEventListener("change", apply);
+      standalone.removeEventListener("change", apply);
+      document.documentElement.removeAttribute("data-iphone-standalone");
+    };
   }, [theme]);
   const [deviceError,setDeviceError]=useState(false);
   const deviceDialogOpen=devices!==null;
@@ -209,7 +229,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   }
   return (
     <>
-      <div className="owner-theme-inset" aria-hidden="true" />
+      <div key={phoneInset} className="owner-theme-inset" aria-hidden="true" />
       {access === "ready" ? (
         <>{checkingVisible && <div className="login-shell owner-account-check" role="status">
           {restoreFailed ? <button type="button" onClick={()=>void check(true)}>连接暂不可用，点击重试</button> : '正在确认登录状态…'}

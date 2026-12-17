@@ -430,6 +430,25 @@ html[data-theme] body { background: var(--ui-bg); }
     background:var(--ui-bg); pointer-events:none; z-index:100;
   }
 }
+/* Keep transformed and dimmed layers out of the Home Screen status-bar area.
+   Some installations reserve the system bar and report a zero top inset. */
+@media (max-width:760px) {
+  html[data-iphone-standalone] {
+    --phone-top: max(8px, env(safe-area-inset-top, 0px));
+  }
+  html[data-iphone-standalone] .owner-theme-inset {
+    height:var(--phone-top);
+    background:var(--ui-bg);
+  }
+  html[data-theme][data-iphone-standalone] .drawer-backdrop,
+  html[data-theme][data-iphone-standalone] .sidebar {
+    top:var(--phone-top);
+  }
+  html[data-theme][data-iphone-standalone] .sidebar {
+    padding-top:calc(16px + env(safe-area-inset-top, 0px) - var(--phone-top));
+    background:var(--ui-bg);
+  }
+}
 html[data-theme] button, html[data-theme] a, html[data-theme] input, html[data-theme] textarea { -webkit-tap-highlight-color: transparent; }
 html[data-theme] :focus-visible { outline-color: var(--ui-muted); }
 html[data-theme] input:not([type="range"]):focus,

@@ -42,7 +42,7 @@ In conversation messages, the local attachment icon and title form one tap targe
 
 ### Mobile conversation controls
 
-Swipe right in a conversation to open the session list and left to close it. The left edge, editors, code blocks and image previews keep their own gestures. The coding tool menu fits its contents, scrolls when space is limited and dismisses on an outside tap. Appearance changes apply while the session list stays open. Media previews follow the selected appearance. The browser controls the final toolbar tint.
+Swipe right from the left third of a conversation, outside the first 16 CSS pixels, to open the session list. Swipe left on a session row or the backdrop to close it. Once a horizontal drag starts, vertical movement does not scroll the conversation. Editors, code blocks and image previews keep their own gestures. The coding tool menu fits its contents, scrolls when space is limited and dismisses on an outside tap. On iPhone Home Screen launches, appearance changes repaint the top safe area independently while preserving the open drawer and reading position. Media previews follow the selected appearance. The browser controls the final toolbar tint.
 
 Suggested actions insert an editable draft referring to the full previous reply. Review it before sending. When alternatives are detected, the shortcut asks to compare them. Native questions and approvals keep their own controls.
 
