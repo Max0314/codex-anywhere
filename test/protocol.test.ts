@@ -641,7 +641,7 @@ test('older history loads only near the top with another page available', () => 
 
 test('top-scroll pagination waits for browsing away from the latest edge without using stale direction state', async () => {
   const appSource = await readFile(resolve('web/src/App.tsx'), 'utf8');
-  assert.match(appSource, /if \(browsingOlder && shouldLoadOlderHistory\(/);
+  assert.match(appSource, /if \(browsingOlder && !olderHistoryError && shouldLoadOlderHistory\(/);
   assert.doesNotMatch(appSource, /currentScrollTop < previousScrollTop/);
 });
 

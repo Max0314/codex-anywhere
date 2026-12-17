@@ -38,7 +38,11 @@ Set `ACCESS_MODE=account` and `ACCOUNT_ADMISSION=owner` to verify the existing a
 
 Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` with the new image, the existing device volume and the original `OWNER_SUB` after stopping the old Bridge and taking its backup. The migration preserves existing browser and Connector identities and revocations. The server uses `accounts.v2.json` and leaves the v1 files available for the release rollback. Keep one Bridge writer and retain the original `SESSION_BINDING_KEY`. To suspend wider access after launch, restore `ACCOUNT_ADMISSION=owner` on the v2 release.
 
-## Mobile Web and Windows Connector 0.5.0-fribench.9
+## Mobile Web and Windows Connector 0.5.0-fribench.10
+
+Automatic Windows startup prefers the signed-in user's registered Codex Desktop package. Manual executable selections take precedence. When an update removes the package path, the next process launch checks registration again. The model picker saves on selection or slider release. The lightning button uses the optional encrypted `session.speed.update` action on compatible Desktop connectors. It targets the local chat, checks the acknowledged speed and never sends a prompt. The reset arrow clears a Web model and effort override. Speed is a separate Desktop setting.
+
+On mobile wake the Web app verifies the account while retaining the conversation layout. It probes an open socket before replacing it, restores the selected conversation subscription on reconnect, and keeps a reading anchor when older messages arrive. The down arrow returns to live follow.
 
 If the Desktop send catalog omits the active model, Web retries once. Manual retries can also bypass the Connector catalog cache. Older connectors ignore the optional refresh flag. On Desktop versions with only the public send tool, asynchronous question replies are forwarded as messages. The original Desktop card can remain open. The Connector includes forwarded replies in the history index so earlier questions stay answered when paging through history.
 

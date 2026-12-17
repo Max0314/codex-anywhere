@@ -377,12 +377,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const sessionStatusesRef = useRef(new SessionStatusOverlay());
   const messageHandlerRef = useRef<(message: BridgeMessage) => void>(() => {});
   const lastServerActivityRef = useRef(0);
+  const probeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduleReconnectRef = useRef<(immediate?: boolean) => void>(() => {});
   const threadIdRef = useRef<string | null>(null);
   const selectedRequestRef = useRef(0);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const messageContentRef = useRef<HTMLDivElement | null>(null);
-  const viewport = useConversationScroll(messageListRef, messageContentRef, `${environmentId}:${threadId}`, initialBootstrapPending);
+  const viewport = useConversationScroll(messageListRef, messageContentRef, `${environmentId}:${threadId}`, initialBootstrapPending, timeline);
   const streamItemRef = useRef<{ id: string; kind: TimelineKind; sourceItemId: string } | null>(null);
   const activeTurnIdRef = useRef('');
   const executionVersionRef = useRef(0);
@@ -395,6 +396,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const sendingRef = useRef(new Set<string>());
   const sessionRefreshInFlightRef = useRef<{ environment: string; channel: BrowserSecureChannel | null } | null>(null);
   const olderHistoryLoadingRef = useRef<number | null>(null);
+  const historyReadRef = useRef(0);
   const initialHistoryAttemptRef = useRef('');
   const liveHistoryHydratedThreadRef = useRef<string | null>(null);
   const runningRef = useRef(running);
@@ -645,6 +647,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     permissionConfig,
     permissionConfigLoading,
     saveModelConfig,
+    saveDesktopSpeed,
     resetModelConfig,
     savePermissionMode,
     refreshPermissionConfig,
@@ -764,6 +767,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         setOnline(true);
         setStatusText(environmentOnlineLabel(routeDeviceId, environmentLabelsRef.current));
         replayPendingRequests();
+        if (threadIdRef.current && window.__CODEX_ANYWHERE_CONFIG__?.owner) {
+          void request('session.subscribe', { threadId: threadIdRef.current, selectionEpoch: selectedRequestRef.current }).catch(() => undefined);
+        }
         void refreshSessions();
       },
       onError: () => {
@@ -776,7 +782,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     });
     secureChannelRef.current = channel;
     return channel.start();
-  }, [refreshSessions, replayPendingRequests]);
+  }, [refreshSessions, replayPendingRequests, request]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
     if(message.type==='event' && (message.event==='engine.policy.changed' || message.event==='engine.inventory.changed')){setResumeEpoch(n=>n+1);return;}
@@ -1191,6 +1197,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     socket.addEventListener('message', (incoming) => {
       if (socketRef.current !== socket) return;
       lastServerActivityRef.current = Date.now();
+      if (probeTimer.current) {
+        clearTimeout(probeTimer.current);
+        probeTimer.current = null;
+        if (connectorOnlineRef.current && secureChannelRef.current?.isReady()) setOnline(true);
+      }
       try {
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
         if (message.type === 'auth.challenge') {
@@ -1373,6 +1384,20 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     return () => window.removeEventListener('hashchange', receivePairingLink);
   }, [stopPairing]);
 
+  const pingSocket = useCallback((socket: WebSocket, probe: boolean) => {
+    if (probeTimer.current) return;
+    try {
+      if (!sendWebSocketFrame(socket, {type:'ping', at:Date.now()})) throw Error('closed');
+    } catch { scheduleReconnectRef.current(true); return; }
+    if (!probe) return;
+    // Mobile OS timers can be suspended much longer than the heartbeat.
+    // Any server frame cancels the probe, including a delayed pong.
+    probeTimer.current = setTimeout(() => {
+      probeTimer.current = null;
+      if (socketRef.current === socket && document.visibilityState === 'visible') scheduleReconnectRef.current(true);
+    }, 2500);
+  }, []);
+
   useEffect(() => {
     reconnectWantedRef.current = hasAuthenticationMaterial();
     if (reconnectWantedRef.current) scheduleReconnect(true);
@@ -1381,29 +1406,31 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (!reconnectWantedRef.current) return;
       const socket = socketRef.current;
       if (socket?.readyState === WebSocket.OPEN && socketAuthenticatedRef.current) {
-        if (lastServerActivityRef.current && Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS) {
-          scheduleReconnectRef.current(true);
-          return;
-        }
-        sendWebSocketFrame(socket, { type: 'ping', at: Date.now() });
+        pingSocket(socket, true);
         return;
       }
+      if (socket && [0,1].includes(socket.readyState) && Date.now()-lastServerActivityRef.current<10_000) return;
       reconnectAttemptRef.current = 0;
       scheduleReconnect(true);
     };
-    const handleOnline = () => {
-      if (!reconnectWantedRef.current) return;
-      reconnectAttemptRef.current = 0;
-      scheduleReconnect(true);
-    };
+    const handleOnline = () => reconnectNow();
     const handleOffline = () => {
       setOnline(false);
       setConnecting(false);
       setStatusText(t('等待网络恢复', 'Waiting for network'));
     };
-    const handleVisibility = () => {
+    let lastWake = 0;
+    const handleVisibility = (event: Event) => {
+      if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
+      if (document.visibilityState === 'hidden') {
+        if (probeTimer.current) clearTimeout(probeTimer.current);
+        probeTimer.current = null;
+        lastWake = 0;
+      }
       if (document.visibilityState === 'visible') {
-        setResumeEpoch((current) => current + 1);
+        if (Date.now() - lastWake < 500) return;
+        lastWake = Date.now();
+        if (socketAuthenticatedRef.current && secureChannelRef.current?.isReady()) setResumeEpoch((current) => current + 1);
         reconnectNow();
       }
     };
@@ -1413,6 +1440,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     window.addEventListener('pageshow', handleVisibility);
     return () => {
       reconnectWantedRef.current = false;
+      if (probeTimer.current) clearTimeout(probeTimer.current);
+      probeTimer.current = null;
       clearReconnectTimer();
       if (pairingTimeoutRef.current) clearTimeout(pairingTimeoutRef.current);
       pairingTimeoutRef.current = null;
@@ -1427,21 +1456,17 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       socket?.close(1000, 'page closed');
       rejectPendingRequests(t('页面已关闭', 'Page closed'));
     };
-  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect]);
+  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket]);
 
   useEffect(() => {
     const heartbeat = setInterval(() => {
       const socket = socketRef.current;
       if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticatedRef.current) return;
       if (document.visibilityState === 'hidden') return;
-      if (lastServerActivityRef.current && Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS) {
-        scheduleReconnectRef.current(true);
-        return;
-      }
-      sendWebSocketFrame(socket, { type: 'ping', at: Date.now() });
+      pingSocket(socket, Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS);
     }, CLIENT_HEARTBEAT_MS);
     return () => clearInterval(heartbeat);
-  }, []);
+  }, [pingSocket]);
 
   useEffect(() => {
     if (!authenticated || !online) return;
@@ -1457,6 +1482,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [authenticated, online, refreshSessions]);
 
   const loadHistory = useCallback(async (targetThreadId: string, cursor: string | null, requestVersion: number, firstPage?: HistoryPage) => {
+    const readId = ++historyReadRef.current;
     const executionAtRead = executionVersionRef.current;
     if (!cursor && window.__CODEX_ANYWHERE_CONFIG__?.owner) void request('session.subscribe', { threadId: targetThreadId, selectionEpoch: requestVersion }).catch(() => undefined);
     const requestChannel = secureChannelRef.current;
@@ -1486,7 +1512,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         if (!publishedConversation) setTimeline(current => prependHistoryPage(items, current));
         rememberQuestionReplies(page.questionReplies);
         rememberQuestionReplies(snapshot?.questionReplies);
-        setNextCursor(page.nextCursor || null);
+        if (!publishedConversation) setNextCursor(page.nextCursor || null);
         setInitialHistoryLoaded(true);
         finishInitialBootstrap();
         return;
@@ -1502,7 +1528,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           viewport.following = true;
           viewport.forceBottom = true;
         }
-        setTimeline(startTimelineCompaction(items, state.activityId || '', epochMillis(state.compactionStartedAt)));
+        // The user can already have paged back while the initial live tail was in flight.
+        // Keep those pages and their DOM anchors when the slower read completes.
+        const combined = startTimelineCompaction(items, state.activityId || '', epochMillis(state.compactionStartedAt));
+        if (publishedConversation) {
+          const ids = new Set(combined.map(item=>item.historyTurnId).filter((id): id is string=>Boolean(id)));
+          setTimeline(current => mergeHistorySnapshot(current, combined, ids, {partial:true}));
+        } else setTimeline(combined);
         followFingerprintRef.current = historyFingerprint(state.turns, state.turnProgress);
         latestActivityIdRef.current = state.activityId || '';
         receiveRunSteps(state.activityId || '', state.activitySteps || page.activitySteps);
@@ -1526,7 +1558,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       rememberQuestionReplies(page.questionReplies);
       rememberQuestionReplies(snapshot?.questionReplies);
-      setNextCursor(page.nextCursor || null);
+      if (!publishedConversation) setNextCursor(page.nextCursor || null);
       if (cursor) setOlderHistoryError(false);
       setInitialHistoryLoaded(true);
     } catch (error) {
@@ -1535,7 +1567,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         else reportTimelineError(error);
       }
     } finally {
-      if (selectedRequestRef.current === requestVersion) setHistoryLoading(false);
+      if (selectedRequestRef.current === requestVersion && readId === historyReadRef.current) setHistoryLoading(false);
     }
   }, [connectionEpoch, resumeEpoch, receiveRunSteps, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
 
@@ -1654,7 +1686,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     };
 
     setFollowState('checking');
-    schedule(liveHistoryHydratedThreadRef.current === threadId ? 1_500 : 800);
+    schedule(liveHistoryHydratedThreadRef.current === threadId ? 100 : 800);
     return () => {
       disposed = true;
       controller.abort();
@@ -1918,24 +1950,28 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [finishInitialBootstrap, initialBootstrapPending]);
 
   const loadOlder = useCallback(() => {
-    if (!threadId || !nextCursor || olderHistoryLoadingRef.current !== null) return;
+    if (!online || !threadId || !nextCursor || olderHistoryLoadingRef.current !== null) return;
     const version = selectedRequestRef.current;
     olderHistoryLoadingRef.current = version;
     if (messageListRef.current) viewport.pause(messageListRef.current);
     void loadHistory(threadId, nextCursor, version)
       .finally(() => { if (olderHistoryLoadingRef.current === version) olderHistoryLoadingRef.current = null; });
-  }, [loadHistory, nextCursor, threadId]);
+  }, [loadHistory, nextCursor, threadId, online, viewport]);
 
   const handleMessageScroll = useCallback(() => {
     const element = messageListRef.current;
     if (!element) return;
     if (!viewport.onScroll(element)) return;
     const browsingOlder = element.scrollHeight - element.scrollTop - element.clientHeight > 2;
-    if (browsingOlder) setOlderHistoryAutoLoadEnabled(true);
-    if (browsingOlder && shouldLoadOlderHistory(
+    setOlderHistoryAutoLoadEnabled(browsingOlder);
+    if (browsingOlder && !olderHistoryError && shouldLoadOlderHistory(
       element, nextCursor, initialHistoryLoaded, historyLoading,
     )) loadOlder();
-  }, [historyLoading, initialHistoryLoaded, loadOlder, nextCursor]);
+  }, [historyLoading, initialHistoryLoaded, loadOlder, nextCursor, olderHistoryError, viewport]);
+  const jumpToLatest = useCallback(() => {
+    if (messageListRef.current) viewport.latest(messageListRef.current);
+    setOlderHistoryAutoLoadEnabled(false);
+  }, [viewport]);
 
   const submitNewSession = useCallback(() => {
     if (!online || uploading) return;
@@ -2764,6 +2800,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 loading={modelConfigLoading}
                 disabled={!online || (executionActive && (!modelConfig?.appliesOnSend || ownedTurnThreadId === threadId))}
                 onSave={saveModelConfig}
+                onSpeed={saveDesktopSpeed}
                 onReset={resetModelConfig}
               />
               <PermissionModeControl
@@ -2819,6 +2856,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           historyLoading={historyLoading}
           olderHistoryError={olderHistoryError}
           olderHistoryAutoLoadEnabled={olderHistoryAutoLoadEnabled}
+          onLatest={jumpToLatest}
           timeline={timeline}
           questionReplyDisabled={!online || uploading || (running && !steeringAvailable)}
           forwardedQuestions={connectorStatus?.desktopInputTransport === 'appTools' && ownedTurnThreadId !== threadId}

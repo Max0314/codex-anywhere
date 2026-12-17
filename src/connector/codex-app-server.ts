@@ -711,6 +711,9 @@ export class CodexAppServer extends EventEmitter {
       model: model.model,
       effort,
       serviceTier,
+      ...(mode ? {collaborationMode:{mode,settings:{
+        model:model.model, reasoning_effort:effort, developer_instructions:null,
+      }}} : {}),
     };
     let desktopOwned = false;
     try {

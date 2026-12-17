@@ -13,7 +13,17 @@ import type { SessionProject } from '../shared/session-status.js';
 const PIPE_PREFIXES = ['codex-app-tools-', 'codex-browser-use-'];
 const DEFAULT_TIMEOUT_MS = 15_000;
 const STATUS_ENRICHMENT_TIMEOUT_MS = 1_000;
-const TASK_SCOPED_TOOLS = new Set(['send_message_to_thread', 'set_thread_title', 'read_thread', 'set_thread_archived']);
+const TASK_SCOPED_TOOLS = new Set(['send_message_to_thread', 'set_thread_speed', 'set_thread_title', 'read_thread', 'set_thread_archived']);
+
+function desktopSpeeds(client: NativePipeClient) {
+  const schema = client.toolDefinitions.get('set_thread_speed')?.inputSchema;
+  const fields = schema?.properties;
+  if (!client.tools.has('set_thread_speed') || fields?.threadId?.type !== 'string'
+    || fields.hostId?.type !== 'string' || fields.speed?.type !== 'string' || !Array.isArray(fields.speed.enum)
+    || !Array.isArray(schema.required) || !schema.required.includes('threadId') || !schema.required.includes('speed')
+    || schema.required.some((key: string) => !['hostId','threadId','speed'].includes(key))) return [];
+  return ['standard','fast','ultrafast'].filter(value => fields.speed.enum.includes(value));
+}
 
 type JsonObject = Record<string, any>;
 type DesktopClientOptions = { timeoutMs?: number; messageModelSettingsPath?: string };
@@ -56,8 +66,32 @@ export class CodexDesktopClient {
       if (!supportsAppToolsInput(client) || fields?.model?.type !== 'string' || fields?.thinking?.type !== 'string') {
         throw new Error('desktop_controls_unsupported');
       }
-      return { model: fields.model, thinking: fields.thinking };
+      return { model: fields.model, thinking: fields.thinking, speeds: desktopSpeeds(client),
+        collaborationMode: fields.collaborationMode };
     }, options.messageModelSettingsPath);
+  }
+
+  async setSpeed(threadId: string, speed: unknown) {
+    const id = requireThreadId(threadId);
+    const client = await this.getClient();
+    if (typeof speed !== 'string' || !desktopSpeeds(client).includes(speed)) throw Error('desktop_speed_unavailable');
+    const previous = this.messageQueues.get(id) ?? Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      let result;
+      try {
+        result = await this.callTool({ tool: 'set_thread_speed', arguments: {threadId:id,hostId:'local',speed},
+          callerThreadId:id, callId:'bridge-speed-'+randomUUID() });
+      } catch { throw Error('desktop_settings_unconfirmed'); }
+      if (result.success === false) throw Error('desktop_speed_unavailable');
+      let ack;
+      try { ack = parseToolPayload(result); } catch { throw Error('desktop_settings_unconfirmed'); }
+      if (result.success !== true || ack.threadId !== id || ack.hostId !== 'local' || ack.speed !== speed)
+        throw Error('desktop_settings_unconfirmed');
+      return {threadId:id, speed};
+    });
+    this.messageQueues.set(id,operation);
+    try { return await operation; }
+    finally { if (this.messageQueues.get(id) === operation) this.messageQueues.delete(id); }
   }
 
   async sendMessage({ threadId, text, requestId, model, thinking, imagePath }: DesktopMessage) {
@@ -85,7 +119,7 @@ export class CodexDesktopClient {
     }
   }
 
-  private async deliverMessage(input: Parameters<DesktopUserInput['send']>[0], preference?: { model: string; thinking: string }) {
+  private async deliverMessage(input: Parameters<DesktopUserInput['send']>[0], preference?: ReturnType<DesktopMessageModels['snapshot']>) {
     if (await this.legacyInputAvailable()) return this.userInput.send(input);
     // Capture the web choice at enqueue time; later picker changes must not
     // alter an already submitted message. Legacy owners keep their own state.
@@ -95,6 +129,9 @@ export class CodexDesktopClient {
     if (!supportsAppToolsInput(client)) throw new Error('desktop_input_unsupported');
     if (input.imagePath) throw new Error('desktop_image_unsupported');
     const fields = client.toolDefinitions.get('send_message_to_thread')!.inputSchema.properties;
+    const mode = preference?.collaborationMode;
+    if (mode && (!Array.isArray(fields.collaborationMode?.enum) || !accepts(fields.collaborationMode, mode)))
+      throw Error('desktop_input_settings_failed');
     if ((input.model && (!fields.model || !accepts(fields.model, input.model)))
       || (input.thinking && (!fields.thinking || !accepts(fields.thinking, input.thinking)))) throw new Error('desktop_input_settings_failed');
     const id = createHash('sha256').update(JSON.stringify([input.threadId, String(input.requestId || randomUUID())])).digest('hex');
@@ -102,6 +139,7 @@ export class CodexDesktopClient {
       const result = await this.callTool({ tool: 'send_message_to_thread',
         arguments: { threadId: input.threadId, prompt: input.text,
           ...(fields.hostId ? { hostId: 'local' } : {}),
+          ...(mode ? {collaborationMode:mode} : {}),
           ...(input.model ? { model: input.model } : {}), ...(input.thinking ? { thinking: input.thinking } : {}) },
         callerThreadId: input.threadId, callId: `bridge-input-${id}`,
       });

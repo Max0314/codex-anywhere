@@ -125,7 +125,7 @@ test('an older in-flight model read cannot overwrite a newly saved preference', 
   assert.equal(harness.state().modelConfigLoading, false);
 });
 
-test('message model picker explains send timing, hides unsupported controls and exposes follow-computer reset', async () => {
+test('message model picker saves discrete choices immediately, exposes follow-computer and retries missing models', async () => {
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -141,49 +141,43 @@ test('message model picker explains send timing, hides unsupported controls and 
   try {
     await act(async () => root.render(createElement(ModelConfigControl, props)));
     await act(async () => document.querySelector<HTMLButtonElement>('.model-config-summary')!.click());
-    assert.match(document.querySelector('.model-config-hint')!.textContent!, /下一条消息|next message/);
-    assert.equal(document.querySelector('.model-fast-button, .mode-buttons'), null);
+    const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+    assert.equal(document.querySelector('.mode-buttons, .primary-action'), null);
     await act(async () => root.render(createElement(ModelConfigControl, { ...props, config: structuredClone(props.config) })));
     assert.ok(document.querySelector('.model-config-popover'), 'identical background refresh keeps the picker open');
-    await act(async () => document.querySelector<HTMLButtonElement>('.primary-action')!.click());
-    assert.equal(saves, 1);
-    await act(async () => document.querySelector<HTMLButtonElement>('.model-config-summary')!.click());
-    const reset = [...document.querySelectorAll<HTMLButtonElement>('footer button')].find(button => /跟随电脑端|Follow computer/.test(button.textContent!))!;
-    await act(async () => reset.click()); assert.equal(resets, 1);
+    await click('.model-reset'); assert.equal(resets, 1);
     await act(async () => root.render(createElement(ModelConfigControl, { ...props, config: { ...props.config, models: [], readOnly: true } })));
-    await act(async () => document.querySelector<HTMLButtonElement>('.model-config-summary')!.click());
     assert.ok(document.querySelector('.model-config-popover'), 'a cold catalog remains reachable');
-    assert.equal(document.querySelector<HTMLButtonElement>('.primary-action')!.disabled, true);
-    const refresh = [...document.querySelectorAll<HTMLButtonElement>('footer button')].find(button => /重试读取|Retry loading/.test(button.textContent!))!;
-    await act(async () => refresh.click()); assert.equal(refreshes, 1);
+    await click('.model-link'); assert.equal(refreshes, 1);
     const missing = { ...props.config, model: 'missing', hasOverride: false };
     await act(async () => root.render(createElement(ModelConfigControl, { ...props, config: missing })));
-    const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
     await click('.model-config-summary');
-    assert.match(document.querySelector('.model-config-hint')!.textContent!, /不在可选列表|missing from the list/);
-    assert.equal(document.querySelector('input[type=range], .effort-choices'), null);
-    assert.equal(document.querySelector<HTMLButtonElement>('.primary-action')!.disabled, true);
-    assert.match(document.querySelector('footer')!.textContent!, /重试读取|Retry loading/);
-    await click('footer button');
+    assert.match(document.querySelector('.model-panel')!.textContent!, /不在可选列表|missing from the list/);
+    assert.equal(document.querySelector('input[type=range]'), null);
+    await click('.model-link');
     assert.equal(refreshes, 2);
+    assert.equal(saves, 0);
     const model = { ...props.config.models[0], model: 'missing',
-      supportedReasoningEfforts: ['low','medium','high','xhigh','max','ultra'].map(reasoningEffort => ({reasoningEffort})) };
-    let choice = '';
+      supportedReasoningEfforts: ['low','medium','high','xhigh','max','ultra','persistent'].map(reasoningEffort => ({reasoningEffort})) };
+    let choice = '', speed = '';
     await act(async () => root.render(createElement(ModelConfigControl, { ...props,
-      config: { ...missing, models: [model], reasoningEffort: 'xhigh' },
+      config: { ...missing, models: [model], reasoningEffort: 'xhigh', planSupported:true, desktopSpeeds:['standard','fast','ultrafast'] },
+      onSpeed: async value => {speed = value;},
       onSave: async draft => { choice = draft.reasoningEffort; } })));
     await click('.model-config-summary');
-    const selected = () => document.querySelector('.effort-choices [aria-pressed=true]')!.textContent!;
-    assert.equal(document.querySelectorAll('.effort-choices button').length, 6);
-    assert.match(selected(), /极高|X-high/);
-    await click('.effort-choices button:last-child');
-    assert.match(selected(), /超强|Ultra/);
-    await click('footer button');
-    await click('.model-config-summary');
-    assert.match(selected(), /极高|X-high/);
-    await click('.effort-choices button:last-child');
-    await click('.primary-action');
-    assert.equal(choice, 'ultra');
+    const slider = document.querySelector<HTMLInputElement>('input[type=range]')!;
+    assert.equal(slider.getAttribute('max'), '5');
+    assert.equal(slider.value, '3');
+    await click('.model-infinity');
+    assert.equal(choice,'persistent');
+    assert.match(document.querySelector('.model-config-hint')!.textContent!, /下一条消息|next message/);
+    await click('.model-infinity');
+    assert.equal(choice,'xhigh');
+    await click('.model-fast-button');
+    assert.equal(document.querySelectorAll('.mode-buttons button').length, 2);
+    await click('.mode-buttons button:last-child');
+    assert.equal(speed,'fast');
+    assert.equal(choice,'xhigh');
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of saved) {

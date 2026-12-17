@@ -36,6 +36,24 @@ test('reading even 80px above the bottom survives live updates; reaching bottom 
   assert.equal(controller.onScroll(root), false, 'own correction is not user input');
 });
 
+test('mobile layout changes stay at the latest edge, and jumping there cancels an older-page anchor', () => {
+  const {root,controller,rows}=viewport();
+  controller.restore(root);
+  root.clientHeight=400;
+  root.scrollTop=0;
+  assert.equal(controller.onScroll(root),false);
+  assert.equal(root.scrollTop,600);
+  controller.pause(root);
+  root.scrollTop=50;
+  assert.ok(controller.onScroll(root));
+  controller.latest(root);
+  rows.forEach(row=>{row.y+=500});
+  root.scrollHeight+=500;
+  controller.restore(root);
+  assert.equal(root.scrollTop,1100);
+  assert.equal(controller.following,true);
+});
+
 test('prepend preserves the visible message rather than compensating for unrelated growth below it', () => {
   const { root, rows, controller } = viewport();
   root.scrollTop = 320;

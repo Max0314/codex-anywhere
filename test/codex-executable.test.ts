@@ -31,3 +31,9 @@ test('custom executable commands remain under operator control', async () => {
     platform: 'linux', localAppData: '',
   }), '/opt/codex/bin/codex');
 });
+
+test('a removed Desktop package resolves to the newly registered version', async () => {
+  const old = 'C:\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe';
+  const current = old.replace('1.0.0.0', '2.0.0.0');
+  assert.equal(await resolveCodexExecutable(old, { platform:'win32', rediscover:async () => current }), current);
+});

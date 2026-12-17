@@ -27,7 +27,8 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { resolveCodexExecutable } from './codex-executable.js';
+import { desktopCodexBinary, resolveCodexExecutable } from './codex-executable.js';
+import { configuredEngineBinary, findEngineBinary } from './engine-adapter.js';
 import { startOwnerControl } from './owner-control.js';
 import { controlPipe } from './owner-control.js';
 import { removeStaleSocket } from './posix-control.js';
@@ -58,10 +59,16 @@ if (!instanceLock) {
   process.exit(0);
 }
 const connectorLock = instanceLock;
+let engineBin = codexBin;
+if (process.platform === 'win32' && process.env.BRIDGE_OWNER_MODE === '1' && !process.env.CODEX_BIN) {
+  engineBin = (configuredEngineBinary('codex') ? findEngineBinary('codex') : await desktopCodexBinary())
+    || await resolveCodexExecutable() || codexBin;
+  process.env.CODEX_BIN = engineBin;
+}
 if(process.env.BRIDGE_OWNER_MODE==='1' && process.platform!=='win32') await removeStaleSocket(controlPipe());
 const codex = new CodexAppServer({
   releaseRuntimeAfterTurn: mode === 'desktop',
-  bin: codexBin,
+  bin: engineBin,
   allowedRoots,
   networkAccess,
   allowFullAccess,

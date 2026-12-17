@@ -327,11 +327,28 @@ html[data-theme] .composer-expanded .composer textarea {
   font-size: 13px;
 }
 .conversation-history {
+  position: relative;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
+.jump-latest {
+  position:absolute;
+  bottom:12px;
+  right:max(14px, calc((100% - 850px) / 2));
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  color:var(--ui-text);
+  background:var(--ui-raised);
+  border:1px solid var(--ui-border);
+  border-radius:50%;
+  box-shadow:var(--ui-shadow);
+  cursor:pointer;
+}
+.jump-latest svg {width:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
 .conversation-history > .message-list {
   flex: 1;
 }
@@ -433,106 +450,233 @@ html[data-theme] .composer-expanded .composer textarea {
 .mode-buttons {
   margin: 8px 0;
 }
-html[data-theme] .model-config-popover {
-  max-height: 75dvh;
-  overflow-y: auto;
-}
-.model-config-title {
-  font-size: 16px;
-  color: var(--ui-text);
-}
-.effort-choices {
+html[data-theme] .model-config.open .model-config-popover {
+  --picker-accent: #1889f2;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  padding: 10px 14px 12px;
+  width: min(382px, calc(100vw - 24px));
+  max-height: 70dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px;
+  z-index: 80;
+  text-align: center;
 }
-.effort-choices > strong {
-  grid-column: 1 / -1;
-  font-size: 13px;
+.model-compact-head,
+.model-track {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+}
+.model-compact-head .model-fast-button,
+.model-reset,
+.model-infinity,
+.mode-title,
+.model-link,
+.persistent-track,
+.effort-recover button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--ui-muted);
+  font: inherit;
+}
+.model-compact-head .model-fast-button,
+.model-reset,
+.model-infinity {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.model-compact-head .model-fast-button[aria-expanded='true'],
+.model-reset:active {
+  background: var(--ui-selected);
+  color: var(--ui-link);
+}
+.model-compact-head svg,
+.model-infinity svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.model-cap {
+  min-width: 0;
+}
+.mode-title {
+  display: block;
+  margin: auto;
+  min-height: 30px;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--ui-link, #2086e9);
+}
+html[data-theme] .model-cap .custom-select-trigger {
+  display: flex;
+  justify-content: center;
+  padding: 0;
+  gap: 2px;
+  align-items: center;
+  height: 28px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.model-cap .custom-select-trigger > span {
+  display: block;
+  font-size: 15px;
   color: var(--ui-secondary);
 }
-.effort-choices button {
+.model-cap .custom-select-trigger svg {
+  width: 15px;
+  height: 15px;
+  transform: rotate(-90deg);
+}
+.model-cap .custom-select.open .custom-select-trigger svg {
+  transform: none;
+}
+.model-cap .custom-select {
+  position: static;
+}
+.model-cap .custom-select-menu {
+  position: static;
+  min-width: 0;
+  margin-top: 6px;
+  box-shadow: none;
+  max-height: min(34dvh, 268px);
+}
+.model-compact-head:has(.custom-select.open) {
+  align-items: start;
+}
+.model-cap .custom-select-option {
+  min-height: 44px;
+}
+.model-cap .custom-select-option small {
+  display: none;
+}
+.model-track {
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 12px;
+  padding: 0 3px;
+}
+.model-track .model-reasoning-slider {
+  height: 44px;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+}
+.model-track .model-reasoning-slider input {
+  height: 44px;
+  min-width: 0;
+  touch-action: pan-y;
+  background: transparent;
+}
+.model-track input::-webkit-slider-runnable-track {
+  height: 36px;
+  background: linear-gradient(
+    to right,
+    var(--picker-accent) 0 var(--reasoning-progress),
+    var(--ui-selected) var(--reasoning-progress) 100%
+  );
+}
+.model-track input::-moz-range-track {
+  height: 36px;
+  background: linear-gradient(
+    to right,
+    var(--picker-accent) 0 var(--reasoning-progress),
+    var(--ui-selected) var(--reasoning-progress) 100%
+  );
+}
+.model-track input::-webkit-slider-thumb {
+  width: 42px;
+  height: 42px;
+  background: white;
+  margin-top: -3px;
+}
+.model-track input::-moz-range-thumb {
+  width: 42px;
+  height: 42px;
+  background: white;
+}
+.model-track .model-reasoning-dots {
+  inset: 0 18px;
+}
+.model-track .model-reasoning-dots i {
+  width: 6px;
+  height: 6px;
+  background: var(--ui-muted);
+  opacity: 0.6;
+}
+.model-track .model-reasoning-dots i.active {
+  background: white;
+  opacity: 0.45;
+}
+.model-infinity {
+  background: white;
+  box-shadow: 0 0 0 1px var(--ui-border);
+  color: #616161;
+}
+.model-infinity[aria-pressed='true'],
+.persistent-track {
+  background: var(--picker-accent);
+  color: white;
+}
+.persistent-track {
+  border-radius: 22px;
+  min-height: 42px;
+  font-size: 14px;
+}
+.model-panel {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--ui-border);
+  padding: 10px 0 2px;
+  color: var(--ui-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.model-panel .mode-buttons {
+  margin: 2px 0;
+}
+.model-panel button,
+.effort-recover button,
+.model-link {
   min-height: 44px;
   font-size: 14px;
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
+}
+.model-panel .model-link,
+.effort-recover button {
+  color: var(--ui-link);
+}
+.model-config-popover > .model-config-hint,
+.model-config-popover > p[role='alert'] {
+  order: -1;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
-.effort-choices button[aria-pressed='true'] {
-  background: var(--ui-action);
-  border-color: var(--ui-action);
-  color: var(--ui-on-action);
-  font-weight: 650;
-}
-@media (min-width: 681px) {
-  .effort-choices:has(+ .model-reasoning-slider) {
-    display: none;
-  }
+.model-config-popover > p[role='alert'] {
+  color: var(--ui-danger, #d85252);
 }
 @media (max-width: 680px) {
-  .model-config-popover {
-    gap: 14px;
-    grid-template-columns: minmax(0, 1fr);
-    overscroll-behavior: contain;
+  html[data-theme] .model-config.open .model-config-popover {
+    position: fixed;
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    box-shadow:
+      0 0 0 100vmax #0005,
+      var(--ui-shadow);
   }
-  .model-config-popover :is(.model-reasoning-slider, .custom-select-trigger em) {
-    display: none;
-  }
-  .model-config-popover .custom-select-trigger,
-  .model-config-popover .custom-select-option,
-  .model-config-popover .model-fast-button {
-    min-height: 44px;
-  }
-  .model-config-popover .model-fast-button {
-    width: 44px;
-  }
-  .model-config-popover .custom-select-trigger > span {
-    font-size: 15px;
-  }
-  .model-config-popover .custom-select-menu {
-    min-width: 0;
-  }
-  .model-config-popover > p,
-  .model-config-popover > .model-config-hint {
-    text-align: left;
-    font-size: 13px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  .model-config-popover .mode-hint {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    border-top: 1px solid var(--ui-border);
-    padding-top: 8px;
-  }
-  .mode-hint button {
-    flex: none;
-    min-height: 44px;
-    padding: 0;
-  }
-  .model-config-popover footer {
-    gap: 8px;
-  }
-  .model-config-popover footer button {
-    height: 46px;
-    font-size: 15px;
-    border-radius: 12px;
-    flex: 1 0 35%;
-  }
-  .model-config-popover footer button:not(.primary-action) {
-    background: var(--ui-panel);
-    color: var(--ui-text);
-    border-color: var(--ui-border);
-  }
-  .model-config-popover footer button:nth-last-child(n + 3) {
-    flex-basis: 100%;
-    background: transparent;
-  }
-  html[data-theme] :is(.model-config, .permission-mode).open :is(.model-config-popover, .permission-mode-popover) {
+  html[data-theme] .permission-mode.open .permission-mode-popover {
     transform: none;
   }
   .file-picker[open] {
@@ -550,7 +694,7 @@ html[data-theme] .model-config-popover {
     max-width: 100%;
     overflow: auto;
   }
-  html[data-theme] :is(.model-config, .permission-mode).open :is(.model-config-popover, .permission-mode-popover) {
+  html[data-theme] .permission-mode.open .permission-mode-popover {
     position: fixed;
     inset: auto 0 0;
     width: 100%;

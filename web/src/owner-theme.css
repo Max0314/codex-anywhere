@@ -685,7 +685,8 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 .follow-up-draft span { color:var(--ui-link, #537fc4); margin-right:.6rem; }
 
 .owner-app-content:not([hidden]) { display: contents; }
-.owner-account-check { align-items: center; justify-content: center; }
+.owner-app-content[aria-hidden="true"] > * { opacity:0 !important; pointer-events:none !important; }
+.owner-account-check { position:fixed; inset:0; z-index:9999; background:var(--ui-bg); align-items: center; justify-content: center; }
 .owner-pc-trigger {
   appearance: none;
   display: inline-flex;

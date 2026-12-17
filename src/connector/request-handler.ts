@@ -55,6 +55,7 @@ type CodexGateway = {
   needsDesktopPermissionRecovery(threadId: string): Promise<boolean>;
 };
 type DesktopGateway = {
+  setSpeed?(threadId: string, speed: unknown): Promise<{threadId:string;speed:string}>;
   messageModels?: Pick<DesktopMessageModels, 'read' | 'update' | 'reset'>;
   controls?: Pick<DesktopControls, 'read' | 'modelConfig' | 'updateModel' | 'stop' | 'respond'>
     & Partial<Pick<DesktopControls, 'permissions' | 'updatePermissions' | 'editMessage'>>;
@@ -158,7 +159,7 @@ export function createRequestHandler({
         });
       };
       const key = String(payload.threadId || clientDeviceId || clientId || 'new');
-      const queued = process.env.BRIDGE_OWNER_MODE === '1' && /^(turn\.|approval\.|question\.|session\.permissions\.update)/.test(action);
+      const queued = process.env.BRIDGE_OWNER_MODE === '1' && /^(turn\.|approval\.|question\.|session\.(permissions\.update|speed\.update|model-config\.(update|reset)))/.test(action);
       let queue: Promise<unknown> | undefined;
       const execute = () => {
         if (!queued) return run();
@@ -319,6 +320,12 @@ async function dispatchAction({
       }
     }
     return codex.readModelConfig(String(payload.threadId || ''));
+  }
+  if (action === 'session.speed.update') {
+    if (mode !== 'desktop' || !desktop?.setSpeed) throw Error('desktop_speed_unavailable');
+    const threadId = String(payload.threadId || '');
+    if (codex.getActiveTurn(threadId)) throw Error('model_config_turn_active');
+    return desktop.setSpeed(threadId, payload.speed);
   }
   if (action === 'session.model-config.update') {
     if (mode === 'desktop') {

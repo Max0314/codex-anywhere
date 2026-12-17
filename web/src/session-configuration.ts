@@ -224,6 +224,12 @@ export function useSessionConfiguration({
     }
   }, [request, threadId]);
 
+  const saveDesktopSpeed = useCallback(async (speed: string) => {
+    if (!threadId) throw Error('thread_id_required');
+    const result = await request<{threadId: string; speed: string}>('session.speed.update', {threadId, speed});
+    if (result.threadId !== threadId || result.speed !== speed) throw Error('desktop_settings_unconfirmed');
+  }, [request, threadId]);
+
   const resetModelConfig = useCallback(async () => {
     const targetKey = selectionKeyRef.current;
     if (!threadId) throw new Error('thread_id_required');
@@ -265,6 +271,7 @@ export function useSessionConfiguration({
     refreshPermissionConfig,
     openPermissionSettingsOnDesktop,
     saveModelConfig,
+    saveDesktopSpeed,
     resetModelConfig,
     savePermissionMode,
   };

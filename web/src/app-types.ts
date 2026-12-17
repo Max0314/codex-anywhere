@@ -26,6 +26,7 @@ export type ModelOption = {
   isDefault: boolean;
 };
 export type SessionModelConfig = {
+  desktopSpeeds?: string[];
   collaborationMode?: 'default' | 'plan';
   planSupported?: boolean;
   unavailableReason?: string;

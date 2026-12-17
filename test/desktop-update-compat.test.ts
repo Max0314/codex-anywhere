@@ -28,6 +28,54 @@ function fixture() {
   return { desktop, client, calls };
 }
 const message = { threadId: 'selected-thread', text: 'Actual user input', requestId: 'request-1' };
+
+test('Desktop speed uses a local, thread-bound tool and requires an exact acknowledgement', async () => {
+  const {desktop,client} = fixture();
+  const id=message.threadId;
+  const speeds = ['standard','fast','ultrafast'];
+  client.tools.add('set_thread_speed');
+  client.toolDefinitions.set('set_thread_speed',{inputSchema:{type:'object',required:['threadId','speed'],
+    properties:{threadId:{type:'string'},hostId:{type:'string'},speed:{type:'string',enum:speeds}}}} as any);
+  let calls = 0;
+  let reply:any={threadId:id,speed:'fast',hostId:'local'};
+  client.request = async (_method,params) => {
+    calls++;
+    assert.equal(params.tool,'set_thread_speed');
+    assert.equal(params.threadId,id);
+    assert.deepEqual(params.arguments,{threadId:id,hostId:'local',speed:'fast'});
+    return {success:Boolean(reply),contentItems:[{text:JSON.stringify(reply)}]};
+  };
+  try {
+    assert.deepEqual((await desktop.messageModels.read(id,modelConfig) as any).desktopSpeeds,speeds);
+    assert.deepEqual(await desktop.setSpeed(id,'fast'),{threadId:id,speed:'fast'});
+    await assert.rejects(desktop.setSpeed(id,'invalid'),/desktop_speed_unavailable/);
+    assert.equal(calls,1);
+    for (const field of ['threadId','speed','hostId']) {
+      reply={threadId:id,speed:'fast',hostId:'local',[field]:'wrong'};
+      await assert.rejects(desktop.setSpeed(id,'fast'),/desktop_settings_unconfirmed/);
+    }
+    reply=null;
+    await assert.rejects(desktop.setSpeed(id,'fast'),/desktop_speed_unavailable/);
+    assert.equal(calls,5);
+    assert.equal(desktop.messageModels.snapshot(id),undefined);
+  } finally {desktop.close();}
+});
+
+test('message collaboration mode requires an advertised enum at save and again at send',async()=>{
+  const {desktop,client,calls}=fixture();
+  const fields=client.toolDefinitions.get('send_message_to_thread')!.inputSchema.properties as any;
+  const draft={model:'astra',reasoningEffort:'high',collaborationMode:'plan',fastMode:false};
+  try {
+    await assert.rejects(desktop.messageModels.update(message.threadId,draft,modelConfig),/desktop_controls_unsupported/);
+    fields.collaborationMode={type:'string',enum:['default','plan']};
+    await desktop.messageModels.update(message.threadId,draft,modelConfig);
+    await desktop.sendMessage(message);
+    assert.equal(calls[0].arguments.collaborationMode,'plan');
+    delete fields.collaborationMode;
+    await assert.rejects(desktop.sendMessage(message),/desktop_input_settings_failed/);
+    assert.equal(calls.length,1);
+  } finally {desktop.close();}
+});
 const modelConfig = { model: 'native', reasoningEffort: 'high', models: [{ model: 'astra',
   supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }] };
 

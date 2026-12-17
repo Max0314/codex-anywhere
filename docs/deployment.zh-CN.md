@@ -215,7 +215,7 @@ journalctl -u codex-anywhere-connector -n 50 --no-pager
 model/thinking 字段和思考强度枚举判断能力。网页显式保存的模型与思考强度用于后续由 Desktop 投递的网页消息，
 连接器重启后保留。“跟随电脑端”清除覆盖。读取会话不会创建覆盖，保存不会加载或修改原生会话。
 此选择与旧 app-server 设置隔离，存于 `<connector-model-settings-path>.desktop-messages.json`，可通过
-`BRIDGE_DESKTOP_MESSAGE_MODEL_SETTINGS_FILE` 指定路径。Fast 仍由电脑端设置，最近的持久化记录显示 Fast 时会明确标注。
+`BRIDGE_DESKTOP_MESSAGE_MODEL_SETTINGS_FILE` 指定路径。若 Desktop 提供 `set_thread_speed`，闪电按钮可直接设置本机会话的下一轮速度，并核对回执中的会话、主机与速度。可选加速档位取决于工具和模型。Windows 账户版自动选择引擎时优先使用当前用户注册的 Desktop 内置程序，保留手动选择。
 缺少上述字段时模型保持只读。
 已有会话尚无模型记录（例如第一轮之前）时，仍可显式选择；未知值不替换为推测的默认设置。
 权限提供电脑端操作入口；远程停止、审批和编辑不可用，不按“消息通道在线”推断支持这些控制。

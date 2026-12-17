@@ -3,7 +3,7 @@ import { ConversationScroll } from './conversation-scroll';
 
 export function useConversationScroll(
   rootRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>,
-  scope: string, bootstrapPending: boolean,
+  scope: string, bootstrapPending: boolean, timeline: unknown,
 ) {
   const controllerRef = useRef<ConversationScroll | null>(null);
   const controller = controllerRef.current ??= new ConversationScroll();
@@ -12,7 +12,7 @@ export function useConversationScroll(
   // diagrams and composer resizing without a second, stale animation-frame jump.
   useLayoutEffect(() => {
     if (rootRef.current) controller.restore(rootRef.current);
-  });
+  }, [bootstrapPending, controller, rootRef, scope, timeline]);
   useEffect(() => {
     const root = rootRef.current;
     const content = contentRef.current;
@@ -34,7 +34,7 @@ export function useConversationScroll(
       else controller.resume(root);
     };
     const pageHide = () => controller.suspend(root);
-    const pageShow = () => { if (document.visibilityState === 'visible') controller.resume(root); };
+    const pageShow = (event: PageTransitionEvent) => { if (event.persisted && document.visibilityState === 'visible') controller.resume(root); };
     const observer = typeof ResizeObserver === 'undefined' ? null
       : new ResizeObserver(() => controller.restore(root));
     observer?.observe(root);

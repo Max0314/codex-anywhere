@@ -34,8 +34,6 @@ $env:CODEX_NETWORK_ACCESS = if($config.networkAccess){'1'}else{'0'}
 $env:CODEX_ALLOW_FULL_ACCESS = if($config.allowFullAccess){'1'}else{'0'}
 $node = Join-Path $appRoot 'runtime/node.exe'
 if (-not (Test-Path -LiteralPath $node)) { $node = (Get-Command node.exe).Source }
-$codex = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenAI/Codex/bin') -Filter codex.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-if($codex){$env:CODEX_BIN=$codex.FullName}
 if($Background){
     # WinPS 5.1 can turn native stderr into terminating ErrorRecords under Stop.
     # Keep the child independent of PowerShell's native-command redirection.

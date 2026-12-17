@@ -37,7 +37,7 @@ export function engineConfigDirectory() {
     "fribench-connector",
   );
 }
-export function findEngineBinary(name: Engine) {
+export function configuredEngineBinary(name: Engine): string {
   let configured = "";
   try {
     configured =
@@ -47,6 +47,10 @@ export function findEngineBinary(name: Engine) {
   } catch {
     /* defaults */
   }
+  return configured;
+}
+export function findEngineBinary(name: Engine) {
+  const configured = configuredEngineBinary(name);
   const candidates = [
     configured,
     process.env[name.toUpperCase() + "_BIN"] || "",

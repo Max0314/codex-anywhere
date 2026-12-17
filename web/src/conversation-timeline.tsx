@@ -26,6 +26,7 @@ type ConversationTimelineProps = {
   onEditMessage?: (item: TimelineItem) => void;
   editDisabled?: boolean;
   questionReplyDisabled?: boolean;
+  onLatest?: () => void;
   forwardedQuestions?: boolean;
   resolvedQuestionAnswers?: Record<string, string>;
   onQuestionReply?: (replies: QuestionReply[]) => Promise<boolean>;
@@ -62,6 +63,7 @@ type ConversationTimelineProps = {
 export const ConversationTimeline = memo(function ConversationTimeline({
   onEditMessage, editDisabled,
   questionReplyDisabled = true,
+  onLatest,
   forwardedQuestions = false,
   resolvedQuestionAnswers,
   onQuestionReply,
@@ -117,7 +119,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       || historyLoading || olderHistoryError || typeof IntersectionObserver === 'undefined') return undefined;
     let requested = false;
     const observer = new IntersectionObserver((entries) => {
-      if (!requested && entries.some((entry) => entry.isIntersecting)) {
+      if (!requested && root.clientHeight > 0 && root.scrollHeight - root.clientHeight - root.scrollTop > 2
+        && entries.some((entry) => entry.isIntersecting)) {
         requested = true;
         onLoadOlder();
       }
@@ -207,6 +210,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         </Suspense>
       </div>
       </div>
+      {olderHistoryAutoLoadEnabled && onLatest && <button className="jump-latest" type="button" onClick={onLatest}
+        aria-label={t('回到最新消息', 'Jump to latest')} title={t('回到最新消息', 'Jump to latest')}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+      </button>}
     </div>
   );
 });

@@ -160,7 +160,9 @@ test('plan and persistent modes respect distinct app-server and Desktop capabili
   };
   const settings = { model: 'astra', reasoningEffort: 'xhigh', fastMode: false, collaborationMode: 'plan' };
   let start: any;
+  let update: any;
   codex.rpcRaw = async (method, params) => {
+    if (method === 'thread/settings/update') update = params;
     if (method === 'collaborationMode/list') return { data: [{ mode: 'plan' }, { mode: 'default' }] } as any;
     if (method === 'model/list') return { data: [model] } as any;
     if (method === 'thread/read') return { thread: { id: params.threadId, cwd: process.cwd() } } as any;
@@ -173,12 +175,15 @@ test('plan and persistent modes respect distinct app-server and Desktop capabili
   };
   await assert.rejects(codex.updateModelConfig('a', { ...settings, reasoningEffort: 'persistent' }));
   assert.equal((await codex.updateModelConfig('a', settings)).planSupported, true);
+  assert.equal(update.collaborationMode.mode, 'plan');
+  assert.equal(update.approvalPolicy, undefined);
   await codex.startTurn({ threadId: 'a', text: 'plan' });
   assert.equal(start.collaborationMode.mode, 'plan');
   assert.equal(start.collaborationMode.settings.reasoning_effort, 'xhigh');
   assert.equal(start.approvalPolicy, undefined);
   await assert.rejects(codex.updateModelConfig('a', settings), /turn_active/);
   await codex.updateModelConfig('b', { ...settings, collaborationMode: 'default', reasoningEffort: 'persistent' });
+  assert.equal(update.collaborationMode.settings.reasoning_effort, 'persistent');
   await codex.startTurn({ threadId: 'b', text: 'continue' });
   assert.equal(start.collaborationMode.settings.reasoning_effort, 'persistent');
   const desktop = new DesktopMessageModels(async () => ({

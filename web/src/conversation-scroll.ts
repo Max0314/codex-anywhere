@@ -9,33 +9,50 @@ export class ConversationScroll {
   private anchors: Anchor[] = [];
   private lastTop: number | null = null;
   private suspended = false;
+  private height = 0;
+  private windowHeight = 0;
 
   reset() {
     this.following = true;
     this.forceBottom = false;
     this.anchors = [];
     this.lastTop = null;
+    this.height = this.windowHeight = 0;
   }
 
   capture(root: HTMLElement) {
     if (this.suspended || root.clientHeight <= 0) return;
+    this.lastTop = root.scrollTop;
+    this.height = root.scrollHeight;
+    this.windowHeight = root.clientHeight;
+    if (this.following) { this.anchors = []; return; }
     const top = root.getBoundingClientRect().top;
-    this.anchors = [];
-    for (const node of root.querySelectorAll<HTMLElement>('[data-timeline-id]')) {
+    const anchors: Anchor[] = [];
+    const rows = root.querySelectorAll<HTMLElement>('[data-timeline-id]');
+    if (!rows.length) return;
+    // Rows are in timeline order. Avoid measuring every earlier message on a swipe.
+    let start = 0, end = rows.length;
+    while (start < end) {
+      const mid = (start + end) >>> 1;
+      if (rows[mid].getBoundingClientRect().bottom <= top) start = mid + 1;
+      else end = mid;
+    }
+    for (let i = start; i < rows.length; i++) {
+      const node = rows[i];
       const rect = node.getBoundingClientRect();
       if (rect.bottom <= top) continue;
       // A single reply can contain an image above the currently read paragraph.
       // Its outer top stays fixed when that image loads; anchor the paragraph.
       const parts = [...(node.querySelectorAll?.<HTMLElement>(READING_PARTS) || [])];
       const index = parts.findIndex((part) => part.getBoundingClientRect().bottom > top);
-      if (index >= 0) this.anchors.push({
+      if (index >= 0) anchors.push({
         id: node.dataset.timelineId!, offset: parts[index].getBoundingClientRect().top - top,
         part: { index, signature: signature(parts[index]) },
       });
-      this.anchors.push({ id: node.dataset.timelineId!, offset: rect.top - top });
-      if (this.anchors.length >= 3) break;
+      anchors.push({ id: node.dataset.timelineId!, offset: rect.top - top });
+      if (anchors.length >= 3) break;
     }
-    this.lastTop = root.scrollTop;
+    if (anchors.length) this.anchors = anchors;
   }
 
   pause(root: HTMLElement) {
@@ -47,6 +64,10 @@ export class ConversationScroll {
   onScroll(root: HTMLElement) {
     if (this.suspended || root.clientHeight <= 0) return false;
     if (this.lastTop !== null && Math.abs(root.scrollTop - this.lastTop) < 1) return false;
+    if (this.following && this.height && (this.height !== root.scrollHeight || this.windowHeight !== root.clientHeight)) {
+      this.restore(root);
+      return false;
+    }
     // Resume only at the bottom, not while reading within the old 180px zone.
     this.following = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
     this.forceBottom = false;
@@ -59,7 +80,7 @@ export class ConversationScroll {
     if (this.forceBottom || this.following) {
       this.forceBottom = false;
       this.following = true;
-      root.scrollTop = root.scrollHeight;
+      if (root.scrollHeight - root.clientHeight - root.scrollTop > 1) root.scrollTop = root.scrollHeight;
     } else {
       const nodes = new Map([...root.querySelectorAll<HTMLElement>('[data-timeline-id]')]
         .map((node) => [node.dataset.timelineId, node]));
@@ -83,8 +104,14 @@ export class ConversationScroll {
   }
 
   suspend(root: HTMLElement) {
-    this.capture(root);
+    if (!this.anchors.length) this.capture(root);
     this.suspended = true;
+  }
+
+  latest(root: HTMLElement) {
+    this.following = true;
+    this.forceBottom = true;
+    this.restore(root);
   }
 
   resume(root: HTMLElement) {

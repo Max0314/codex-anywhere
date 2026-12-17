@@ -37,6 +37,8 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   const [account, setAccount] = useState<BrowserAccount>();
   const accountRef = useRef<BrowserAccount | undefined>(undefined);
   const [checkingVisible, setCheckingVisible] = useState(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const verifying = useRef(false);
   const accountMode = Boolean(window.__CODEX_ANYWHERE_CONFIG__?.multiAccount);
   const checks = useRef(0);
   const deviceRequests = useRef(0);
@@ -57,9 +59,20 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
     () => localStorage.getItem("bridge.theme") || "system",
   );
   async function check(onRestore = false) {
+    if (onRestore) verifying.current = true;
     const sequence = ++checks.current;
+    const unavailable = () => {
+      if (sequence !== checks.current) return;
+      if (verifying.current && accountRef.current && accessRef.current === 'ready') {
+        setRestoreFailed(true);
+        return;
+      }
+      apply((!accountMode || accountRef.current) && accessRef.current === 'ready' ? 'ready' : 'error');
+    };
     const apply = (next: typeof access) => {
       if(sequence !== checks.current) return;
+      verifying.current = false;
+      setRestoreFailed(false);
       accessRef.current = next;
       setAccess(next);
       setCheckingVisible(false);
@@ -95,14 +108,14 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       }
       else if(r.status === 401) apply('login');
       else if(r.status === 403){ const detail = await r.json().catch(() => ({})); apply(detail.error === 'device_revoked' ? 'revoked' : 'denied'); }
-      else apply(!onRestore && (!accountMode || accountRef.current) && accessRef.current === 'ready' ? 'ready' : 'error');
+      else unavailable();
     } catch {
-      apply(!onRestore && (!accountMode || accountRef.current) && accessRef.current === 'ready' ? 'ready' : 'error');
+      unavailable();
     }
   }
   useEffect(() => {
     void check();
-    const accountChange = () => void check();
+    const accountChange = () => {if(document.visibilityState==='visible')void check()};
     const checkVisible = () => {
       if (document.visibilityState !== 'visible') return;
       if (accountMode) setCheckingVisible(true);
@@ -114,14 +127,17 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
     const timer = setInterval(accountChange, 10000);
     window.addEventListener('storage', notifyTabs);
     window.addEventListener("fribench:account-change", checkVisible);
-    window.addEventListener("pageshow", checkVisible);
+    const pageShow = (event: PageTransitionEvent) => { if (event.persisted) checkVisible(); };
+    window.addEventListener("pageshow", pageShow);
+    window.addEventListener('online', checkVisible);
     document.addEventListener("visibilitychange", checkVisible);
     return () => {
       checks.current++;
       clearInterval(timer);
       window.removeEventListener("storage", notifyTabs);
       window.removeEventListener("fribench:account-change", checkVisible);
-      window.removeEventListener("pageshow", checkVisible);
+      window.removeEventListener("pageshow", pageShow);
+      window.removeEventListener('online', checkVisible);
       document.removeEventListener("visibilitychange", checkVisible);
     };
   }, []);
@@ -178,7 +194,9 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   return (
     <>
       {access === "ready" ? (
-        <>{checkingVisible && <div className="login-shell owner-account-check" role="status">正在确认登录状态…</div>}<div hidden={checkingVisible} className="owner-app-content">{children(account)}</div></>
+        <>{checkingVisible && <div className="login-shell owner-account-check" role="status">
+          {restoreFailed ? <button type="button" onClick={()=>void check(true)}>连接暂不可用，点击重试</button> : '正在确认登录状态…'}
+        </div>}<div inert={checkingVisible} aria-hidden={checkingVisible} className="owner-app-content">{children(account)}</div></>
       ) : (
         <main className="login-shell">
           <section className="login-card owner-login-card">

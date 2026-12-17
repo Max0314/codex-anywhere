@@ -69,6 +69,21 @@ function request(action, payload = {}) {
   return { action, payload, requestId: 'request-1', clientId: 'client-1' };
 }
 
+test('speed updates only target the selected Desktop chat, never a connector-owned turn', async () => {
+  const changes: string[] = [];
+  const desktop = {setSpeed:async (threadId:string,speed:string)=>{
+    changes.push(threadId); return {threadId,speed};
+  }};
+  const input = request('session.speed.update',{threadId:'a',hostId:'untrusted',speed:'fast'});
+  const handle = createRequestHandler(createDependencies({desktop}));
+  assert.deepEqual((await handle(input)).data,{threadId:'a',speed:'fast'});
+  const active = createRequestHandler(createDependencies({desktop,codex:{getActiveTurn:()=>({})}}));
+  assert.equal((await active(input)).error,'model_config_turn_active');
+  const headless = createRequestHandler(createDependencies({desktop,mode:'headless'}));
+  assert.equal((await headless(input)).error,'desktop_speed_unavailable');
+  assert.deepEqual(changes,['a']);
+});
+
 test('Desktop controls route native models, exact-turn stop and request-scoped approval without app-server mutations', async () => {
   const calls: any[] = [];
   const native = { read: async id => ({ threadId: id, approvals: [], waitingOnApproval: false }),
