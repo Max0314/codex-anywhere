@@ -722,3 +722,14 @@ html[data-theme] .model-cap .custom-select-trigger {
     min-height: 100px;
   }
 }
+
+@media (max-width:760px), (pointer:coarse) {
+  /* Keep iOS focus at the current page scale without disabling pinch zoom. */
+  html[data-theme] :is(input:not([type=range],[type=checkbox],[type=radio]),textarea,select) {
+    font-size: max(16px, 1rem);
+  }
+  .environment-rename label { font-size: 12px; min-width: 0; }
+  .environment-rename input { height: 42px; border-radius: 10px; }
+  .environment-rename .environment-rename-actions { gap: 6px; }
+  .environment-rename button { font-size: 13px; height: 40px; }
+}

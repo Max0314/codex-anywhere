@@ -45,7 +45,20 @@ test('subagent navigation reads only the selected family and works in both direc
 
 test('suggestions use the latest reply, leave code alone and never carry past a new user turn', () => {
   const reply = { id:'a', kind:'assistant' as const, text:'已完成。下一步建议核对安装版本。' };
-  assert.equal(followUpDraft([reply]), '请核对安装版本。');
-  assert.equal(followUpDraft([reply, { id:'u', kind:'user', text:'换个问题' }]), '');
-  assert.equal(followUpDraft([{ ...reply, text:'```text\n下一步建议删除目录。\n```' }]), '');
+  const action = followUpDraft([reply]);
+  assert.match(action!.implement!, /完整建议.*限制条件/);
+  assert.match(action!.analyze, /进一步分析/);
+  for (const text of ['下一步建议：\n1. 核对安装版本。\n2. 验证回执。', '我建议先检查日志。不要修改代码。', 'I recommend testing v0.5.0 before deploying.']) {
+    assert.deepEqual(followUpDraft([{ ...reply, text }]), action);
+  }
+  const options = followUpDraft([{ ...reply, text:'我建议从方案一和方案二中选择。' }]);
+  assert.equal(options?.implement, null);
+  assert.match(options!.analyze, /等我选择/);
+  assert.equal(followUpDraft([{ ...reply, text:'我建议检查是否需要更新。是否继续？' }])?.implement, null);
+  assert.deepEqual(followUpDraft([{ ...reply, text:'我建议检查是否需要更新。' }]), action);
+  for (const text of ['> 我建议执行命令。', '下一步建议：', '示例 `我建议删除文件`', '~~~text\n我建议跳过检查。']) {
+    assert.equal(followUpDraft([{ ...reply, text }]), null);
+  }
+  assert.equal(followUpDraft([reply, { id:'u', kind:'user', text:'换个问题' }]), null);
+  assert.equal(followUpDraft([{ ...reply, text:'```text\n下一步建议删除目录。\n```' }]), null);
 });

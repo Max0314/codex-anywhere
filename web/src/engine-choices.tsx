@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { BridgeRequest } from './bridge-request-manager';
 import type { EngineInfo } from '../../src/shared/engines';
 import { t } from './i18n';
@@ -20,20 +20,55 @@ function savedChoice(scope: string): SavedChoice | null {
 export function EnginePicker({ options, selected, onChange }: {
   options: Choice[]; selected: string; onChange: (id: string) => void;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = menu.current;
+    if (!dialog) { setOpen(false); return; }
+    const place = () => {
+      const rect = trigger.current!.getBoundingClientRect();
+      dialog.style.width = rect.width + 'px';
+      const below = window.innerHeight - rect.bottom - 14;
+      const above = rect.top - 14;
+      const up = below < dialog.scrollHeight + 2 && above > below;
+      dialog.style.left = rect.left + 'px';
+      dialog.style.maxHeight = Math.max(0, up ? above : below) + 'px';
+      dialog.style.top = up ? 'auto' : rect.bottom + 6 + 'px';
+      dialog.style.bottom = up ? window.innerHeight - rect.top + 6 + 'px' : 'auto';
+    };
+    dialog.showModal();
+    place();
+    dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      dialog.close();
+    };
+  }, [open, options.length]);
   const current = options.find(item => item.id === selected);
   if (options.length < 2) return current ? <div className="engine-picker engine-picker-static">
     <span>{t('编程工具', 'Coding tool')}</span><strong>{engineLabel[current.engine]}</strong>
   </div> : null;
-  return <details className="engine-picker">
-    <summary>
+  return <div className="engine-picker">
+    <button type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog" aria-controls={id}
+      onClick={() => setOpen(true)}>
       <span>{t('编程工具', 'Coding tool')}</span>
       <strong>{current ? engineLabel[current.engine] : t('选择工具', 'Choose tool')}</strong>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-    </summary>
-    <div className="engine-picker-options">
+    </button>
+    <dialog className="engine-picker-options" id={id} ref={menu} aria-label={t('编程工具', 'Coding tool')}
+      onCancel={() => setOpen(false)}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const r = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) setOpen(false);
+      }}>
       {options.map(choice => <button key={choice.id} type="button" aria-pressed={choice.id === selected}
-        disabled={!choice.installed} onClick={event => {
-          event.currentTarget.closest('details')?.removeAttribute('open');
+        disabled={!choice.installed} onClick={() => {
+          setOpen(false);
           onChange(choice.id);
         }}>
         <span><strong>{engineLabel[choice.engine]}</strong>
@@ -41,8 +76,8 @@ export function EnginePicker({ options, selected, onChange }: {
             : !choice.writable ? t('可查看会话', 'Read sessions') : choice.version || t('已就绪', 'Ready')}</small></span>
         {choice.id === selected && <span className="engine-picker-check" aria-hidden="true">✓</span>}
       </button>)}
-    </div>
-  </details>;
+    </dialog>
+  </div>;
 }
 
 export function useEngineChoices(

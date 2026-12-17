@@ -423,6 +423,13 @@ html[data-theme="light"] {
   color-scheme: light;
 }
 html[data-theme] body { background: var(--ui-bg); }
+/* Keep the top inset opaque even while the drawer and its blurred backdrop are visible. */
+@media (max-width:760px), (display-mode:standalone) {
+  html[data-theme] body::before {
+    content:""; position:fixed; inset:0 0 auto; height:max(1px, env(safe-area-inset-top));
+    background:var(--ui-bg); pointer-events:none; z-index:100;
+  }
+}
 html[data-theme] button, html[data-theme] a, html[data-theme] input, html[data-theme] textarea { -webkit-tap-highlight-color: transparent; }
 html[data-theme] :focus-visible { outline-color: var(--ui-muted); }
 html[data-theme] input:not([type="range"]):focus,
@@ -681,8 +688,11 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 .thread-family { padding:.35rem 1rem; max-height:22vh; overflow:auto; }
 .thread-family button { display:block; padding:.4rem; text-align:left; }
 .thread-family summary { cursor:pointer; }
-.follow-up-draft { display:block; width:100%; padding:.5rem .8rem; text-align:left; background:transparent; border:0; cursor:pointer; }
-.follow-up-draft span { color:var(--ui-link, #537fc4); margin-right:.6rem; }
+.follow-up-draft { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+.follow-up-draft button { border:1px solid var(--ui-border); background:var(--ui-panel); color:var(--ui-text); border-radius:20px; min-height:38px; padding:6px 13px; font:inherit; cursor:pointer; }
+.follow-up-draft button:active { background:var(--ui-selected); }
+
+
 
 .owner-app-content:not([hidden]) { display: contents; }
 .owner-app-content[aria-hidden="true"] > * { opacity:0 !important; pointer-events:none !important; }

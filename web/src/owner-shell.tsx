@@ -1,5 +1,5 @@
 import {ConnectorUpdates, notices} from './connector-updates';
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { prepareAccountIdentity, type BrowserAccount } from './device-identity';
 import { BrandIcon } from './brand-icon';
@@ -61,7 +61,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
     return () => clearInterval(timer);
   }, [access, account?.key]);
   const [theme, setTheme] = useState(
-    () => localStorage.getItem("bridge.theme") || "system",
+    () => { try { return localStorage.getItem("bridge.theme") || "system"; } catch { return "system"; } },
   );
   async function check(onRestore = false) {
     if (onRestore) verifying.current = true;
@@ -149,18 +149,26 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       document.removeEventListener("visibilitychange", checkVisible);
     };
   }, []);
-  useEffect(() => {
-    localStorage.setItem("bridge.theme", theme);
+  useLayoutEffect(() => {
+    try { localStorage.setItem("bridge.theme", theme); } catch { /* keep the in-page theme */ }
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const dark = theme === "dark" || (theme === "system" && media.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
-      document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', dark ? 'dark' : 'light');
-      document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute('content', dark ? 'black-translucent' : 'default');
-      document
-        .querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", dark ? "#212121" : "#ffffff");
+      const scheme = dark ? "dark" : "light";
+      const color = dark ? "#212121" : "#ffffff";
+      const root = document.documentElement;
+      root.dataset.theme = scheme;
+      root.style.colorScheme = scheme;
+      root.style.backgroundColor = color;
+      document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", scheme);
+      // Some mobile browsers only resample the toolbar on a newly inserted declaration.
+      const previous = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (previous?.content === color) return;
+      const meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.content = color;
+      if (previous) previous.replaceWith(meta);
+      else document.head.append(meta);
     };
     apply();
     media.addEventListener("change", apply);

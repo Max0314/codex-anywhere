@@ -40,6 +40,12 @@ Run `docker compose run --rm --no-deps bridge build/server/migrate-accounts.js` 
 
 In conversation messages, the local attachment icon and title form one tap target. Linked images load on demand. Downloading an original still requires confirmation.
 
+### Mobile conversation controls
+
+Swipe right in a conversation to open the session list and left to close it. The screen edges, editors, code blocks and image previews keep their own gestures. The coding tool menu overlays the list and dismisses on an outside tap. Media previews follow the selected appearance. The browser controls the final toolbar tint.
+
+Suggested actions insert an editable draft referring to the full previous reply. Review it before sending. When alternatives are detected, the shortcut asks to compare them. Native questions and approvals keep their own controls.
+
 ### Recovery and Codex capability checks
 
 The Web app keeps the current timeline while checking a resumed connection. It coalesces rapid wake-ups, refreshes a recent page after a longer gap and keeps an older reading position anchored. Offline drafts remain in memory in the open tab. Reconnecting does not submit a draft. The thumbnail cache targets 48 entries and 16 MiB of encoded data, allowing visible images to stay until they leave the viewport.

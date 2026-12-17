@@ -83,6 +83,7 @@ import { ConnectionProbe } from './connection-probe';
 import { useTimelineImages } from './timeline-images';
 import { HistoryReads, loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
+import { attachDrawerSwipe } from './drawer-swipe';
 import { SessionSidebar } from './session-sidebar';
 import { EnginePicker, useEngineChoices } from './engine-choices';
 import { SessionRenameDialog } from './session-rename-dialog';
@@ -285,6 +286,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [headPending, setHeadPending] = useState(false);
   const [headError, setHeadError] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const swipeRoot = useCallback((shell: HTMLElement | null) => shell ? attachDrawerSwipe(shell, setDrawerOpen) : undefined, []);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [prompt, setPrompt] = useState('');
   const [picker,setPicker] = useState<'current'|'new'>();
@@ -2585,8 +2587,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }
 
   return (
-    <main className="app-shell">
-      {drawerOpen && <button className="drawer-backdrop" aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />}
+    <main className="app-shell" ref={swipeRoot}>
+      <button className={drawerOpen ? 'drawer-backdrop open' : 'drawer-backdrop'} aria-hidden={!drawerOpen} tabIndex={drawerOpen ? 0 : -1} aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />
       <SessionSidebar
         engineSelector={engines.selector}
         engineSelected={!!engines.selected || nativeEngineDevice}
@@ -3004,11 +3006,17 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             disabled={uploading || running} progress={uploading && uploadProgress
               ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}
             onPause={uploading ? pauseUpload : undefined} />
-          {online && !executionActive && !prompt && !attachments.length && suggestedDraft && <button
-            className="follow-up-draft" type="button" onClick={() => {
-              setPrompt(suggestedDraft);
-              composerInput.current?.focus();
-            }}><span>{t('采用建议', 'Use suggestion')} ↵</span>{suggestedDraft}</button>}
+          {online && !executionActive && !approval && !prompt && !attachments.length && suggestedDraft &&
+            <div className="follow-up-draft">
+              {suggestedDraft.implement && <button type="button" onClick={() => {
+                setPrompt(suggestedDraft.implement!);
+                composerInput.current?.focus();
+              }}>{t('按建议实施', 'Implement suggestion')}</button>}
+              <button type="button" onClick={() => {
+                setPrompt(suggestedDraft.analyze);
+                composerInput.current?.focus();
+              }}>{suggestedDraft.options ? t('比较方案', 'Compare options') : t('进一步分析', 'Analyze further')}</button>
+            </div>}
           <div className="composer">
             <button
               className="attach-button"
@@ -3036,9 +3044,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 if (event.key === 'Escape' && expanded) { event.preventDefault(); setExpanded(false); return; }
                 if (event.key !== 'Enter') return;
                 if (event.ctrlKey || event.metaKey) { event.preventDefault(); void sendTurn(); }
-                else if (!event.shiftKey && !event.altKey && !prompt && !executionActive && !attachments.length && suggestedDraft) {
-                  event.preventDefault(); setPrompt(suggestedDraft);
-                }
               }}
               placeholder={uploading
                 ? t('正在上传附件…', 'Uploading attachment…')
