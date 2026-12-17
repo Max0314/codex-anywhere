@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 $payload = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'connector-install-files.ps1')
 . (Join-Path $PSScriptRoot 'connector-start.ps1')
-$powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $taskName = 'Codex Anywhere Connector'
 $mutex = New-Object Threading.Mutex($false,'Local\Fribench-Codex-Installer')
 if(-not $mutex.WaitOne(0)){throw '另一安装任务正在进行'}
@@ -45,6 +44,7 @@ try {
     $oldPointer = Join-Path $InstallBase 'current.json'
     $oldRoot = if(Test-Path -LiteralPath $oldPointer){(Get-Content -LiteralPath $oldPointer -Raw | ConvertFrom-Json).current}else{''}
     if(-not $FilesOnly) {
+        Assert-ConnectorLauncher $InstallBase
         $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
         $legacyRoot = if($task){$task.Actions[0].WorkingDirectory}else{''}
         $legacy = $legacyRoot -and (Test-Path -LiteralPath (Join-Path $legacyRoot 'scripts/watch-connector.ps1'))
@@ -71,13 +71,12 @@ try {
     $scriptRoot = Join-Path $appRoot 'scripts'
     if($FilesOnly){ Write-ConnectorPointer $transaction.pointer @{current=$appRoot;previous='';pending=$false}; exit 0 }
     Copy-Item -LiteralPath (Join-Path $scriptRoot 'connector-supervisor.ps1') -Destination (Join-Path $InstallBase 'launch.ps1') -Force
-    $launchSettings = '$p=Get-Content -LiteralPath "'+(Join-Path $InstallBase 'current.json')+'" -Raw | ConvertFrom-Json; & (Join-Path $p.current "scripts/connector-settings.ps1")'
+    $launchSettings = 'do { $p=Get-Content -LiteralPath (Join-Path $PSScriptRoot "current.json") -Raw | ConvertFrom-Json; $result = & (Join-Path $p.current "scripts/connector-settings.ps1") } while ($result -eq "reload")'
     [IO.File]::WriteAllText((Join-Path $InstallBase 'settings.ps1'),$launchSettings,[Text.UTF8Encoding]::new($true))
-    foreach($entry in @(@('settings.vbs','settings.ps1'),@('startup.vbs','launch.ps1'))) {
-        $command = 'CreateObject("WScript.Shell").Run """'+$powershell+'"" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""'+(Join-Path $InstallBase $entry[1])+'""", 0, False'
-        [IO.File]::WriteAllText((Join-Path $InstallBase $entry[0]),$command,[Text.UnicodeEncoding]::new($false,$true))
-    }
-    $action = New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+(Join-Path $InstallBase 'launch.ps1')+'"') -WorkingDirectory $InstallBase
+    $startupLauncher = Join-Path $InstallBase 'startup.vbs'
+    Write-ConnectorLauncher $startupLauncher (Join-Path $InstallBase 'launch.ps1')
+    Write-ConnectorLauncher (Join-Path $InstallBase 'settings.vbs') (Join-Path $InstallBase 'settings.ps1')
+    $action = New-ConnectorTaskAction $startupLauncher
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $registered = $false
@@ -92,7 +91,7 @@ try {
     if(-not $registered) {
         $startup = $shell.CreateShortcut($startupPath)
         $startup.TargetPath = Join-Path $env:SystemRoot 'System32/wscript.exe'
-        $startup.Arguments = '"'+(Join-Path $InstallBase 'startup.vbs')+'"'
+        $startup.Arguments = '//B //NoLogo "'+$startupLauncher+'"'
         $startup.Save()
     } elseif(Test-Path -LiteralPath $startupPath) { Remove-Item -LiteralPath $startupPath -Force }
     foreach($name in @('Codex Anywhere Connector.lnk','Personal Codex Bridge Connector.lnk')) {

@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'connector-install-files.ps1')
-$workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../build'))
 $testRoot = Join-Path $workspace ('.codex-tmp/install-check-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 function Assert($Condition, $Message) { if(-not $Condition){throw $Message} }
@@ -15,6 +15,20 @@ function New-Payload($Version, $Text) {
     return $root
 }
 try {
+    . (Join-Path $PSScriptRoot 'connector-start.ps1')
+    Assert-ConnectorLauncher $testRoot
+    $probe = Join-Path $testRoot 'task check.ps1'
+    $launcher = Join-Path $testRoot 'task check.vbs'
+    [IO.File]::WriteAllText($probe,'param([switch]$Apply); if($Apply){exit 23}; exit 12')
+    foreach($apply in @($false,$true)){
+        Write-ConnectorLauncher $launcher $probe -Apply:$apply
+        $action = New-ConnectorTaskAction $launcher
+        Assert ($action.Execute -like '*\wscript.exe' -and $action.Arguments.StartsWith('//B ')) 'Task must not start a console host'
+        $child = Start-Process -FilePath $action.Execute -ArgumentList $action.Arguments -WindowStyle Hidden -PassThru -Wait
+        $expected = if($apply){23}else{12}
+        Assert ($child.ExitCode -eq $expected) ('Lost task exit code '+$child.ExitCode)
+        $child.Dispose()
+    }
     $state = Join-Path $testRoot 'preserved-user-state'
     New-Item -ItemType Directory -Path $state -Force | Out-Null
     foreach($name in @('connector.json','connector-device-key.dpapi','login-marker')){[IO.File]::WriteAllText((Join-Path $state $name),('keep-'+$name))}

@@ -9,9 +9,11 @@ $entry=Join-Path $root 'build/connector/owner-update.js'
 if(-not $Apply){
     $task=Get-ScheduledTask -TaskName 'Codex Anywhere Connector' -ErrorAction SilentlyContinue
     if($task -and $task.State -eq 'Running'){
-        $powershell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        . (Join-Path $PSScriptRoot 'connector-start.ps1')
         $name='Fribench Codex Connector Update'
-        $action=New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -Apply') -WorkingDirectory $root
+        $launcher=Join-Path $PSScriptRoot 'update.vbs'
+        Write-ConnectorLauncher $launcher $PSCommandPath -Apply
+        $action=New-ConnectorTaskAction $launcher
         $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromMinutes(15)) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
