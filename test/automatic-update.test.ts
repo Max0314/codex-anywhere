@@ -42,6 +42,7 @@ function fixture(mode: UpdateMode = 'auto', attempted = 0) {
     staged: 0,
     checks: 0,
     launches: 0,
+    attempt: '',
     fail: false,
     current: false,
     attempted,
@@ -74,7 +75,8 @@ function fixture(mode: UpdateMode = 'auto', attempted = 0) {
       stage: async () => {
         state.staged++;
       },
-      launch: () => {
+      launch: (attempt) => {
+        state.attempt = attempt;
         state.launches++;
         return new Promise<void>((_, reject) => {
           rejectLaunch = () => reject(Error('cancelled'));
@@ -103,9 +105,9 @@ test('release pause revokes an in-flight installation without poisoning its retr
   const { u, state, cancel } = fixture();
   u.command(policy, 'install');
   await flush();
-  assert.equal(u.authorize('verified'), true);
+  assert.equal(u.authorize('verified', state.attempt), true);
   u.command({ ...policy, paused: true }, 'refresh');
-  assert.equal(u.mayPrepare(), false);
+  assert.equal(u.mayPrepare(state.attempt), false);
   cancel();
   await flush();
   assert.equal(u.report.phase, 'paused');
@@ -165,16 +167,13 @@ test('idle window restarts during transfers and checks again before authorizing 
   void u.tick();
   assert.equal(state.launches, 1);
   assert.equal(state.attempted, 0);
-  assert.equal(u.authorize('other'), false);
-  state.busy = true;
-  assert.equal(u.authorize('verified'), false);
-  state.busy = false;
-  assert.equal(u.authorize('verified'), true);
-  assert.equal(u.authorize('verified'), false);
-  assert.throws(() => u.confirmStop());
-  assert.equal(u.mayPrepare(), true);
+  assert.equal(u.authorize('other', state.attempt), false);
+  assert.equal(u.authorize('verified', state.attempt), true);
+  assert.equal(u.authorize('verified', state.attempt), false);
+  assert.throws(() => u.confirmStop(state.attempt));
+  assert.equal(u.mayPrepare(state.attempt), true);
   assert.equal(state.attempted, 0);
-  u.confirmStop();
+  u.confirmStop(state.attempt);
   assert.equal(state.attempted, 11);
 });
 test('a stopped or interrupted helper does not falsely block an upgrade, and retries are bounded', async () => {
@@ -184,8 +183,8 @@ test('a stopped or interrupted helper does not falsely block an upgrade, and ret
   for (let n = 1; n <= 3; n++) {
     await flush();
     assert.equal(state.launches, n);
-    assert.equal(u.authorize('verified'), true);
-    assert.equal(u.mayPrepare(), true);
+    assert.equal(u.authorize('verified', state.attempt), true);
+    assert.equal(u.mayPrepare(state.attempt), true);
     cancel();
     await flush();
     assert.equal(state.attempted, 0);
@@ -198,10 +197,10 @@ test('a stopped or interrupted helper does not falsely block an upgrade, and ret
   u.command(policy, 'install');
   await flush();
   assert.equal(state.launches, 4);
-  assert.equal(u.authorize('verified'), true);
-  assert.equal(u.mayPrepare(), true);
+  assert.equal(u.authorize('verified', state.attempt), true);
+  assert.equal(u.mayPrepare(state.attempt), true);
   u.offline();
-  assert.throws(() => u.confirmStop());
+  assert.throws(() => u.confirmStop(state.attempt));
   assert.equal(state.attempted, 0);
 });
 test('manual and notify never auto-install, explicit install still drains tasks', async () => {
@@ -329,4 +328,64 @@ test('signed candidate goes to owner before stable promotion and changed bytes c
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
+});
+
+
+test('late automatic requests cannot drain a runtime after helper exit or during its replacement', async () => {
+  const { u, state, cancel } = fixture();
+  u.command(policy, 'install');
+  await flush();
+  const stale = state.attempt;
+  assert.ok(stale);
+  assert.ok(u.authorize('verified', stale));
+  assert.ok(u.mayPrepare(stale));
+  cancel();
+  await flush();
+  assert.equal(u.preparing, false);
+  assert.equal(u.mayPrepare(stale), false);
+  assert.throws(() => u.confirmStop(stale));
+  u.command(policy, 'install');
+  await flush();
+  assert.notEqual(state.attempt, stale);
+  assert.equal(u.authorize('verified', stale), false);
+  assert.ok(u.authorize('verified', state.attempt));
+  assert.equal(u.mayPrepare(stale), false);
+  assert.ok(u.mayPrepare(state.attempt));
+  assert.throws(() => u.confirmStop(stale));
+  assert.equal(state.attempted, 0);
+  u.confirmStop(state.attempt);
+  assert.equal(state.attempted, 11);
+});
+
+test('work at grant, drain or stop postpones installation without exhausting launch retries', async () => {
+  const { u, state, cancel } = fixture();
+  state.now += 180000;
+  u.command(policy, 'refresh');
+  await flush();
+  for (const stage of ['grant', 'prepare', 'stop', 'activity']) {
+    state.busy = stage === 'grant';
+    assert.equal(u.authorize('verified', state.attempt), stage !== 'grant');
+    if (stage !== 'grant') {
+      state.busy = stage === 'prepare';
+      assert.equal(u.mayPrepare(state.attempt), stage !== 'prepare');
+      if (stage === 'stop') state.busy = true;
+      if (stage === 'activity') u.activity();
+      if (stage !== 'prepare') assert.throws(() => u.confirmStop(state.attempt));
+    }
+    state.busy = false;
+    cancel();
+    await flush();
+    assert.equal(state.attempted, 0);
+    assert.equal(u.report.phase, 'waiting');
+    state.now += 179999;
+    await u.tick();
+    state.now++;
+    void u.tick();
+  }
+  assert.equal(state.launches, 5);
+  assert.equal(state.staged, 1);
+  assert.ok(u.authorize('verified', state.attempt));
+  assert.ok(u.mayPrepare(state.attempt));
+  u.confirmStop(state.attempt);
+  assert.equal(state.attempted, 11);
 });

@@ -144,7 +144,7 @@ const secureChannels = new ConnectorSecureChannels({
     if (updater?.belowMinimum && ['turn.start','turn.edit','engine.send','engine.create','engine.fork','session.create'].includes(request.action)) {
       return { type:'response', clientId:request.clientId, requestId:request.requestId, ok:false, error:'connector_update_required' };
     }
-    if (maintenance && (writing || imageChunk)) {
+    if (inMaintenance() && (writing || imageChunk)) {
       return { type: 'response', clientId: request.clientId, requestId: request.requestId, ok: false, error: 'connector_update_waiting' };
     }
     if (request.action.startsWith('engine.')) {
@@ -201,10 +201,11 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let stopped = false;
 let connectorAuthenticated = false;
 let needsLogin = false;
-let maintenance = false;
+let manualMaintenance = false;
+function inMaintenance(): boolean { return manualMaintenance || !!updater?.preparing; }
 let releaseRequest: { id: string; resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null;
 function isBusy(){return !!engines?.busy() || codex.activeTurns.size > 0 || requestsInFlight > 0 || fileUploads.hasActiveTransfers() || [...downloads.sessions.values()].some(session => session.busy || !session.completed && session.expiresAt > Date.now());}
-const updater=ownerMode ? windowsUpdates(()=>isBusy() || maintenance, data=>{
+const updater=ownerMode ? windowsUpdates(()=>isBusy() || manualMaintenance, data=>{
   if(connectorAuthenticated) safeSend(socket,{type:'relay.update.status',data});
 }) : undefined;
 const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(async command => {
@@ -213,7 +214,10 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
     updater.changeMode(command.slice(5) as import('../shared/update-policy.js').UpdateMode);
     return updater.report;
   }
-  if(command.startsWith('authorize-install '))return {ready:updater?.authorize(command.slice(18))===true};
+  if (command.startsWith('authorize-install ')) {
+    const [, hash, attempt] = command.split(' ');
+    return { ready: updater?.authorize(hash, attempt) === true };
+  }
   if (command === 'reconnect') {
     if (!connectorAuthenticated) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -228,14 +232,21 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
     const desktopReady = command === 'display-status' && connectorAuthenticated
       ? !codex.startupFailed && (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
     const tools = command === 'display-status' && connectorAuthenticated && engines?.offered ? await engines.localTools() : undefined;
-    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, appServerState: codex.appServerState, codexStartupFailed: codex.startupFailed, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
+    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, appServerState: codex.appServerState, codexStartupFailed: codex.startupFailed, tools, maintenance:inMaintenance(), version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
   }
   if (command === 'refresh-tools') { engines?.refreshTools(); return {}; }
-  if (command === 'resume') { maintenance = false; return { maintenance }; }
-  if (command === 'prepare') { if (busy || updater && !updater.mayPrepare()) throw Error('任务正在运行，请稍后更新。'); maintenance = true; return { ready: true }; }
-  if (command === 'stop') {
-    if (!maintenance || busy) throw Error('任务正在运行，请稍后更新。');
-    updater?.confirmStop();
+  // Untagged commands belong to manual installs, uninstall and POSIX only.
+  if (command === 'resume') { manualMaintenance = false; return { maintenance: inMaintenance() }; }
+  const [operation, attempt] = command.split(' ');
+  if (operation === 'prepare') {
+    if (attempt ? !updater?.mayPrepare(attempt) : busy || updater?.installing || manualMaintenance)
+      throw Error('任务正在运行，请稍后更新。');
+    if (!attempt) manualMaintenance = true;
+    return { ready: true };
+  }
+  if (operation === 'stop') {
+    if (attempt && updater) updater.confirmStop(attempt);
+    else if (attempt || !manualMaintenance || busy || updater?.installing) throw Error('任务正在运行，请稍后更新。');
     setTimeout(() => void shutdown(), 100);
     return { stopping: true };
   }

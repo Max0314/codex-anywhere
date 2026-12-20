@@ -31,9 +31,10 @@ try {
     Assert ($counter.attempts -eq 5) 'Unbounded file lock retry'
     $probe = Join-Path $testRoot 'task check.ps1'
     $launcher = Join-Path $testRoot 'task check.vbs'
-    [IO.File]::WriteAllText($probe,'param([switch]$Apply); if($Apply){exit 23}; exit 12')
+    $attempt = [guid]::NewGuid()
+    [IO.File]::WriteAllText($probe,('param([switch]$Apply,[guid]$Attempt); if($Apply -and $Attempt -eq [guid]"'+$attempt+'"){exit 23}; exit 12'))
     foreach($apply in @($false,$true)){
-        Write-ConnectorLauncher $launcher $probe -Apply:$apply
+        Write-ConnectorLauncher $launcher $probe -Apply:$apply -Attempt $attempt
         $action = New-ConnectorTaskAction $launcher
         Assert ($action.Execute -like '*\wscript.exe' -and $action.Arguments.StartsWith('//B ')) 'Task must not start a console host'
         $child = Start-Process -FilePath $action.Execute -ArgumentList $action.Arguments -WindowStyle Hidden -PassThru -Wait
@@ -71,6 +72,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $encodingRoot 'build/connector/owner-status.js'),'console.log(JSON.stringify({installRoot:"C:/Users/测试用户/Connector"}));',[Text.UTF8Encoding]::new($false))
     $status = Invoke-ConnectorCli $encodingRoot 'owner-status'
     Assert (($status.text | ConvertFrom-Json).installRoot -eq 'C:/Users/测试用户/Connector') 'UTF-8 status paths did not survive Windows PowerShell'
+    [IO.File]::WriteAllText((Join-Path $encodingRoot 'build/connector/owner-maintenance.js'),'console.log(process.env.FRIBENCH_UPDATE_ATTEMPT || "manual")')
+    Assert ((Invoke-ConnectorCli $encodingRoot 'owner-maintenance' $attempt).text.Trim() -eq $attempt.ToString()) 'Missing automatic grant'
+    Assert ((Invoke-ConnectorCli $encodingRoot 'owner-maintenance').text.Trim() -eq 'manual') 'Grant leaked to manual maintenance'
     Write-Output 'PASS: isolated first install, same-version repair, upgrade, rollback and preserved state'
 } finally {
     $safe = Assert-ConnectorChildPath $testRoot (Join-Path $workspace '.codex-tmp')

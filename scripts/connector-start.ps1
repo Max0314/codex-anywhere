@@ -1,9 +1,12 @@
 ﻿# Task Scheduler must start a GUI host. PowerShell's own -WindowStyle
 # runs too late to prevent Windows Terminal allocating a visible window.
-function Write-ConnectorLauncher([string]$Path,[string]$Script,[switch]$Apply) {
+function Write-ConnectorLauncher([string]$Path,[string]$Script,[switch]$Apply, [guid]$Attempt) {
     $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $command = '"""'+$powershell+'"" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""'+$Script+'""'
-    if($Apply){ $command += ' -Apply' }
+    if($Apply){
+        if(!$Attempt -or $Attempt -eq [guid]::Empty){throw 'Missing update attempt'}
+        $command += ' -Apply -Attempt '+$Attempt.ToString()
+    }
     # Wait and forward the exit code so IgnoreNew and failure recovery still work.
     $code = 'Set shell = CreateObject("WScript.Shell")' + [Environment]::NewLine + 'WScript.Quit shell.Run('+$command+'", 0, True)'
     [IO.File]::WriteAllText($Path,$code,[Text.UnicodeEncoding]::new($false,$true))

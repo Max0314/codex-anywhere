@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Apply)
+param([switch]$Apply, [Parameter(Mandatory)][guid]$Attempt)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $node=Join-Path $root 'runtime/node.exe'
@@ -12,19 +12,24 @@ if(-not $Apply){
         . (Join-Path $PSScriptRoot 'connector-start.ps1')
         $name='Fribench Codex Connector Update'
         $launcher=Join-Path $PSScriptRoot 'update.vbs'
-        Write-ConnectorLauncher $launcher $PSCommandPath -Apply
+        Write-ConnectorLauncher $launcher $PSCommandPath -Apply -Attempt $Attempt
+        $limit=[TimeSpan]::FromMinutes(15)
         $action=New-ConnectorTaskAction $launcher
-        $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromMinutes(15)) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit $limit -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
         try {
             Start-ScheduledTask -TaskName $name
             # If installation succeeds this supervisor exits before the task.
-            for($n=0;$n -lt 90;$n++){
-                Start-Sleep -Seconds 1
+            # Apply unregisters on completion. Allow the scheduler its full
+            # execution limit, including a short grace period for startup.
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Seconds 2
                 $active=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-                if(-not $active -or ($n -gt 4 -and $active.State -ne 'Running')){break}
-            }
+                if(-not $active){break}
+                if($watch.Elapsed.TotalSeconds -ge 15 -and $active.State -notin @('Running','Queued')){break}
+            } while($watch.Elapsed -lt $limit.Add([TimeSpan]::FromSeconds(15)))
             exit 1
         } catch {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -33,7 +38,7 @@ if(-not $Apply){
     }
 }
 try {
-    & $node $entry --install --staged
+    & $node $entry --install --staged $Attempt.ToString()
     $result=$LASTEXITCODE
 } finally {
     if($Apply){

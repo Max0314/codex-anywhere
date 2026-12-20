@@ -89,3 +89,21 @@ test('quota reset retries are bounded and only valid matching windows substitute
   assert.equal(quotaWindows({rateLimitsByLimitId:{codex:null},rateLimits:{limitId:'other',primary}}, now)[0].limitId,'other');
   assert.deepEqual([0,1,2,3,40].map(n => quotaRefreshDelay([], n, now)), [60000,3000,12000,60000,60000]);
 });
+
+test('quota matches durations across slots, never substitutes a week for an expired five-hour window', () => {
+  const now = 10000;
+  const short = {windowDurationMins:300, usedPercent:99, resetsAt:30};
+  const weekly = {windowDurationMins:10080, usedPercent:5, resetsAt:600};
+  const rateLimitsByLimitId = {codex:{primary:{...short, resetsAt:10},secondary:weekly}};
+  const partial = readQuotaWindows({rateLimitsByLimitId,rateLimits:{primary:{...weekly,usedPercent:99}}}, now);
+  assert.deepEqual(partial.windows.map(w => w.remaining), [95]);
+  assert.equal(partial.incomplete, true);
+  const restored = readQuotaWindows({rateLimitsByLimitId,rateLimits:{primary:weekly,secondary:short}}, now);
+  assert.deepEqual(restored.windows.map(w => w.remaining), [1,95]);
+  assert.equal(restored.incomplete, false);
+  for (const primary of [null,undefined]) {
+    const response = {rateLimits:{primary,secondary:weekly}};
+    assert.equal(readQuotaWindows(response, now, restored.durations).incomplete, true);
+    assert.equal(readQuotaWindows(response, now).incomplete, false);
+  }
+});

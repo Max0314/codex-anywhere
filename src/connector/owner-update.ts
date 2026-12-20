@@ -148,8 +148,16 @@ async function update() {
   if(!automated) await stageWindows(offer);
   const exe=cachedInstaller(metadata.version);
   if(!validCache(metadata)) throw Error('安装包校验失败');
-  if(automated && !(await ownerCommand('authorize-install '+metadata.sha256)).ready) throw Error('更新已推迟');
+  const env = { ...process.env };
+  delete env.FRIBENCH_UPDATE_ATTEMPT;
+  if (automated) {
+    const attempt = process.argv[process.argv.indexOf('--staged') + 1];
+    if (!attempt || !(await ownerCommand('authorize-install ' + metadata.sha256 + ' ' + attempt)).ready)
+      throw Error('更新已推迟');
+    env.FRIBENCH_UPDATE_ATTEMPT = attempt;
+  }
   const child = spawn(exe, ["/S", "/D=" + destination], {
+    env,
     windowsHide: true,
     stdio: "ignore",
   });

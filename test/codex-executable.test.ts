@@ -9,17 +9,17 @@ test('Windows Codex Desktop paths are rediscovered after a version directory is 
   const localAppData = await mkdtemp(join(tmpdir(), 'codex-anywhere-bin-'));
   t.after(() => rm(localAppData, { recursive: true, force: true }));
   const root = join(localAppData, 'OpenAI', 'Codex', 'bin');
-  const previous = join(root, 'previous', 'codex.exe');
-  const current = join(root, 'current', 'codex.exe');
-  await mkdir(join(root, 'previous'), { recursive: true });
-  await mkdir(join(root, 'current'), { recursive: true });
+  const previous = join(root, '0123456789abcdef', 'codex.exe');
+  const current = join(root, '0123456789ABCDE0', 'codex.exe');
+  await mkdir(join(root, '0123456789abcdef'), { recursive: true });
+  await mkdir(join(root, '0123456789ABCDE0'), { recursive: true });
   await writeFile(previous, 'previous');
   await writeFile(current, 'current');
   await utimes(previous, new Date(1_000), new Date(1_000));
   await utimes(current, new Date(2_000), new Date(2_000));
 
   assert.equal(await resolveCodexExecutable(previous, { platform: 'win32', localAppData }), current);
-  await rm(join(root, 'previous'), { recursive: true, force: true });
+  await rm(join(root, '0123456789abcdef'), { recursive: true, force: true });
   assert.equal(await resolveCodexExecutable(previous, { platform: 'win32', localAppData }), current);
 });
 
@@ -43,10 +43,10 @@ test('Windows automatic startup retries a blocked Store binary with the current 
   t.after(() => rm(localAppData, { recursive: true, force: true }));
   const root = join(localAppData, 'OpenAI', 'Codex', 'bin');
   const store = 'C:\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe';
-  const managed = join(root, 'current', 'codex.exe');
+  const managed = join(root, '0123456789ABCDE0', 'codex.exe');
   const options = { platform: 'win32' as const, localAppData, rediscover: async () => store };
-  await mkdir(join(root, 'old'), { recursive: true });
-  await mkdir(join(root, 'current'));
+  await mkdir(join(root, '1111222233334444'), { recursive: true });
+  await mkdir(join(root, '0123456789ABCDE0'));
   await writeFile(managed, '');
   for (const code of ['EPERM', 'EACCES', 'ENOENT']) {
     const calls: string[] = [], logs: string[] = [];
@@ -90,11 +90,16 @@ test('only Desktop managed tool pins follow moved releases, and only after launc
   const pin = join(root, '6345be12207e4cb0', 'codex.exe');
   const next = join(root, 'aabbccdd11223344', 'codex.exe');
   const partial = join(root, '.staging-xyz', 'codex.exe');
-  for (const bin of [next, partial]) {
+  const backup = join(root, 'backup', 'codex.exe');
+  for (const bin of [next, partial, backup]) {
     await mkdir(join(bin, '..'), { recursive: true });
     await writeFile(bin, '');
   }
+  await utimes(next, new Date(1000), new Date(1000));
   const options = { platform:'win32' as const, localAppData:local, rediscover:async () => '' };
+  assert.equal(await resolveCodexExecutable('codex', options), next);
+  const custom = join(root, 'mine', 'codex.exe');
+  assert.equal(await resolveCodexExecutable(custom, options), custom);
   assert.equal(windowsCodexSource(pin, '', local), 'explicit');
   for (const path of [join(root, 'mine', 'codex.exe'), join(root + '-other', 'codex.exe'), join(root, 'codex.cmd')])
     assert.equal(windowsCodexSource(undefined, path, local), 'explicit');

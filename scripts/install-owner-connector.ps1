@@ -1,6 +1,8 @@
 ﻿[CmdletBinding()]
 param([switch]$NoStart, [switch]$FilesOnly, [string]$InstallBase=(Join-Path $env:LOCALAPPDATA 'Fribench/CodexConnector'))
 $ErrorActionPreference = 'Stop'
+$updateAttempt = $env:FRIBENCH_UPDATE_ATTEMPT
+$env:FRIBENCH_UPDATE_ATTEMPT = $null
 $payload = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'connector-install-files.ps1')
 . (Join-Path $PSScriptRoot 'connector-start.ps1')
@@ -18,11 +20,12 @@ function Write-InstallerResult([string]$Result) {
     } catch { Write-Warning 'Could not save installer status' }
 }
 
-function Invoke-ConnectorCli([string]$Root, [string]$Name) {
+function Invoke-ConnectorCli([string]$Root, [string]$Name, [string]$Attempt) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $Root 'runtime/node.exe'
     $info.Arguments = '"'+(Join-Path $Root ('build/connector/'+$Name+'.js'))+'"'
     $info.UseShellExecute = $false
+    if($Attempt){ $info.EnvironmentVariables['FRIBENCH_UPDATE_ATTEMPT'] = $Attempt }
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
@@ -59,11 +62,11 @@ try {
         $stage = 'drain'
         $status = Invoke-ConnectorCli $payload 'owner-status'
         if($status.code -eq 0) {
-            $stopping = Invoke-ConnectorCli $payload 'owner-maintenance'
+            $stopping = Invoke-ConnectorCli $payload 'owner-maintenance' $updateAttempt
             if($stopping.code -ne 0){ throw '连接器正在执行任务或传输文件，请完成后再安装。' }
             $oldStopped = $true
         }
-        elseif($task -and $task.State -eq 'Running' -and -not $legacy) { throw '暂时无法确认旧连接器是否空闲，请稍后重试安装。' }
+        elseif($updateAttempt -or ($task -and $task.State -eq 'Running' -and -not $legacy)) { throw '暂时无法确认旧连接器是否空闲，请稍后重试安装。' }
         if($task){ Stop-ScheduledTask -TaskName $taskName }
         if($legacy) {
             $compiled = [IO.Path]::GetFullPath((Join-Path $legacyRoot 'build/connector/index.js'))

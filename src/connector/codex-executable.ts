@@ -43,7 +43,7 @@ export async function resolveCodexExecutable(
   if (!localAppData) return value;
   const managedBinRoot = resolve(localAppData, 'OpenAI', 'Codex', 'bin');
   const defaultCommand = value.toLowerCase() === 'codex' || value.toLowerCase() === 'codex.exe';
-  if (!defaultCommand && (!isAbsolute(value) || !isInside(managedBinRoot, value))) return value;
+  if (!defaultCommand && windowsCodexSource(undefined, value, localAppData) !== 'managed') return value;
 
   return await newestManagedCodex(managedBinRoot) || value;
 }
@@ -56,7 +56,7 @@ async function newestManagedCodex(root: string, skip = '') {
     return '';
   }
   const candidates = [join(root, 'codex.exe')]
-    .concat(entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => join(root, entry.name, 'codex.exe')));
+    .concat(entries.filter((entry) => entry.isDirectory() && managedBuild.test(entry.name)).map((entry) => join(root, entry.name, 'codex.exe')));
   const available = await Promise.all(candidates.filter(path => path.toLowerCase() !== skip.toLowerCase()).map(async (path) => {
     try {
       const details = await lstat(path);
@@ -70,10 +70,7 @@ async function newestManagedCodex(root: string, skip = '') {
     .sort((left, right) => right.modifiedAt - left.modifiedAt)[0]?.path || '';
 }
 
-function isInside(root: string, candidate: string) {
-  const child = relative(root, resolve(candidate));
-  return child === '' || (!child.startsWith('..') && !isAbsolute(child));
-}
+const managedBuild = /^[a-f0-9]{16}$/i;
 
 export type WindowsCodexSource = 'automatic' | 'explicit' | 'managed';
 
@@ -84,7 +81,10 @@ export function windowsCodexSource(envBin: string | undefined, custom: string, l
   if (!custom) return 'automatic';
   if (!local || !isAbsolute(custom)) return 'explicit';
   const child = relative(resolve(local, 'OpenAI', 'Codex', 'bin'), resolve(custom));
-  return /^(?:[a-f0-9]{16}[\\/])?codex\.exe$/i.test(child) ? 'managed' : 'explicit';
+  const parts = child.split(/[\\/]/);
+  const file = parts.pop();
+  return file?.toLowerCase() === 'codex.exe' && (!parts.length || (parts.length === 1 && managedBuild.test(parts[0])))
+    ? 'managed' : 'explicit';
 }
 
 // Only retry a failed process creation. Switching binaries after initialization

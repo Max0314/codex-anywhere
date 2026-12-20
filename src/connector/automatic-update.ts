@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ type Operations = {
   save: (value: Settings) => void;
   offer: () => Promise<Offer>;
   stage: (value: Offer) => Promise<void>;
-  launch: () => Promise<void>;
+  launch: (attempt: string) => Promise<void>;
   now: () => number;
 };
 const hour = 3600000;
@@ -37,7 +38,10 @@ export class AutomaticUpdate {
   private pending?: Offer;
   private failures = 0;
   private forced = false;
-  private installing = false;
+  private attempt?: string;
+  private deferredForWork = false;
+  get installing() { return !!this.attempt; }
+  get preparing() { return this.prepared; }
   private interrupted = false;
   private authorized = false;
   private prepared = false;
@@ -140,49 +144,67 @@ export class AutomaticUpdate {
       (this.forced || (this.settings.mode === 'auto' && this.ops.now() - this.idleSince >= idlePeriod))
     );
   }
-  authorize(hash: string) {
-    if (this.authorized || !this.installing || !this.canInstall() || this.pending?.metadata.sha256 !== hash)
-      return false;
+  private deferForWork() {
+    this.deferredForWork = true;
+    this.activity();
+    return false;
+  }
+  private active(attempt: string) {
+    return !!attempt && this.attempt === attempt && !this.interrupted && !this.deferredForWork &&
+      !!this.policy && !this.policy.paused;
+  }
+  authorize(hash: string, attempt: string) {
+    if (!this.active(attempt) || this.authorized || this.pending?.metadata.sha256 !== hash) return false;
+    if (!this.canInstall()) return this.deferForWork();
     this.authorized = true;
     return true;
   }
-  mayPrepare() {
-    if (!this.installing) return true;
-    this.prepared = this.authorized && this.canInstall();
-    return this.prepared;
+  mayPrepare(attempt: string) {
+    if (!this.active(attempt) || !this.authorized || this.prepared) return false;
+    if (!this.canInstall()) return this.deferForWork();
+    this.prepared = true;
+    return true;
   }
-  // The helper may exit before the installer even starts. Only a verified
-  // handoff that is actually stopping this runtime should block reinstallation.
-  confirmStop() {
-    if (!this.installing) return;
-    if (!this.prepared || !this.authorized || this.interrupted || !this.pending || !this.policy || this.policy.paused)
-      throw Error('更新已推迟');
+  // A failed helper invalidates all its requests, even if the next launch
+  // targets the same package. Record the sequence only at the actual handoff.
+  confirmStop(attempt: string) {
+    if (!this.active(attempt) || !this.prepared || !this.pending) throw Error('更新已推迟');
+    if (!this.canInstall()) {
+      this.deferForWork();
+      throw Error('任务正在运行，请稍后更新。');
+    }
     this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
   }
   async tick() {
     if (this.ops.busy()) this.activity();
     if (!this.policy || this.policy.paused || this.running || this.installing) return;
     if (this.pending && this.canInstall()) {
-      this.installing = true;
+      this.attempt = randomUUID();
+      this.deferredForWork = false;
       this.interrupted = false;
       this.authorized = false;
       this.prepared = false;
       try {
         this.emit('installing');
-        await this.ops.launch();
+        await this.ops.launch(this.attempt);
         // A working replacement stops this process. An unchanged process must re-check.
         this.pending = undefined;
         this.next = 0;
         this.forced = false;
         this.emit('idle');
       } catch {
-        if (!this.interrupted) this.launchFailures++;
         if (this.interrupted) {
           this.pending = undefined;
           this.forced = false;
-        } else this.fail('install');
+        } else if (this.deferredForWork) {
+          this.emit('waiting');
+        } else {
+          this.launchFailures++;
+          this.fail('install');
+        }
       } finally {
-        this.installing = false;
+        this.attempt = undefined;
+        this.prepared = false;
         if (this.interrupted && this.policy) {
           this.command(this.policy, 'refresh');
         }
@@ -277,7 +299,7 @@ export function windowsUpdates(busy: Operations['busy'], report: Operations['rep
       writeFileSync(file + '.tmp', JSON.stringify(value));
       renameSync(file + '.tmp', file);
     },
-    launch: () =>
+    launch: (attempt) =>
       new Promise<void>((ok, fail) => {
         const child = spawn(
           join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
@@ -290,6 +312,7 @@ export function windowsUpdates(busy: Operations['busy'], report: Operations['rep
             'Bypass',
             '-File',
             join(root, 'scripts/connector-auto-update.ps1'),
+            '-Attempt', attempt,
           ],
           {
             windowsHide: true,
