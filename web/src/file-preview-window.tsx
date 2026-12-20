@@ -15,10 +15,12 @@ import { friendlyError } from './app-utils';
 import { formatBytes } from './image-utils';
 import { t } from './i18n';
 import { mediaLimit, openStream } from './media-stream';
-import { mediaType } from './file-utils';
+import { mediaType, wordFileType } from './file-utils';
 import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
 
+const WordPreview = lazy(() => import('./word-preview').then(module => ({ default: module.WordPreview })));
+const WORD_LIMIT = 12 * 1024 * 1024;
 const PdfPreview = lazy(() => import('./pdf-preview').then((module) => ({ default: module.PdfPreview })));
 const PDF_PREVIEW_BYTES = 24 * 1024 * 1024;
 type FileInfo = { name: string; size: number };
@@ -61,7 +63,7 @@ export function FilePreviewWindow({
   fileType?: string;
   onClose: () => void;
   onBack?: () => void;
-  onDownload: () => void;
+  onDownload?: () => void;
   html?: boolean;
   loading?: boolean;
   children?: ReactNode;
@@ -80,6 +82,8 @@ export function FilePreviewWindow({
   const [info, setInfo] = useState<FileInfo>();
   const [showPdf, setShowPdf] = useState(false);
   const mime = mediaType(path);
+  const word = kind === 'file' ? wordFileType(path) : undefined;
+  const wordPreview = word && word !== 'application/msword';
   const gif = mime === 'image/gif';
   const [stream, setStream] = useState('');
   const streaming = useRef<AbortController | null>(null);
@@ -136,13 +140,15 @@ export function FilePreviewWindow({
           const original = await source.readFile(
             path,
             controller.signal,
-            intent === 'preview' ? (mime ? (gif ? 24 * 1024 * 1024 : mediaLimit) : PDF_PREVIEW_BYTES) : undefined,
+            intent === 'preview' ? (word ? WORD_LIMIT : mime ? (gif ? 24 * 1024 * 1024 : mediaLimit) : PDF_PREVIEW_BYTES) : undefined,
           );
           if (controller.signal.aborted) return;
           if (!original) throw Error(t('读取已中断，请重试。', 'The read was interrupted. Retry.'));
-          setFile(original);
+          // Keep the original bytes and name. iOS needs the document type for Files and Word.
+          setFile(word && wordFileType(original.name) === word
+            ? new File([original], original.name, {type: word}) : original);
           setInfo({ name: original.name, size: original.size });
-          if (intent === 'preview' && !mime) setShowPdf(true);
+          if (intent === 'preview' && kind === 'pdf') setShowPdf(true);
           if (intent === 'download')
             setNotice(
               t('原文件已就绪，点右上角的下载按钮保存。', 'Ready. Use the download button above to save.'),
@@ -155,7 +161,8 @@ export function FilePreviewWindow({
           intent,
           canRetry: !exceedsPreviewLimit,
           message: exceedsPreviewLimit
-            ? mime
+            ? word ? t('文档超过 12 MiB，请下载原文件。','Document exceeds 12 MiB. Download the original.')
+              : mime
               ? t(
                   '超出当前设备的预览限制，请更新连接器或下载原文件。',
                   'Preview limit exceeded. Update the Connector or download the original.',
@@ -170,7 +177,7 @@ export function FilePreviewWindow({
         }
       }
     },
-    [path, mime, gif, name],
+    [path, mime, gif, name, word, kind],
   );
   useEffect(() => {
     if (!active) return;
@@ -181,7 +188,7 @@ export function FilePreviewWindow({
     let closed = false;
     queueMicrotask(() => {
       if (closed) return;
-      if (kind === 'pdf' || mime) void read('preview');
+      if (kind === 'pdf' || mime || word) void read('preview');
       else if (kind === 'file') void read('details');
     });
     return () => {
@@ -190,7 +197,7 @@ export function FilePreviewWindow({
       transfer.current?.abort();
       transfer.current = null;
     };
-  }, [active, kind, read, mime]);
+  }, [active, kind, read, mime, word]);
   useEffect(() => {
     if (!file) return;
     const url = URL.createObjectURL(mime ? file.slice(0, file.size, mime) : file);
@@ -213,6 +220,9 @@ export function FilePreviewWindow({
   const progress =
     access?.progress?.path === path && access.progress.destination === 'viewer' ? access.progress : null;
   const percent = progress?.size ? Math.min(100, Math.floor((progress.received / progress.size) * 100)) : null;
+  let shareable = false;
+  try { shareable = Boolean(word && file && typeof navigator.share === 'function' && navigator.canShare?.({files:[file]})); }
+  catch { /* Direct download remains available. */ }
   const title = info?.name || name;
   // A user-requested download is already local. Play that exact file even
   // when its size is above the automatic buffering threshold.
@@ -280,6 +290,11 @@ export function FilePreviewWindow({
               {t('返回', 'Back')}
             </button>
           )}
+          {shareable && file && <button type="button" onClick={() => {
+            void navigator.share({files:[file]}).catch(error => {
+              if (error?.name !== 'AbortError') setNotice(t('系统分享不可用，请点保存文件。','Sharing unavailable. Use Save file.'));
+            });
+          }}>{t('分享','Share')}</button>}
           {file && fileUrl ? (
             <a
               href={fileUrl}
@@ -296,8 +311,8 @@ export function FilePreviewWindow({
               type="button"
               aria-label={t('下载原文件', 'Download original')}
               className="save-media"
-              disabled={Boolean(busy || progress)}
-              onClick={() => (access ? void read('download') : onDownload())}
+              disabled={Boolean(busy || progress || (!access && !onDownload))}
+              onClick={() => (access ? void read('download') : onDownload?.())}
             >
               <DownloadFileIcon />
               <span>{t('下载原文件', 'Download original')}</span>
@@ -408,14 +423,19 @@ export function FilePreviewWindow({
             )}
           </section>
         )}
-        {kind === 'file' && !mime && (
+        {wordPreview && file && file.size <= WORD_LIMIT && (
+          <Suspense fallback={<div className="markdown-preview-state">{t('正在打开文档…','Opening document…')}</div>}>
+            <WordPreview file={file} />
+          </Suspense>
+        )}
+        {kind === 'file' && !mime && !(wordPreview && file && file.size <= WORD_LIMIT) && !busy && (
           <div className="attachment-file-card">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 3h8l4 4v14H6zm8 0v5h5M9 13h6m-6 4h6" />
             </svg>
             <h2>{title}</h2>
             <p>
-              {t(
+              {word && shareable ? t('点「分享」选择 Word 或存储到“文件”。','Share to Word or Save to Files.') : t(
                 '下载后可在手机或电脑上选择应用打开。',
                 'Download this file to open it with an app on your device.',
               )}

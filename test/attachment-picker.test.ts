@@ -46,7 +46,12 @@ test('file picker retries a failed page without dropping prior selections, and l
       ),
     );
     await click('.picker-files button[aria-pressed]');
-    await click('.picker-files button:not([aria-pressed])');
+    await click('.picker-open');
+    assert.ok(document.querySelector('.attachment-viewer'));
+    assert.equal(document.querySelectorAll('.picked-files button').length, 1);
+    await click('.attachment-viewer button.close-media');
+    assert.equal(document.querySelector('.attachment-viewer'), null);
+    await click('.picker-files > button:not([aria-pressed])');
     await click('.picker-files [role=alert] button');
     assert.equal(requests, 2);
     assert.equal(document.querySelectorAll('.picked-files button').length, 1);

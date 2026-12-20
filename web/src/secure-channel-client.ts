@@ -26,6 +26,7 @@ export class BrowserSecureChannel {
   private ephemeral: SecureChannelEphemeralKeyPair | null = null;
   private codec: SecureChannelCodec | null = null;
   private ready = false;
+  private handshakeTimer?: ReturnType<typeof setTimeout>;
 
   constructor({
     identity,
@@ -58,10 +59,13 @@ export class BrowserSecureChannel {
       routeDeviceId: this.routeDeviceId,
       ephemeralPublicKey: this.ephemeral.publicKey,
     });
+    // A Connector may restart between offer and ready while the relay
+    // keeps answering browser heartbeats. A pong cannot complete this step.
+    this.handshakeTimer = setTimeout(() => this.fail(), 15_000);
     if (!this.send({
       type: 'channel.offer', deviceId: this.routeDeviceId, offer: this.offer,
     })) {
-      this.clear();
+      this.fail();
       return false;
     }
     return true;
@@ -76,6 +80,8 @@ export class BrowserSecureChannel {
     }
     if (frame.type === 'channel.ready') {
       if (this.codec && frame.channelId === this.codec.channelId) {
+        clearTimeout(this.handshakeTimer);
+        this.handshakeTimer = undefined;
         this.ready = true;
         this.onReady();
       } else if (frame.channelId === this.activeChannelId()) {
@@ -118,6 +124,8 @@ export class BrowserSecureChannel {
   }
 
   clear() {
+    clearTimeout(this.handshakeTimer);
+    this.handshakeTimer = undefined;
     this.ready = false;
     this.codec?.destroy();
     this.codec = null;

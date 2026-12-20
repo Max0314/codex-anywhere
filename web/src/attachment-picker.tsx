@@ -7,7 +7,8 @@ import type { Session, HistoryPage } from './app-types';
 import { conversationFiles, asReference } from './conversation-files';
 import { t } from './i18n';
 import { MediaIcon } from './media-icon';
-import { mediaType } from './file-utils';
+import { attachmentFileType, mediaType } from './file-utils';
+import { FilePreviewWindow } from './file-preview-window';
 
 function fileIcon(path: string) {
   if (/\.(png|webp|jpe?g|gif|avif|heic|bmp)$/i.test(path)) return 'image';
@@ -52,6 +53,7 @@ export function AttachmentPicker({
   const [cursor, setCursor] = useState<string | null>(null);
   const [more, setMore] = useState<string | null>(null);
   const [files, setFiles] = useState<ConversationFile[]>([]);
+  const [preview, setPreview] = useState<ConversationFile>();
   const [selected, setSelected] = useState<ConversationFile[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -254,6 +256,10 @@ export function AttachmentPicker({
           ))}
         </nav>
       </div>
+      {tab === 'history' && session && canBrowse && cwd && <button type="button" className="picker-project"
+        onClick={() => { setCursor(null); setFilter(''); setSearch(''); setTab('pc'); }}>
+        <MediaIcon kind="folder" />{t('浏览电脑项目文件','Browse project files')} ›
+      </button>}
       <div className="picker-files" ref={results} aria-busy={loading}>
         {folders.map((d) => (
           <button type="button" key={d} onClick={() => navigate(d)}>
@@ -267,31 +273,34 @@ export function AttachmentPicker({
           const used = items.some((item) => item.reference && item.file.path === f.path);
           const chosen = selected.some((x) => x.path === f.path);
           return (
-            <button
-              type="button"
-              aria-pressed={used || chosen}
-              disabled={used || (!chosen && selected.length >= available)}
-              key={f.path}
-              title={f.path}
-              onClick={() => setSelected((old) => (chosen ? old.filter((x) => x.path !== f.path) : [...old, f]))}
-            >
-              {urls[f.path] ? (
-                <img alt="" src={urls[f.path]} loading="lazy" />
-              ) : (
-                <b data-kind={fileIcon(f.path)}>
-                  <MediaIcon kind={fileIcon(f.path)} />
-                </b>
-              )}
-              <span>
-                {f.name}
-                <small dir="auto">
-                  {used
-                    ? t('已在输入框中', 'Already attached')
-                    : f.path.slice(0, -f.name.length).replace(/[\\/]$/, '') || '/'}
-                </small>
-              </span>
-              <i>{used || chosen ? <MediaIcon kind="check" /> : null}</i>
-            </button>
+            <div className="picker-entry" key={f.path}>
+              <button
+                type="button"
+                aria-pressed={used || chosen}
+                disabled={used || (!chosen && selected.length >= available)}
+                title={f.path}
+                onClick={() => setSelected((old) => (chosen ? old.filter((x) => x.path !== f.path) : [...old, f]))}
+              >
+                {urls[f.path] ? (
+                  <img alt="" src={urls[f.path]} loading="lazy" />
+                ) : (
+                  <b data-kind={fileIcon(f.path)}>
+                    <MediaIcon kind={fileIcon(f.path)} />
+                  </b>
+                )}
+                <span>
+                  {f.name}
+                  <small dir="auto">
+                    {used
+                      ? t('已在输入框中', 'Already attached')
+                      : f.path.slice(0, -f.name.length).replace(/[\\/]$/, '') || '/'}
+                  </small>
+                </span>
+                <i>{used || chosen ? <MediaIcon kind="check" /> : null}</i>
+              </button>
+              <button type="button" className="picker-open" aria-label={t('查看文件 ','View file ')+f.name}
+                onClick={() => setPreview(f)}>{t('查看','View')}</button>
+            </div>
           );
         })}
         {error && (
@@ -313,6 +322,9 @@ export function AttachmentPicker({
           </button>
         )}
       </div>
+      {preview && <FilePreviewWindow key={preview.path} path={preview.path} name={preview.name}
+        kind={attachmentFileType(preview.path)?.kind || 'file'} fileType={attachmentFileType(preview.path)?.label}
+        onClose={() => setPreview(undefined)} />}
       {!!selected.length && (
         <div className="picked-files" aria-label={t('已选择', 'Selected')}>
           {selected.map((f) => (

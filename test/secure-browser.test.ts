@@ -91,6 +91,7 @@ test('browser ignores delayed frames from a channel it already replaced', async 
   });
   assert.equal(browser.isReady(), true);
   assert.equal(errors, 0);
+  browser.clear();
 });
 
 test('browser ignores frames routed from another execution environment', () => {
@@ -108,4 +109,33 @@ test('browser ignores frames routed from another execution environment', () => {
     type: 'channel.error', deviceId: 'personal-pc', error: 'connector_offline',
   }), true);
   assert.equal(errors, 0);
+  browser.clear();
+});
+
+test('a lost handshake after a connector restart recovers even when the relay remains online', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let errors = 0;
+  let sent = true;
+  const browser = new BrowserSecureChannel({
+    identity: createDeviceIdentity(), routeDeviceId: 'pc', send: () => sent,
+    onFrame: () => {}, onError: () => { errors++; },
+  });
+  browser.start();
+  t.mock.timers.tick(10000);
+  browser.start();
+  browser.handle({type:'pong'});
+  t.mock.timers.tick(5000);
+  assert.equal(errors, 0);
+  t.mock.timers.tick(10000);
+  assert.equal(errors, 1);
+  assert.equal(browser.isReady(), false);
+  browser.start();
+  browser.clear();
+  t.mock.timers.tick(16000);
+  assert.equal(errors, 1);
+  sent = false;
+  assert.equal(browser.start(), false);
+  assert.equal(errors, 2);
+  t.mock.timers.tick(16000);
+  assert.equal(errors, 2);
 });

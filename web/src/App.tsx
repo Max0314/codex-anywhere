@@ -250,6 +250,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [initialBootstrapPending, setInitialBootstrapPending] = useState(() => (
     (account || hasApprovedBrowserDevice()) && initialPairingInput === null
   ));
+  const [sessionReadFailed, setSessionReadFailed] = useState(false);
+  const [slowConnection, setSlowConnection] = useState(false);
   const [sessionsInitialized, setSessionsInitialized] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [online, setOnline] = useState(false);
@@ -740,11 +742,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       const nextSessions = sessionStatusesRef.current.apply((data.sessions || []).filter(session => !deletedSessionsRef.current.get(refresh.environment)?.has(session.id)),
         runningRef.current ? ownedTurnThreadIdRef.current || '' : '');
       setSessions(nextSessions);
+      setSessionReadFailed(false);
       setSessionsInitialized(true);
       return nextSessions;
     } catch {
-      // Session refreshes are background synchronization. Connection status and
-      // the next retry communicate failures without polluting the conversation.
+      if (sessionRefreshInFlightRef.current === refresh && environmentIdRef.current === refresh.environment
+          && secureChannelRef.current === refresh.channel) setSessionReadFailed(true);
       return [];
     } finally {
       if (sessionRefreshInFlightRef.current === refresh) sessionRefreshInFlightRef.current = null;
@@ -774,6 +777,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       onReady: () => {
         if (secureChannelRef.current !== channel || environmentIdRef.current !== routeDeviceId) return;
         connectorOnlineRef.current = true;
+        setSessionReadFailed(false);
         setConnectionEpoch((current) => current + 1);
         setOnline(true);
         setStatusText(environmentOnlineLabel(routeDeviceId, environmentLabelsRef.current));
@@ -1823,6 +1827,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setSessionAttention(nextAttention);
     sessionAttentionRef.current = nextAttention;
     setSessions([]);
+    setSessionReadFailed(false);
     setSessionsInitialized(false);
     setSessionSearch('');
     setSearchOpen(false);
@@ -2518,6 +2523,18 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     selectSession({ id, title: '' }, { firstPage: page });
   }, [referenceSessions, request, selectSession]);
 
+  useEffect(() => {
+    setSlowConnection(false);
+    if (!account || !authenticated || online) return;
+    const timer = setTimeout(() => setSlowConnection(true), 5000);
+    return () => clearTimeout(timer);
+  }, [account, authenticated, online, environmentId]);
+  const selectedPcOnline = onlineEnvironmentIds.includes(environmentId);
+  const otherPcOnline = onlineEnvironmentIds.some(id => id !== environmentId);
+  const retryConnection = () => {
+    setDeviceChooser(false);
+    scheduleReconnect(true);
+  };
   const pickDevice = (id: string) => {
     setDeviceChooser(false);
     if (id !== environmentId) selectEnvironment(id);
@@ -2525,10 +2542,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const deviceSheet = deviceChooser && <div className="owner-dialog-backdrop" onClick={() => setDeviceChooser(false)}>
     <section className="owner-device-dialog owner-pc-sheet" role="dialog" aria-modal="true" aria-label="切换电脑" onClick={event => event.stopPropagation()}>
       <header><div><h2>切换电脑</h2></div><button type="button" aria-label="关闭" onClick={() => setDeviceChooser(false)}>×</button></header>
-      {environmentIds.map(id => <button type="button" className="owner-pc-choice" key={id} onClick={() => pickDevice(id)} aria-current={id === environmentId ? 'true' : undefined}>
+      {environmentIds.slice().sort((a,b) => Number(onlineEnvironmentIds.includes(b)) - Number(onlineEnvironmentIds.includes(a))).map(id => <button type="button" className="owner-pc-choice" key={id} onClick={() => pickDevice(id)} aria-current={id === environmentId ? 'true' : undefined}>
         <span><strong>{environmentDisplayName(id, environmentLabels)}</strong><small>{onlineEnvironmentIds.includes(id) ? '在线' : '离线'}</small></span>
         {id === environmentId && <span aria-label="当前电脑">✓</span>}
       </button>)}
+      {environmentIds.includes(environmentId) && !executionActive && !uploading && !fileDownload &&
+        <button type="button" className="owner-pc-retry" onClick={retryConnection}>重新连接当前电脑</button>}
     </section>
   </div>;
   if (account && authenticated && hasEnvironmentInventory && !environmentIds.includes(environmentId)) {
@@ -2812,7 +2831,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 title={environmentDisplayName(environmentId, environmentLabels)}>
                 <span className="owner-pc-badge">
                   <span className="owner-pc-name">{environmentShortName(environmentId, environmentLabels)}</span>
-                  {!online && <span className="owner-pc-offline">离线</span>}
+                  {!online && <span className="owner-pc-offline">{selectedPcOnline || connecting ? '连接中' : '离线'}</span>}
                 </span>
               </button> : <span>{environmentShortName(environmentId, environmentLabels)}</span>}
               {threadId && connectorStatus?.capabilities.sessionArchive && (
@@ -2874,10 +2893,22 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           />
         </header>
 
-        {account && !threadId && !creatingNewSession && (!online || (sessionsInitialized && !sessions.length)) && (
+        {account && !online && slowConnection && (
+          <section className="owner-connection-help" role="status">
+            <span>{selectedPcOnline || connecting ? statusText : '当前电脑离线，请检查电脑是否开机并已登录 Windows。'}</span>
+            {otherPcOnline && <button type="button" onClick={() => setDeviceChooser(true)}>切换电脑</button>}
+            <button type="button" onClick={retryConnection}>重连</button>
+          </section>
+        )}
+        {account && online && !threadId && !creatingNewSession && sessionReadFailed && !sessions.length && (
+          <section className="owner-connection-help" role="status">
+            <span>电脑已连接，未能读取会话。请确认电脑上的 Codex 已打开并登录。</span>
+            <button type="button" onClick={() => void refreshSessions()}>重试</button>
+          </section>
+        )}
+        {account && online && !threadId && !creatingNewSession && !sessionReadFailed && sessionsInitialized && !sessions.length && (
           <section className="owner-onboarding owner-onboarding-steps" role="status">
-            {!online ? '这台电脑的 Connector 已离线。请检查电脑是否开机、已登录 Windows 且联网。'
-              : connectorStatus?.mode === 'desktop' && connectorStatus.desktopOnline === false
+            {connectorStatus?.mode === 'desktop' && connectorStatus.desktopOnline === false
                 ? '电脑已连接。请在电脑上打开并登录 Codex Desktop，等连接就绪后即可继续。'
                 : '这台电脑已连接。打开左侧列表即可新建会话。'}
           </section>
@@ -2993,11 +3024,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         )}
 
         {picker && online && (picker==='new' ? newSessionDialogOpen : !uploading && !running) &&
+          <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, request,
+            readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
           <AttachmentPicker key={imageScope} session={threadId} sessions={sessions} timeline={timeline} images={timelineAttachments}
             urls={attachmentUrls} request={request} items={picker==='new'?newAttachments:attachments}
             add={picker==='new'?addNewAttachments:addAttachments} cite={picker==='new'?citeNew:cite}
             canBrowse={connectorStatus?.capabilities.fileBrowse} cwd={activeSession?.cwd} older={nextCursor}
-            close={()=>setPicker(undefined)} />}
+            close={()=>setPicker(undefined)} /></AttachmentAccess.Provider>}
         {(threadId || creatingNewSession) && <footer className={`composer-wrap${expanded?' composer-expanded':''}`}>
           {expanded && <div className="editor-heading"><button type="button" onClick={()=>setExpanded(false)}>{t('收起','Collapse')}</button>
             <span>{prompt.length.toLocaleString()} {t('字','characters')}</span>

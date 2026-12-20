@@ -61,6 +61,12 @@ export function mediaType(path: string) {
   return ext && Object.hasOwn(formats, ext) ? formats[ext] : undefined;
 }
 
+export function wordFileType(path: string) {
+  if (/\.docx$/i.test(path)) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (/\.docm$/i.test(path)) return 'application/vnd.ms-word.document.macroEnabled.12';
+  if (/\.doc$/i.test(path)) return 'application/msword';
+}
+
 export function attachmentFileType(path: string) {
   const extension = /\.([a-z0-9]+)$/i.exec(localFileName(path))?.[1].toLowerCase();
   if (extension && mediaType(path)) return {kind:'file',label:extension.toUpperCase()} as const;

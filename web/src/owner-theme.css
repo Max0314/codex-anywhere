@@ -814,3 +814,8 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 .update-notice{position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);left:50%;transform:translateX(-50%);z-index:85;width:max-content;max-width:92vw;background:var(--ui-raised);border:1px solid var(--ui-border);box-shadow:var(--ui-shadow);border-radius:14px;padding:2px}
 .update-notice button{border:0;background:transparent}
 @media(max-width:480px){.owner-device-dialog:has(.update-tabs){padding:16px;min-width:0}.update-actions button{padding:6px 8px}.update-tabs button{font-size:12px}}
+
+.owner-connection-help {display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 12px;color:var(--ui-muted)}
+.owner-connection-help span {flex:1;min-width:0;overflow-wrap:anywhere}
+.owner-connection-help button,.owner-pc-retry {background:transparent;border:0;color:var(--ui-link);min-height:44px;white-space:nowrap;cursor:pointer}
+.owner-pc-retry {width:100%;margin-top:6px}

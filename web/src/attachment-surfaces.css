@@ -120,3 +120,14 @@ dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe
  .media-viewer .media-stage video{max-height:100%}
  .media-viewer .media-rate:has(select){flex:none}
 }
+
+.file-picker .picker-project {display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;background:var(--wash);color:var(--ui-text);border:0;border-radius:14px;font-size:14px}
+.picker-entry {display:flex;align-items:center;min-width:0}
+.picker-entry button[aria-pressed] {flex:1;min-width:0}
+.file-picker .picker-entry .picker-open {width:auto;flex:none;color:var(--ui-link);min-width:48px;min-height:44px}
+.word-preview {max-width:46rem;margin:auto;line-height:1.75;font-size:16px;color:var(--ui-text);overflow-wrap:anywhere;white-space:pre-wrap}
+.word-preview small {font-size:12px;color:var(--ui-muted)}
+.word-preview p {margin:.85em 0}
+.word-preview .markdown-table-scroll {overflow:auto;max-width:100%}
+.word-preview table {border-collapse:collapse;font-size:14px;width:100%}
+.word-preview td {min-width:6em;border:1px solid color-mix(in srgb,var(--ui-text) 20%,transparent);padding:6px 9px;vertical-align:top}

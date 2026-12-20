@@ -85,8 +85,11 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       setCheckingVisible(false);
       if(next !== 'ready'){ deviceRequests.current++; setDevices(null); setToolbarTarget(null); accountRef.current = undefined; setAccount(undefined); }
     };
+    // Finish a stalled restore before the next periodic check supersedes it.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 9000);
     try {
-      const r = await fetch("/api/access", { cache: "no-store" });
+      const r = await fetch("/api/access", { cache: "no-store", signal: controller.signal });
       if (r.ok) {
         if (accountMode) {
           const profile = await r.json();
@@ -121,6 +124,8 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       else unavailable();
     } catch {
       unavailable();
+    } finally {
+      clearTimeout(deadline);
     }
   }
   useEffect(() => {

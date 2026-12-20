@@ -2,6 +2,7 @@ import { Children, isValidElement, memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
+import { remarkWordOutputs } from './conversation-files';
 import { remarkLineBreaks } from './markdown-line-breaks';
 import { remarkMarkdownFile } from './markdown-file';
 import { remarkThreadReferences, ThreadReferences } from './thread-references';
@@ -48,7 +49,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
   onPreviewImage?: (path: string) => void;
 }) {
-  const plugins = useMemo(() => filePreview ? markdownFilePlugins : threadReferences ? [...markdownPlugins, remarkThreadReferences(streaming)] : markdownPlugins, [filePreview, threadReferences, streaming]);
+  const plugins = useMemo(() => filePreview ? markdownFilePlugins : threadReferences ? [...markdownPlugins, remarkWordOutputs, remarkThreadReferences(streaming)] : markdownPlugins, [filePreview, threadReferences, streaming]);
   const components = useMemo<Components>(() => ({
     p: ({ node, children, ...props }) => {
       // Only collapse separators in a standalone row of local attachments.
