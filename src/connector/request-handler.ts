@@ -21,6 +21,7 @@ type BridgeRequest = {
   clientDeviceId?: string;
 };
 type CodexGateway = {
+  readonly appServerState?: 'idle' | 'starting' | 'ready' | 'failed';
   child: unknown;
   activeTurns: ReadonlyMap<unknown, { threadId: string; turnId?: string; state?: string }>;
   getActiveTurn(threadId: string): { threadId: string; turnId?: string; state?: string } | null;
@@ -213,7 +214,7 @@ async function dispatchAction({
       deviceLabel,
       mode,
       platform: process.platform,
-      codexOnline: Boolean(codex.child),
+      codexOnline: codex.appServerState ? codex.appServerState === 'ready' : Boolean(codex.child),
       ...(mode === 'desktop' ? { desktopOnline: desktopState?.available === true, desktopTools: desktopState?.tools || [], desktopInputOnline: desktopState?.inputAvailable === true,
         ...(desktopState?.inputTransport ? { desktopInputTransport: desktopState.inputTransport } : {}) } : {}),
       activeTurn: codex.activeTurns.size > 0,

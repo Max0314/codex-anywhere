@@ -40,6 +40,9 @@ export class AutomaticUpdate {
   private installing = false;
   private interrupted = false;
   private authorized = false;
+  private prepared = false;
+  private launchFailures = 0;
+  private launchSeq?: number;
   constructor(
     version: string,
     seq: number,
@@ -144,7 +147,17 @@ export class AutomaticUpdate {
     return true;
   }
   mayPrepare() {
-    return !this.installing || (this.authorized && this.canInstall());
+    if (!this.installing) return true;
+    this.prepared = this.authorized && this.canInstall();
+    return this.prepared;
+  }
+  // The helper may exit before the installer even starts. Only a verified
+  // handoff that is actually stopping this runtime should block reinstallation.
+  confirmStop() {
+    if (!this.installing) return;
+    if (!this.prepared || !this.authorized || this.interrupted || !this.pending || !this.policy || this.policy.paused)
+      throw Error('更新已推迟');
+    this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
   }
   async tick() {
     if (this.ops.busy()) this.activity();
@@ -153,8 +166,8 @@ export class AutomaticUpdate {
       this.installing = true;
       this.interrupted = false;
       this.authorized = false;
+      this.prepared = false;
       try {
-        this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
         this.emit('installing');
         await this.ops.launch();
         // A working replacement stops this process. An unchanged process must re-check.
@@ -163,13 +176,7 @@ export class AutomaticUpdate {
         this.forced = false;
         this.emit('idle');
       } catch {
-        if (!this.authorized || this.ops.busy() || this.interrupted) {
-          try {
-            this.save({ attempted: undefined });
-          } catch {
-            /* retain the conservative block */
-          }
-        }
+        if (!this.interrupted) this.launchFailures++;
         if (this.interrupted) {
           this.pending = undefined;
           this.forced = false;
@@ -198,9 +205,17 @@ export class AutomaticUpdate {
         this.emit('current');
         return;
       }
+      if (this.launchSeq !== offer.metadata.releaseSeq || this.forced) {
+        this.launchSeq = offer.metadata.releaseSeq;
+        this.launchFailures = 0;
+      }
       if (!this.forced) {
         if (this.settings.attempted === offer.metadata.releaseSeq) {
           this.emit('failed', 'rollback');
+          return;
+        }
+        if (this.launchFailures >= 3) {
+          this.emit('failed', 'install');
           return;
         }
         if ((this.settings.deferUntil || 0) > this.ops.now()) {
@@ -217,7 +232,7 @@ export class AutomaticUpdate {
       error = 'download';
       await this.ops.stage(offer);
       if (generation !== this.generation) return;
-      this.failures = 0;
+      if (!this.launchFailures) this.failures = 0;
       this.pending = offer;
       this.emit('waiting');
     } catch (e) {

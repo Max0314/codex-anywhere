@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hiddenInternalContext } from '../web/src/internal-context';
-import { availableQuota, quotaCacheKey, quotaWindows } from '../web/src/account-quota';
+import { availableQuota, quotaCacheKey, quotaWindows, quotaRefreshDelay, readQuotaWindows } from '../web/src/account-quota';
 import { ownerAuthorizationCloseCode } from '../src/server/owner-access';
 import { OwnerAccess } from '../src/server/owner-access';
 import { DeviceRegistry } from '../src/server/device-registry';
@@ -69,4 +69,23 @@ test('quota cache separates accounts and PCs and hides expired windows', () => {
   assert.equal(availableQuota(snapshot, updatedAt + 1000).length, 2);
   assert.deepEqual(availableQuota(snapshot, updatedAt + 5000), snapshot.windows.slice(1));
   assert.deepEqual(availableQuota(snapshot, updatedAt + 86_400_000), []);
+});
+
+test('quota reset retries are bounded and only valid matching windows substitute for missing data', () => {
+  const now = 1_800_000_000_000;
+  const primary = { usedPercent: 20, windowDurationMins: 300, resetsAt: now / 1000 + 4 };
+  const expired = { ...primary, usedPercent: 100, resetsAt: now / 1000 };
+  const other = { primary: { ...primary, usedPercent: 40 } };
+  for (const codex of [null, {}, {primary:expired}, {primary:{usedPercent:30}}]) {
+    const windows = quotaWindows({ rateLimitsByLimitId:{codex,other}, rateLimits:{primary} }, now);
+    assert.deepEqual(windows.map(w => [w.limitId, w.remaining]), [['codex',80],['other',60]]);
+    assert.equal(quotaRefreshDelay(windows, 0, now), 4250);
+    assert.equal(quotaRefreshDelay(windows, 1, now), 3000);
+  }
+  assert.deepEqual(quotaWindows({rateLimits:{primary:expired}}, now), []);
+  const partial = readQuotaWindows({rateLimits:{primary:expired,secondary:primary}}, now);
+  assert.equal(partial.windows.length, 1);
+  assert.equal(partial.incomplete, true);
+  assert.equal(quotaWindows({rateLimitsByLimitId:{codex:null},rateLimits:{limitId:'other',primary}}, now)[0].limitId,'other');
+  assert.deepEqual([0,1,2,3,40].map(n => quotaRefreshDelay([], n, now)), [60000,3000,12000,60000,60000]);
 });

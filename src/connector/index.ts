@@ -27,7 +27,7 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { desktopCodexBinary, resolveCodexExecutable, type WindowsCodexSource } from './codex-executable.js';
+import { desktopCodexBinary, resolveCodexExecutable, windowsCodexSource, type WindowsCodexSource } from './codex-executable.js';
 import { configuredEngineBinary } from './engine-adapter.js';
 import { startOwnerControl } from './owner-control.js';
 import { controlPipe } from './owner-control.js';
@@ -65,7 +65,7 @@ let windowsSource: WindowsCodexSource | undefined;
 if (process.platform === 'win32' && process.env.BRIDGE_OWNER_MODE === '1') {
   const configured = configuredEngineBinary('codex');
   const custom = isAbsolute(configured) ? configured : '';
-  windowsSource = process.env.CODEX_BIN || custom ? 'explicit' : 'automatic';
+  windowsSource = windowsCodexSource(process.env.CODEX_BIN, custom);
   if (!process.env.CODEX_BIN) {
     engineBin = custom || await desktopCodexBinary() || await resolveCodexExecutable();
     process.env.CODEX_BIN = engineBin;
@@ -228,12 +228,17 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
     const desktopReady = command === 'display-status' && connectorAuthenticated
       ? !codex.startupFailed && (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
     const tools = command === 'display-status' && connectorAuthenticated && engines?.offered ? await engines.localTools() : undefined;
-    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, codexStartupFailed: codex.startupFailed, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
+    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, appServerState: codex.appServerState, codexStartupFailed: codex.startupFailed, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
   }
   if (command === 'refresh-tools') { engines?.refreshTools(); return {}; }
   if (command === 'resume') { maintenance = false; return { maintenance }; }
   if (command === 'prepare') { if (busy || updater && !updater.mayPrepare()) throw Error('任务正在运行，请稍后更新。'); maintenance = true; return { ready: true }; }
-  if (command === 'stop') { if (!maintenance || busy) throw Error('任务正在运行，请稍后更新。'); setTimeout(() => void shutdown(), 100); return { stopping: true }; }
+  if (command === 'stop') {
+    if (!maintenance || busy) throw Error('任务正在运行，请稍后更新。');
+    updater?.confirmStop();
+    setTimeout(() => void shutdown(), 100);
+    return { stopping: true };
+  }
   if (command === 'release') {
     if (releaseRequest || socket?.readyState !== WebSocket.OPEN) throw Error('请先连接 Fribench');
     return new Promise((resolveResult, reject) => { const id = String(Date.now()); releaseRequest = { id, resolve: resolveResult, reject }; safeSend(socket, { type: 'relay.release.grant', requestId: id, ...(process.env.BRIDGE_RELEASE_CHANNEL && {target:process.platform+'-'+process.arch,channel:process.env.BRIDGE_RELEASE_CHANNEL}) }); setTimeout(() => { if (releaseRequest?.id === id) { releaseRequest = null; reject(Error('更新查询超时')); } }, 10000).unref(); });

@@ -130,6 +130,8 @@ function Show-ConnectorState($State) {
     try {
         $available = !!$State.desktopReady
         $desktop.Text = if(-not $online){'等待连接后检测工具'}elseif($available){'Codex Desktop  ·  可用'}else{'Codex Desktop  ·  未就绪'}
+        if($online -and $State.appServerState -eq 'starting'){ $desktop.Text = 'Codex  ·  正在启动服务' }
+        if($online -and $available -and $State.appServerState -eq 'idle'){ $desktop.Text = 'Codex Desktop  ·  待命' }
         foreach($id in $toolNames.Keys){
             $tool = $State.tools | Where-Object { $_.engine -eq $id } | Select-Object -First 1
             $row = $rows[$id]
@@ -143,6 +145,8 @@ function Show-ConnectorState($State) {
         }
         $statusLabel.Text = if($State.maintenance -or $phase -eq 'installing'){'正在安装更新…'}
             elseif($online -and $State.codexStartupFailed){'已连接 · Codex 服务启动失败'}
+            elseif($online -and $State.appServerState -eq 'starting'){'已连接 · Codex 正在启动'}
+            elseif($online -and $State.desktopReady -and $State.appServerState -eq 'idle'){'已连接 · Codex 待命'}
             elseif($online -and $available){'已连接 · 手机可访问'}
             elseif($online){'已连接 · 请打开 Codex 或在更多设置中检查工具'}
             elseif($State.needsLogin){'请登录 Fribench 连接这台电脑'}

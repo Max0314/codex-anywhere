@@ -27,6 +27,13 @@ try {
     Show-ConnectorState $state
     Assert (!$login.Visible -and $update.Enabled -and !$advanced.Visible -and !$detail.Visible) 'Compact state'
     $availableLabel = $statusLabel.Text
+    foreach($phase in @('idle','starting')){
+        $state.appServerState = $phase
+        Show-ConnectorState $state
+        Assert ($statusLabel.Text -ne $availableLabel) 'Uninitialized Codex announced as ready'
+        Check-Layout $form
+    }
+    $state.appServerState = 'ready'
     $state.codexStartupFailed = $true
     Show-ConnectorState $state
     Assert ($statusLabel.Text -ne $availableLabel -and $statusLabel.Text.Contains('Codex')) 'Show startup failure even with another engine installed'

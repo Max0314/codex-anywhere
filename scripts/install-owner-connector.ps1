@@ -9,6 +9,14 @@ $mutex = New-Object Threading.Mutex($false,'Local\Fribench-Codex-Installer')
 if(-not $mutex.WaitOne(0)){throw '另一安装任务正在进行'}
 $transaction = $null
 $oldStopped = $false
+$stage = 'preflight'
+function Write-InstallerResult([string]$Result) {
+    if($FilesOnly){return}
+    try {
+        $summary = @{result=$Result;stage=$stage;time=[datetime]::UtcNow.ToString('o')}
+        [IO.File]::WriteAllText((Join-Path $InstallBase 'last-install-result.json'), ($summary | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    } catch { Write-Warning 'Could not save installer status' }
+}
 
 function Invoke-ConnectorCli([string]$Root, [string]$Name) {
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -48,6 +56,7 @@ try {
         $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
         $legacyRoot = if($task){$task.Actions[0].WorkingDirectory}else{''}
         $legacy = $legacyRoot -and (Test-Path -LiteralPath (Join-Path $legacyRoot 'scripts/watch-connector.ps1'))
+        $stage = 'drain'
         $status = Invoke-ConnectorCli $payload 'owner-status'
         if($status.code -eq 0) {
             $stopping = Invoke-ConnectorCli $payload 'owner-maintenance'
@@ -66,10 +75,12 @@ try {
             if(-not (Wait-ConnectorExit $oldRoot)){ throw '旧连接器尚未退出，请稍后重试。' }
         }
     }
+    $stage = 'files'
     $transaction = Install-ConnectorFiles $payload $InstallBase
     $appRoot = $transaction.root
     $scriptRoot = Join-Path $appRoot 'scripts'
     if($FilesOnly){ Write-ConnectorPointer $transaction.pointer @{current=$appRoot;previous='';pending=$false}; exit 0 }
+    $stage = 'registration'
     Copy-Item -LiteralPath (Join-Path $scriptRoot 'connector-supervisor.ps1') -Destination (Join-Path $InstallBase 'launch.ps1') -Force
     $launchSettings = 'do { $p=Get-Content -LiteralPath (Join-Path $PSScriptRoot "current.json") -Raw | ConvertFrom-Json; $result = & (Join-Path $p.current "scripts/connector-settings.ps1") } while ($result -eq "reload")'
     [IO.File]::WriteAllText((Join-Path $InstallBase 'settings.ps1'),$launchSettings,[Text.UTF8Encoding]::new($true))
@@ -113,6 +124,7 @@ try {
         }
     }
     if(-not $NoStart) {
+        $stage = 'startup'
         Start-ConnectorRuntime $InstallBase
         $healthy = $false
         for($attempt=0;$attempt -lt 30;$attempt++) {
@@ -134,9 +146,12 @@ try {
             try { Remove-Item -LiteralPath $safe -Recurse -Force } catch { Write-Warning '历史修复副本稍后清理。' }
         }
     }
+    Write-InstallerResult 'installed'
     Write-Output '安装完成。已有登录和设备身份已保留。'
 } catch {
     $failure = $_
+    $fileLocked = ($failure.Exception.GetBaseException().HResult -band 0xffff) -in @(32,33)
+    if($fileLocked){ Write-InstallerResult 'locked' }else{ Write-InstallerResult 'interrupted' }
     $alreadyRecovered = $false
     if($transaction) {
         if(-not $FilesOnly) {
@@ -157,6 +172,7 @@ try {
         }
         if(-not $alreadyRecovered){ Restore-ConnectorFiles $transaction $InstallBase }
     }
+    if($transaction -and -not $fileLocked){ Write-InstallerResult 'rollback' }
     if(-not $FilesOnly -and -not $alreadyRecovered -and ($oldStopped -or $transaction)) { Start-ConnectorRuntime $InstallBase }
     if($alreadyRecovered){ [Console]::Error.WriteLine('本次安装未通过启动检查，原版本仍在运行。') }
     else { [Console]::Error.WriteLine($failure.Exception.Message) }

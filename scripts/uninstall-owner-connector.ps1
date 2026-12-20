@@ -62,7 +62,7 @@ try {
         if ((Split-Path -Parent $path) -ne $base) { throw '安装目录无法识别。' }
         if (Test-Path -LiteralPath $path -PathType Container) { Remove-ProgramDirectory (Get-Item -LiteralPath $path -Force) }
     }
-    foreach ($name in @('current.json','current.json.tmp','launch.ps1','settings.ps1','settings.vbs','startup.vbs')) {
+    foreach ($name in @('current.json','current.json.tmp','last-install-result.json','launch.ps1','settings.ps1','settings.vbs','startup.vbs')) {
         $path = Join-Path $base $name
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
     }

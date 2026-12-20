@@ -1,6 +1,18 @@
-﻿function Write-ConnectorPointer($Path, $Value) {
+﻿# A scanner can hold the staged files or pointer briefly. Retry only Windows
+# sharing/lock violations, never validation failures or the installer itself.
+function Invoke-ConnectorFileOperation([scriptblock]$Operation) {
+    for($attempt=0; ;$attempt++) {
+        try { & $Operation; return } catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if($code -notin @(32,33) -or $attempt -ge 4){ throw }
+            Start-Sleep -Milliseconds (150 * [Math]::Pow(2,$attempt))
+        }
+    }
+}
+
+function Write-ConnectorPointer($Path, $Value) {
     [IO.File]::WriteAllText(($Path+'.tmp'),($Value | ConvertTo-Json),[Text.UTF8Encoding]::new($true))
-    Move-Item -LiteralPath ($Path+'.tmp') -Destination $Path -Force
+    Invoke-ConnectorFileOperation { Move-Item -LiteralPath ($Path+'.tmp') -Destination $Path -Force -ErrorAction Stop }
 }
 
 function Assert-ConnectorChildPath([string]$Path, [string]$Parent) {
@@ -30,11 +42,11 @@ function Install-ConnectorFiles([string]$Payload, [string]$InstallBase) {
     $backup = ''
     if(Test-Path -LiteralPath $destination) {
         $backup = Assert-ConnectorChildPath ($destination+'.previous-'+[Guid]::NewGuid().ToString('N')) $versions
-        Move-Item -LiteralPath $destination -Destination $backup
+        Invoke-ConnectorFileOperation { [IO.Directory]::Move($destination, $backup) }
         if($previous -eq $destination){ $previous = $backup }
     }
     try {
-        Move-Item -LiteralPath $Payload -Destination $destination
+        Invoke-ConnectorFileOperation { [IO.Directory]::Move($Payload, $destination) }
         Write-ConnectorPointer $pointerPath @{current=$destination;previous=$previous;pending=$true}
         return @{root=$destination;pointer=$pointerPath;old=$old;backup=$backup;version=$metadata.version}
     } catch {

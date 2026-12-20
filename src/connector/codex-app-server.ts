@@ -19,7 +19,7 @@ import {
   type RolloutModelSettings,
 } from './rollout-tail.js';
 import { needsDesktopPermissionRecovery } from './session-permissions.js';
-import { startCodexExecutable, type WindowsCodexSource } from './codex-executable.js';
+import { startCodexExecutable, windowsCodexSource, type WindowsCodexSource } from './codex-executable.js';
 import { summarizePlanSteps, summarizeUnifiedDiff } from '../shared/turn-progress.js';
 import { publicError } from '../shared/protocol.js';
 import {
@@ -130,7 +130,7 @@ const APPROVAL_METHODS = new Set([
 
 export class CodexAppServer extends EventEmitter {
   bin: string;
-  private readonly windowsSource?: WindowsCodexSource;
+  private windowsSource?: WindowsCodexSource;
   startupFailed = false;
   runtimeCwd: string;
   allowedRoots: string[] | null;
@@ -186,6 +186,12 @@ export class CodexAppServer extends EventEmitter {
     this.turnDiffs = new Map();
   }
 
+  get appServerState() {
+    if (this.readyPromise) return 'starting';
+    if (this.startupFailed) return 'failed';
+    return this.child?.stdin.writable ? 'ready' : 'idle';
+  }
+
   async ensureStarted(): Promise<void> {
     if (this.runtimeRelease) await this.runtimeRelease;
     if (this.readyPromise) return this.readyPromise;
@@ -200,6 +206,10 @@ export class CodexAppServer extends EventEmitter {
         this.windowsSource, {}, message => {
           if (!this.startupFailed) this.emit('startup-status', message);
         });
+      // Preserve an initialized automatic selection across runtime releases.
+      if (this.windowsSource && this.windowsSource !== 'explicit') {
+        this.windowsSource = windowsCodexSource(undefined, this.bin) === 'managed' ? 'managed' : 'automatic';
+      }
       if (this.startupFailed) this.emit('startup-status', 'recovered');
       this.startupFailed = false;
     } catch (error) {

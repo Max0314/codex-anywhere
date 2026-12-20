@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { resolveCodexExecutable, startCodexExecutable } from '../src/connector/codex-executable.js';
+import { resolveCodexExecutable, startCodexExecutable, windowsCodexSource } from '../src/connector/codex-executable.js';
 
 test('Windows Codex Desktop paths are rediscovered after a version directory is replaced', async (t) => {
   const localAppData = await mkdtemp(join(tmpdir(), 'codex-anywhere-bin-'));
@@ -81,4 +81,30 @@ test('Windows automatic startup retries a blocked Store binary with the current 
   attempts.length = 0;
   await assert.rejects(startCodexExecutable(store, blocked, 'automatic', options), /blocked/);
   assert.deepEqual(attempts, [store]);
+});
+
+test('only Desktop managed tool pins follow moved releases, and only after launch fails', async t => {
+  const local = await mkdtemp(join(tmpdir(), 'codex-managed-'));
+  t.after(() => rm(local, { recursive: true, force: true }));
+  const root = join(local, 'OpenAI', 'Codex', 'bin');
+  const pin = join(root, '6345be12207e4cb0', 'codex.exe');
+  const next = join(root, 'aabbccdd11223344', 'codex.exe');
+  const partial = join(root, '.staging-xyz', 'codex.exe');
+  for (const bin of [next, partial]) {
+    await mkdir(join(bin, '..'), { recursive: true });
+    await writeFile(bin, '');
+  }
+  const options = { platform:'win32' as const, localAppData:local, rediscover:async () => '' };
+  assert.equal(windowsCodexSource(pin, '', local), 'explicit');
+  for (const path of [join(root, 'mine', 'codex.exe'), join(root + '-other', 'codex.exe'), join(root, 'codex.cmd')])
+    assert.equal(windowsCodexSource(undefined, path, local), 'explicit');
+  const source = windowsCodexSource(undefined, pin, local);
+  assert.equal(source, 'managed');
+  const seen: string[] = [];
+  assert.equal(await startCodexExecutable(pin, async path => { seen.push(path); }, source, options), pin);
+  assert.equal(await startCodexExecutable(pin, async path => {
+    seen.push(path);
+    if (path === pin) throw Object.assign(Error('removed'), { code:'ENOENT', syscall:'spawn' });
+  }, source, options), next);
+  assert.deepEqual(seen, [pin, pin, next]);
 });

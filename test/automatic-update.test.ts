@@ -164,13 +164,45 @@ test('idle window restarts during transfers and checks again before authorizing 
   state.now++;
   void u.tick();
   assert.equal(state.launches, 1);
-  assert.equal(state.attempted, 11);
+  assert.equal(state.attempted, 0);
   assert.equal(u.authorize('other'), false);
   state.busy = true;
   assert.equal(u.authorize('verified'), false);
   state.busy = false;
   assert.equal(u.authorize('verified'), true);
   assert.equal(u.authorize('verified'), false);
+  assert.throws(() => u.confirmStop());
+  assert.equal(u.mayPrepare(), true);
+  assert.equal(state.attempted, 0);
+  u.confirmStop();
+  assert.equal(state.attempted, 11);
+});
+test('a stopped or interrupted helper does not falsely block an upgrade, and retries are bounded', async () => {
+  const { u, state, cancel } = fixture();
+  state.now += 180001;
+  u.command(policy, 'refresh');
+  for (let n = 1; n <= 3; n++) {
+    await flush();
+    assert.equal(state.launches, n);
+    assert.equal(u.authorize('verified'), true);
+    assert.equal(u.mayPrepare(), true);
+    cancel();
+    await flush();
+    assert.equal(state.attempted, 0);
+    state.now += 60000 * 2 ** (n-1);
+    await u.tick();
+  }
+  await flush();
+  assert.equal(state.launches, 3);
+  assert.equal(u.report.error, 'install');
+  u.command(policy, 'install');
+  await flush();
+  assert.equal(state.launches, 4);
+  assert.equal(u.authorize('verified'), true);
+  assert.equal(u.mayPrepare(), true);
+  u.offline();
+  assert.throws(() => u.confirmStop());
+  assert.equal(state.attempted, 0);
 });
 test('manual and notify never auto-install, explicit install still drains tasks', async () => {
   const { u, state } = fixture('manual');

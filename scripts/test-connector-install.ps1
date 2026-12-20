@@ -17,6 +17,18 @@ function New-Payload($Version, $Text) {
 try {
     . (Join-Path $PSScriptRoot 'connector-start.ps1')
     Assert-ConnectorLauncher $testRoot
+    $counter = @{attempts=0}
+    Invoke-ConnectorFileOperation {
+        $counter.attempts++
+        if($counter.attempts -lt 2) { throw [IO.IOException]::new('sharing',-2147024864) }
+    }
+    Assert ($counter.attempts -eq 2) 'Did not retry sharing violation'
+    $counter.attempts = 0
+    try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [UnauthorizedAccessException]::new() } } catch { }
+    Assert ($counter.attempts -eq 1) 'Retried a permission denial'
+    $counter.attempts = 0
+    try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [IO.IOException]::new('lock',-2147024863) } } catch { }
+    Assert ($counter.attempts -eq 5) 'Unbounded file lock retry'
     $probe = Join-Path $testRoot 'task check.ps1'
     $launcher = Join-Path $testRoot 'task check.vbs'
     [IO.File]::WriteAllText($probe,'param([switch]$Apply); if($Apply){exit 23}; exit 12')

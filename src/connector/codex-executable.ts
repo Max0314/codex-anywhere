@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -48,7 +48,7 @@ export async function resolveCodexExecutable(
   return await newestManagedCodex(managedBinRoot) || value;
 }
 
-async function newestManagedCodex(root: string) {
+async function newestManagedCodex(root: string, skip = '') {
   let entries;
   try {
     entries = await readdir(root, { withFileTypes: true });
@@ -56,10 +56,10 @@ async function newestManagedCodex(root: string) {
     return '';
   }
   const candidates = [join(root, 'codex.exe')]
-    .concat(entries.filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name, 'codex.exe')));
-  const available = await Promise.all(candidates.map(async (path) => {
+    .concat(entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => join(root, entry.name, 'codex.exe')));
+  const available = await Promise.all(candidates.filter(path => path.toLowerCase() !== skip.toLowerCase()).map(async (path) => {
     try {
-      const details = await stat(path);
+      const details = await lstat(path);
       return details.isFile() ? { path, modifiedAt: details.mtimeMs } : null;
     } catch {
       return null;
@@ -75,7 +75,17 @@ function isInside(root: string, candidate: string) {
   return child === '' || (!child.startsWith('..') && !isAbsolute(child));
 }
 
-export type WindowsCodexSource = 'automatic' | 'explicit';
+export type WindowsCodexSource = 'automatic' | 'explicit' | 'managed';
+
+// A custom tools.json entry may be a temporary pin to a Desktop-managed
+// build. Only recognize the exact per-user layout, never an arbitrary folder.
+export function windowsCodexSource(envBin: string | undefined, custom: string, local = process.env.LOCALAPPDATA): WindowsCodexSource {
+  if (envBin?.trim()) return 'explicit';
+  if (!custom) return 'automatic';
+  if (!local || !isAbsolute(custom)) return 'explicit';
+  const child = relative(resolve(local, 'OpenAI', 'Codex', 'bin'), resolve(custom));
+  return /^(?:[a-f0-9]{16}[\\/])?codex\.exe$/i.test(child) ? 'managed' : 'explicit';
+}
 
 // Only retry a failed process creation. Switching binaries after initialization
 // or a business RPC failed could hide an incompatible API or repeat work.
@@ -90,13 +100,14 @@ export async function startCodexExecutable(
     await start(configured);
     return configured;
   }
-  const first = await resolveCodexExecutable(configured, options);
+  // Keep the selected working version until it actually fails to launch.
+  const first = source === 'managed' ? configured : await resolveCodexExecutable(configured, options);
   try {
     await start(first);
     return first;
   } catch (error) {
     const { code, syscall } = error as NodeJS.ErrnoException;
-    if (source !== 'automatic') {
+    if (!source) {
       if (code !== 'ENOENT') throw error;
       const refreshed = await resolveCodexExecutable(configured, options);
       if (refreshed === first) throw error;
@@ -106,7 +117,7 @@ export async function startCodexExecutable(
     if (!code || !['ENOENT', 'EACCES', 'EPERM'].includes(code) || !/^spawn(?: |$)/.test(syscall || '')) throw error;
     const store = storeBinary.test(first);
     const local = options.localAppData ?? process.env.LOCALAPPDATA;
-    const managed = local ? await newestManagedCodex(resolve(local, 'OpenAI', 'Codex', 'bin')) : '';
+    const managed = local ? await newestManagedCodex(resolve(local, 'OpenAI', 'Codex', 'bin'), first) : '';
     let next = managed;
     if (!next || next.toLowerCase() === first.toLowerCase()) {
       next = !store || code === 'ENOENT' ? await (options.rediscover || desktopCodexBinary)() : '';

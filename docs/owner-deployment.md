@@ -56,7 +56,13 @@ After a Codex update, run `npm run build:node` and `node scripts/check-codex-com
 
 ## Windows Connector updates
 
-From 0.5.0-fribench.16, if Windows denies or cannot find the automatically selected Codex executable during process creation, the Connector tries one distinct Desktop-managed or registered executable for the same user. It retains the working selection for subsequent starts. Explicit paths are respected. Initialization errors and business requests are never retried on a different executable. Local startup diagnostics record only the source category, result and a bounded error code. A failed startup is shown separately from relay connectivity until recovery.
+From 0.5.0-fribench.17, a tools.json selection of the current user's Desktop-managed codex.exe (directly in OpenAI/Codex/bin or a 16-hex build directory) stays preferred until Windows cannot launch it. The next start can recover through another managed or registered Desktop binary. The Connector remembers the successful selection in memory without rewriting settings. CODEX_BIN and other custom paths stay fixed. Standby does not imply an initialized app-server.
+
+An interrupted helper before shutdown can retry twice in the same runtime after fresh checks. The installer retries transient Windows file locks for a bounded time. After shutdown, a failed upgrade still requires manual retry for that version. Check last-install-result.json in the Connector installation directory for the latest local stage and outcome. Older clients retain their original update logic until upgraded.
+
+The foreground Web app checks Codex quota around reported resets and retries incomplete reads after 3 and 12 seconds before resuming minute checks. Only a matching fallback bucket from the same response can fill missing values. Expired windows remain hidden.
+
+From 0.5.0-fribench.16, if Windows denies or cannot find the automatically selected Codex executable during process creation, the Connector tries one distinct Desktop-managed or registered executable for the same user. It retains the working selection for subsequent starts. Custom paths stay fixed except for the Desktop-managed selections described above. Initialization errors and business requests are never retried on a different executable. Local startup diagnostics record only the source category, result and a bounded error code. A failed startup is shown separately from relay connectivity until recovery.
 
 Windows 0.5.0-fribench.13 checks that unlinking the verified installer actually removed the file. The running client retries after installation with a bounded delay and leaves changed packages and other versions alone.
 
