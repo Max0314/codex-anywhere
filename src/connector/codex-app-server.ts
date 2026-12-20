@@ -2,7 +2,7 @@ import { editIdentifier, editText, editToken, messageEditInput } from './message
 import { spawn } from 'node:child_process';
 import { selectServiceTier, tierSpeed } from '../shared/service-tier.js';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -19,7 +19,7 @@ import {
   type RolloutModelSettings,
 } from './rollout-tail.js';
 import { needsDesktopPermissionRecovery } from './session-permissions.js';
-import { resolveCodexExecutable } from './codex-executable.js';
+import { startCodexExecutable, type WindowsCodexSource } from './codex-executable.js';
 import { summarizePlanSteps, summarizeUnifiedDiff } from '../shared/turn-progress.js';
 import { publicError } from '../shared/protocol.js';
 import {
@@ -70,6 +70,7 @@ type JsonObject = Record<string, any>;
 type CodexAppServerOptions = {
   releaseRuntimeAfterTurn?: boolean;
   bin?: string;
+  windowsSource?: WindowsCodexSource;
   runtimeCwd?: string;
   allowedRoots?: string[] | null;
   networkAccess?: boolean;
@@ -129,6 +130,8 @@ const APPROVAL_METHODS = new Set([
 
 export class CodexAppServer extends EventEmitter {
   bin: string;
+  private readonly windowsSource?: WindowsCodexSource;
+  startupFailed = false;
   runtimeCwd: string;
   allowedRoots: string[] | null;
   networkAccess: boolean;
@@ -160,6 +163,7 @@ export class CodexAppServer extends EventEmitter {
   constructor(options: CodexAppServerOptions = {}) {
     super();
     this.bin = options.bin || 'codex';
+    this.windowsSource = options.windowsSource;
     this.runtimeCwd = resolve(options.runtimeCwd || process.cwd());
     const configuredRoots = Array.isArray(options.allowedRoots)
       ? options.allowedRoots.map((root) => String(root).trim()).filter(Boolean).map((root) => resolve(root))
@@ -191,16 +195,20 @@ export class CodexAppServer extends EventEmitter {
   }
 
   async startProcess(): Promise<void> {
-    const firstBin = await resolveCodexExecutable(this.bin);
     try {
-      await this.spawnAndInitialize(firstBin);
-      this.bin = firstBin;
+      this.bin = await startCodexExecutable(this.bin, bin => this.spawnAndInitialize(bin),
+        this.windowsSource, {}, message => {
+          if (!this.startupFailed) this.emit('startup-status', message);
+        });
+      if (this.startupFailed) this.emit('startup-status', 'recovered');
+      this.startupFailed = false;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
-      const refreshedBin = await resolveCodexExecutable(this.bin);
-      if (refreshedBin === firstBin) throw error;
-      await this.spawnAndInitialize(refreshedBin);
-      this.bin = refreshedBin;
+      if (!this.startupFailed) {
+        const code = (error as NodeJS.ErrnoException).code;
+        this.emit('startup-status', 'unavailable code=' + (code && ['EPERM','EACCES','ENOENT'].includes(code) ? code : 'initialization'));
+      }
+      this.startupFailed = true;
+      throw error;
     }
   }
 
@@ -224,6 +232,7 @@ export class CodexAppServer extends EventEmitter {
       new Error(`codex app-server exited (${code ?? signal})`), child,
     ));
     try {
+      if (this.windowsSource) await once(child, 'spawn');
       await this.rpcRaw('initialize', {
         clientInfo: { name: 'codex-anywhere', version: PACKAGE_VERSION },
         capabilities: { experimentalApi: true },
@@ -812,7 +821,7 @@ export class CodexAppServer extends EventEmitter {
         throw new Error('desktop_settings_changed');
       }
       const metadata = this.sessionMetadata.get(threadId)!;
-      const editor = new CodexAppServer({ bin: this.bin, runtimeCwd: this.runtimeCwd,
+      const editor = new CodexAppServer({ bin: this.bin, windowsSource: this.windowsSource, runtimeCwd: this.runtimeCwd,
         allowedRoots: this.allowedRoots, networkAccess: this.networkAccess, allowFullAccess: this.allowFullAccess,
         releaseRuntimeAfterTurn: true });
       try {

@@ -27,8 +27,8 @@ import {
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { desktopCodexBinary, resolveCodexExecutable } from './codex-executable.js';
-import { configuredEngineBinary, findEngineBinary } from './engine-adapter.js';
+import { desktopCodexBinary, resolveCodexExecutable, type WindowsCodexSource } from './codex-executable.js';
+import { configuredEngineBinary } from './engine-adapter.js';
 import { startOwnerControl } from './owner-control.js';
 import { controlPipe } from './owner-control.js';
 import { removeStaleSocket } from './posix-control.js';
@@ -61,20 +61,27 @@ if (!instanceLock) {
 }
 const connectorLock = instanceLock;
 let engineBin = codexBin;
-if (process.platform === 'win32' && process.env.BRIDGE_OWNER_MODE === '1' && !process.env.CODEX_BIN) {
-  engineBin = (configuredEngineBinary('codex') ? findEngineBinary('codex') : await desktopCodexBinary())
-    || await resolveCodexExecutable() || codexBin;
-  process.env.CODEX_BIN = engineBin;
+let windowsSource: WindowsCodexSource | undefined;
+if (process.platform === 'win32' && process.env.BRIDGE_OWNER_MODE === '1') {
+  const configured = configuredEngineBinary('codex');
+  const custom = isAbsolute(configured) ? configured : '';
+  windowsSource = process.env.CODEX_BIN || custom ? 'explicit' : 'automatic';
+  if (!process.env.CODEX_BIN) {
+    engineBin = custom || await desktopCodexBinary() || await resolveCodexExecutable();
+    process.env.CODEX_BIN = engineBin;
+  }
 }
 if(process.env.BRIDGE_OWNER_MODE==='1' && process.platform!=='win32') await removeStaleSocket(controlPipe());
 const codex = new CodexAppServer({
   releaseRuntimeAfterTurn: mode === 'desktop',
   bin: engineBin,
+  windowsSource,
   allowedRoots,
   networkAccess,
   allowFullAccess,
   modelSettingsPath: connectorSessionModelSettingsPath(deviceId),
 });
+if (windowsSource) codex.on('startup-status', message => console.warn('[codex startup]', message));
 const desktop = mode === 'desktop' ? new CodexDesktopClient({
   messageModelSettingsPath: connectorDesktopMessageModelSettingsPath(deviceId),
 }) : null;
@@ -219,9 +226,9 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
   if (command === 'status' || command === 'display-status') {
     const version = process.env.BRIDGE_INSTALL_VERSION || 'source';
     const desktopReady = command === 'display-status' && connectorAuthenticated
-      ? (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
+      ? !codex.startupFailed && (await desktop?.getCapabilities())?.inputAvailable === true : undefined;
     const tools = command === 'display-status' && connectorAuthenticated && engines?.offered ? await engines.localTools() : undefined;
-    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
+    return { busy, connected: connectorAuthenticated, needsLogin, desktopReady, codexStartupFailed: codex.startupFailed, tools, maintenance, version, update:updater?.report, installRoot: process.env.BRIDGE_INSTALL_ROOT || null };
   }
   if (command === 'refresh-tools') { engines?.refreshTools(); return {}; }
   if (command === 'resume') { maintenance = false; return { maintenance }; }

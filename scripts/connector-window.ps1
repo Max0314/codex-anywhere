@@ -142,6 +142,7 @@ function Show-ConnectorState($State) {
             $row.link.Enabled = $idle
         }
         $statusLabel.Text = if($State.maintenance -or $phase -eq 'installing'){'正在安装更新…'}
+            elseif($online -and $State.codexStartupFailed){'已连接 · Codex 服务启动失败'}
             elseif($online -and $available){'已连接 · 手机可访问'}
             elseif($online){'已连接 · 请打开 Codex 或在更多设置中检查工具'}
             elseif($State.needsLogin){'请登录 Fribench 连接这台电脑'}

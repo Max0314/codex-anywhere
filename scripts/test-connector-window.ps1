@@ -26,6 +26,14 @@ try {
     )}
     Show-ConnectorState $state
     Assert (!$login.Visible -and $update.Enabled -and !$advanced.Visible -and !$detail.Visible) 'Compact state'
+    $availableLabel = $statusLabel.Text
+    $state.codexStartupFailed = $true
+    Show-ConnectorState $state
+    Assert ($statusLabel.Text -ne $availableLabel -and $statusLabel.Text.Contains('Codex')) 'Show startup failure even with another engine installed'
+    Check-Layout $form
+    $state.codexStartupFailed = $false
+    Show-ConnectorState $state
+    Assert ($statusLabel.Text -eq $availableLabel) 'Restore availability after Codex initializes'
     $compact = $form.Height
     Check-Layout $form
     $more.PerformClick()

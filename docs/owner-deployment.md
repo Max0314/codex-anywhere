@@ -56,6 +56,8 @@ After a Codex update, run `npm run build:node` and `node scripts/check-codex-com
 
 ## Windows Connector updates
 
+From 0.5.0-fribench.16, if Windows denies or cannot find the automatically selected Codex executable during process creation, the Connector tries one distinct Desktop-managed or registered executable for the same user. It retains the working selection for subsequent starts. Explicit paths are respected. Initialization errors and business requests are never retried on a different executable. Local startup diagnostics record only the source category, result and a bounded error code. A failed startup is shown separately from relay connectivity until recovery.
+
 Windows 0.5.0-fribench.13 checks that unlinking the verified installer actually removed the file. The running client retries after installation with a bounded delay and leaves changed packages and other versions alone.
 
 From 0.5.0-fribench.12, replacing the Windows stable manifest also notifies connected devices on the registry timer. Deferring a notification survives a manual check. Pausing publication blocks fresh downloads and the final preparation of a queued automatic install. An installation that has already stopped the previous runtime must finish. After a successful upgrade the running client retries removal of its matching installer only when the signed metadata, version, source, size and hash agree and the update lock is free.

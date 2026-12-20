@@ -25,6 +25,8 @@ type ResolveCodexExecutableOptions = {
   rediscover?: () => Promise<string>;
 };
 
+const storeBinary = /\\OpenAI\.Codex_[\d.]+_\w+__2p2nqsd0c76g0\\app\\resources\\codex\.exe$/i;
+
 export async function resolveCodexExecutable(
   configured = 'codex',
   options: ResolveCodexExecutableOptions = {},
@@ -32,7 +34,7 @@ export async function resolveCodexExecutable(
   const value = String(configured || 'codex').trim() || 'codex';
   const platform = options.platform || process.platform;
   if (platform !== 'win32') return value;
-  if (/\\OpenAI\.Codex_[\d.]+_\w+__2p2nqsd0c76g0\\app\\resources\\codex\.exe$/i.test(value)) {
+  if (storeBinary.test(value)) {
     if (await stat(value).then(s => s.isFile(), () => false)) return value;
     return await (options.rediscover || desktopCodexBinary)() || value;
   }
@@ -71,4 +73,53 @@ async function newestManagedCodex(root: string) {
 function isInside(root: string, candidate: string) {
   const child = relative(root, resolve(candidate));
   return child === '' || (!child.startsWith('..') && !isAbsolute(child));
+}
+
+export type WindowsCodexSource = 'automatic' | 'explicit';
+
+// Only retry a failed process creation. Switching binaries after initialization
+// or a business RPC failed could hide an incompatible API or repeat work.
+export async function startCodexExecutable(
+  configured: string,
+  start: (binary: string) => Promise<void>,
+  source?: WindowsCodexSource,
+  options: ResolveCodexExecutableOptions = {},
+  diagnostic?: (message: string) => void,
+): Promise<string> {
+  if (source === 'explicit') {
+    await start(configured);
+    return configured;
+  }
+  const first = await resolveCodexExecutable(configured, options);
+  try {
+    await start(first);
+    return first;
+  } catch (error) {
+    const { code, syscall } = error as NodeJS.ErrnoException;
+    if (source !== 'automatic') {
+      if (code !== 'ENOENT') throw error;
+      const refreshed = await resolveCodexExecutable(configured, options);
+      if (refreshed === first) throw error;
+      await start(refreshed);
+      return refreshed;
+    }
+    if (!code || !['ENOENT', 'EACCES', 'EPERM'].includes(code) || !/^spawn(?: |$)/.test(syscall || '')) throw error;
+    const store = storeBinary.test(first);
+    const local = options.localAppData ?? process.env.LOCALAPPDATA;
+    const managed = local ? await newestManagedCodex(resolve(local, 'OpenAI', 'Codex', 'bin')) : '';
+    let next = managed;
+    if (!next || next.toLowerCase() === first.toLowerCase()) {
+      next = !store || code === 'ENOENT' ? await (options.rediscover || desktopCodexBinary)() : '';
+    }
+    const origin = store ? 'store' : isAbsolute(first) ? 'managed' : 'default';
+    if (!next || next.toLowerCase() === first.toLowerCase()) {
+      diagnostic?.(`source=${origin} code=${code} fallback=none`);
+      throw error;
+    }
+    const fallback = storeBinary.test(next) ? 'store' : 'managed';
+    diagnostic?.(`source=${origin} code=${code} fallback=${fallback}`);
+    await start(next);
+    diagnostic?.(`source=${fallback} initialized`);
+    return next;
+  }
 }
