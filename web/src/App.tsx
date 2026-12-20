@@ -1,3 +1,4 @@
+import { sessionReadError } from './session-read-error';
 import { ThreadFamily, useThreadFamily } from './thread-family';
 import { ThreadReferenceContext } from './thread-references';
 import { followUpDraft } from './follow-up-draft';
@@ -250,7 +251,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [initialBootstrapPending, setInitialBootstrapPending] = useState(() => (
     (account || hasApprovedBrowserDevice()) && initialPairingInput === null
   ));
-  const [sessionReadFailed, setSessionReadFailed] = useState(false);
+  const [sessionIssue, setSessionIssue] = useState('');
+  const failedSelection = useRef<string | null>(null);
   const [slowConnection, setSlowConnection] = useState(false);
   const [sessionsInitialized, setSessionsInitialized] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -742,17 +744,29 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       const nextSessions = sessionStatusesRef.current.apply((data.sessions || []).filter(session => !deletedSessionsRef.current.get(refresh.environment)?.has(session.id)),
         runningRef.current ? ownedTurnThreadIdRef.current || '' : '');
       setSessions(nextSessions);
-      setSessionReadFailed(false);
+      setSessionIssue('');
+      // The previous conversation can open before the list. Recover its failed
+      // history and configuration once when Codex starts responding again.
+      if (threadIdRef.current && failedSelection.current === threadIdRef.current) {
+        setResumeEpoch(current => current + 1);
+      }
+      failedSelection.current = null;
       setSessionsInitialized(true);
       return nextSessions;
-    } catch {
+    } catch (error) {
       if (sessionRefreshInFlightRef.current === refresh && environmentIdRef.current === refresh.environment
-          && secureChannelRef.current === refresh.channel) setSessionReadFailed(true);
+          && secureChannelRef.current === refresh.channel && refresh.channel?.isReady()) {
+        setSessionIssue(sessionReadError(error));
+        // A fast failure can precede the effect that restores the saved thread.
+        failedSelection.current = threadIdRef.current
+          || loadEnvironmentValueFromStorage(LAST_THREAD_KEY, refresh.environment, accountStorage);
+        if (window.__CODEX_ANYWHERE_CONFIG__?.owner) finishInitialBootstrap();
+      }
       return [];
     } finally {
       if (sessionRefreshInFlightRef.current === refresh) sessionRefreshInFlightRef.current = null;
     }
-  }, [request, updateSessionAttention]);
+  }, [request, accountStorage, updateSessionAttention, finishInitialBootstrap]);
 
   useEffect(() => {
     if (!sessionsInitialized) return;
@@ -777,7 +791,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       onReady: () => {
         if (secureChannelRef.current !== channel || environmentIdRef.current !== routeDeviceId) return;
         connectorOnlineRef.current = true;
-        setSessionReadFailed(false);
+        setSessionIssue('');
+        failedSelection.current = null;
         setConnectionEpoch((current) => current + 1);
         setOnline(true);
         setStatusText(environmentOnlineLabel(routeDeviceId, environmentLabelsRef.current));
@@ -1827,7 +1842,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setSessionAttention(nextAttention);
     sessionAttentionRef.current = nextAttention;
     setSessions([]);
-    setSessionReadFailed(false);
+    setSessionIssue('');
+    failedSelection.current = null;
     setSessionsInitialized(false);
     setSessionSearch('');
     setSearchOpen(false);
@@ -2605,10 +2621,19 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     );
   }
 
+  const sessionHelp = account && online && !sessions.length && sessionIssue ? (
+    <section className="owner-connection-help" role="status">
+      <span>{sessionIssue}</span>
+      <button type="button" onClick={() => void refreshSessions()}>重试</button>
+    </section>
+  ) : null;
+
   return (
     <main className="app-shell" ref={swipeRoot}>
       <button data-drawer-toggle className={drawerOpen ? 'drawer-backdrop open' : 'drawer-backdrop'} aria-hidden={!drawerOpen} tabIndex={drawerOpen ? 0 : -1} aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />
       <SessionSidebar
+        emptyState={sessionHelp || (account && online && !sessionsInitialized
+          ? <p className="empty-list" role="status">正在读取会话…</p> : null)}
         engineSelector={engines.selector}
         engineSelected={!!engines.selected || nativeEngineDevice}
         open={drawerOpen}
@@ -2900,13 +2925,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             <button type="button" onClick={retryConnection}>重连</button>
           </section>
         )}
-        {account && online && !threadId && !creatingNewSession && sessionReadFailed && !sessions.length && (
-          <section className="owner-connection-help" role="status">
-            <span>电脑已连接，未能读取会话。请确认电脑上的 Codex 已打开并登录。</span>
-            <button type="button" onClick={() => void refreshSessions()}>重试</button>
-          </section>
-        )}
-        {account && online && !threadId && !creatingNewSession && !sessionReadFailed && sessionsInitialized && !sessions.length && (
+        {!creatingNewSession && sessionHelp}
+        {account && online && !threadId && !creatingNewSession && !sessionIssue && sessionsInitialized && !sessions.length && (
           <section className="owner-onboarding owner-onboarding-steps" role="status">
             {connectorStatus?.mode === 'desktop' && connectorStatus.desktopOnline === false
                 ? '电脑已连接。请在电脑上打开并登录 Codex Desktop，等连接就绪后即可继续。'
@@ -2930,7 +2950,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           environmentId={environmentId}
           creatingNewSession={creatingNewSession}
           initialHistoryLoaded={initialHistoryLoaded}
-          onRetryHistory={headError && online && threadId && !historyLoading && !headPending
+          onRetryHistory={!sessionHelp && headError && online && threadId && !historyLoading && !headPending
             ? () => {
               if (!pagedBack.current) jumpToLatest();
               void loadHistory(threadId, null, selectedRequestRef.current, undefined, initialHistoryLoaded);

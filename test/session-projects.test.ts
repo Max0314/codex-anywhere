@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { parseHTML } from 'linkedom';
 import { CodexDesktopClient, mergeDesktopSessionStatuses } from '../src/connector/codex-desktop.js';
 import { SessionStatusOverlay, type SessionProject } from '../src/shared/session-status.js';
+import { sessionReadError } from '../web/src/session-read-error.js';
 import { SessionSidebar } from '../web/src/session-sidebar.js';
 import type { Session } from '../web/src/app-types.js';
 
@@ -100,4 +101,23 @@ test('sidebar shows Desktop labels and searches them while headless sessions ret
   ]);
   assert.equal(render('custom project').querySelectorAll('.session-card').length, 2);
   assert.equal(render('other-repo').querySelectorAll('.session-card').length, 1);
+});
+
+test('a restored thread with an unavailable list offers recovery without exposing local errors', () => {
+  const issue = sessionReadError(new Error('spawn C:/Users/private/codex.exe ENOENT'));
+  assert.match(issue, /无法启动/);
+  assert.doesNotMatch(issue, /private/);
+  assert.match(sessionReadError(new Error('Codex RPC timeout: thread/list')), /未及时/);
+  assert.match(sessionReadError(new Error('SQLITE_BUSY database is locked')), /正忙/);
+  assert.match(sessionReadError(new Error('SQLITE_FULL')), /空间不足/);
+  assert.doesNotMatch(sessionReadError(new Error('private unknown error')), /private|登录|离线/);
+  const render = (sessions: Session[]) => renderToStaticMarkup(createElement(SessionSidebar, {
+    open: true, environmentId: 'local', environmentIds: ['local'], onlineEnvironmentIds: ['local'], sessions,
+    selectedThreadId: 'previous', executionState: 'idle', attention: {}, searchOpen: false, search: '',
+    emptyState: createElement('button', {}, issue + '重试'),
+    onSearchOpenChange() {}, onSearchChange() {}, onEnvironmentChange() {}, onNewSession() {}, onClose() {}, onSelect() {},
+  }));
+  assert.match(render([]), /无法启动.*重试/);
+  assert.doesNotMatch(render([]), /没有匹配/);
+  assert.doesNotMatch(render([{ id: 'previous', title: 'Restored', cwd: '/repo' }]), /无法启动/);
 });

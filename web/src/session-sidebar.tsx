@@ -14,6 +14,7 @@ import type { EnvironmentLabels } from './execution-environments';
 
 type SessionSidebarProps = {
   engineSelector?: React.ReactNode;
+  emptyState?: React.ReactNode;
   engineSelected?: boolean;
   open: boolean;
   environmentId: string;
@@ -40,7 +41,7 @@ type SessionSidebarProps = {
  * potentially long session list. It still refreshes for real session/status changes.
  */
 export const SessionSidebar = memo(function SessionSidebar({
-  engineSelector,engineSelected,
+  engineSelector, engineSelected, emptyState,
   open,
   environmentId,
   environmentIds,
@@ -148,7 +149,10 @@ export const SessionSidebar = memo(function SessionSidebar({
             </button>
           );
         })}
-        {!visibleSessions.length && <p className="empty-list">{t('没有匹配的会话', 'No matching sessions')}</p>}
+        {!visibleSessions.length && (!sessions.length && emptyState ? emptyState :
+          <p className="empty-list">{search.trim()
+            ? t('没有匹配的会话', 'No matching sessions')
+            : t('暂无会话', 'No sessions yet')}</p>)}
       </nav></>}
       {typeof window !== 'undefined' && window.__CODEX_ANYWHERE_CONFIG__?.owner && <div id="owner-tools-slot" />}
     </aside>
