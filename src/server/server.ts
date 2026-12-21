@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { unpack, wire } from '../shared/bulk-link.js';
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
@@ -110,11 +111,17 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClients = () => new Map([...clients].filter(([, socket]) => !owner || leases.has(socket) && owner.valid(leases.get(socket)!)));
   const activeConnectors = () => new Map([...connectors].filter(([, socket]) => !owner || leases.has(socket) && !leases.get(socket)!.legacy && owner.valid(leases.get(socket)!)));
+  const notifyPeers=new WeakSet<AliveWebSocket>();
   if(owner?.multiAccount){
     const connection=(d:import('./account-state.js').AccountDevice)=>{
       const socket=connectors.get(connectorKey(d.sub,d.routeId!));
       const lease=socket&&leases.get(socket);
       if(socket && lease && lease.device.id===d.id && owner.valid(lease) && socket.readyState===WebSocket.OPEN)return socket;
+    };
+    owner.notices.available=d=>notifyPeers.has(connection(d)!);
+    owner.notices.update=(d,config)=>{
+      const socket=connection(d);
+      if(socket&&notifyPeers.has(socket))safeSend(socket,{type:'relay.notify.config',config});
     };
     owner.rollout.online=d=>Boolean(connection(d));
     owner.rollout.deliver=(d,action)=>safeSend(connection(d),{type:'relay.update.command',action,policy:owner.rollout.policy(d)});
@@ -190,9 +197,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     socket.on('pong', () => { socket.isAlive = true; deviceActivity.seen(socket); });
 
     let authenticating = false;
-    socket.on('message', async (data) => {
+    socket.on('message', async (data, binary) => {
       try {
-        const message = parseFrame(data);
+        const message = binary && Buffer.isBuffer(data) ? binaryRoute(data) : parseFrame(data);
         const meta = socketMeta.get(socket);
         if (!meta) {
           if (authenticating) return;
@@ -226,6 +233,25 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         if (owner && (!leases.has(socket) || !owner.valid(leases.get(socket)!))) { socket.close(1013, 'authorization verification pending'); return; }
         deviceActivity.seen(socket);
         if (owner && leases.get(socket)?.legacy) return;
+        if (binary) {
+          if (!owner?.multiAccount || !Buffer.isBuffer(data)) throw Error('bulk_unavailable');
+          const sub=leases.get(socket)!.device.sub;
+          const {route,body}=message;
+          const target=meta.role==='client'?activeConnectors().get(connectorKey(sub,route)):activeClients().get(route);
+          if(meta.role==='connector' && connectors.get(connectorKey(sub,meta.deviceId))!==socket)return;
+          if(!target||leases.get(target)?.device.sub!==sub||target.readyState!==WebSocket.OPEN)return;
+          if(target.bufferedAmount>12*1024*1024){target.close(1013,'bulk congestion');return;}
+          target.send(wire(meta.role==='client'?meta.id:meta.deviceId,body));
+          return;
+        }
+        if(owner?.multiAccount&&meta.role==='connector'&&['relay.notify.hello','relay.notify.event'].includes(message.type)){
+          const d=leases.get(socket)!.device;
+          if(connectors.get(connectorKey(d.sub,meta.deviceId))!==socket)return;
+          if(message.type==='relay.notify.hello'){
+            notifyPeers.add(socket);owner.notices.update(d,owner.notices.config(d));
+          }else if(notifyPeers.has(socket))await owner.notices.event(d,message.data);
+          return;
+        }
         if (owner && message.type === 'relay.engine.policy.get' && meta.role === 'connector') {
           const lease = leases.get(socket)!;
           const data = enginePolicy(String(message.target), lease.device.sub, lease.device.id, lease.revision, owner.bindingKey);
@@ -537,7 +563,7 @@ function authenticateSocket({
     socketMeta.set(socket, {
       role, deviceId, device: { id: device.id, publicKey: device.publicKey },
     });
-    safeSend(socket, { type: 'auth.ok', role, deviceId, protocol, authMode });
+    safeSend(socket, { type: 'auth.ok', role, deviceId, protocol, authMode,...(account?{notices:1}:{}) });
     return true;
   }
   const id = createId('client');
@@ -565,6 +591,10 @@ function rejectAuthentication(
   const locked = authLimiter.recordFailure(clientAddress);
   socket.close(locked ? 4429 : code, locked ? 'authentication temporarily locked' : reason);
   return false;
+}
+
+function binaryRoute(data:Buffer):JsonObject {
+  return {type:'binary',...unpack(data)};
 }
 
 function routeClientMessage({ socket, meta, message, connectors, sub }: {
@@ -622,6 +652,7 @@ function routeConnectorMessage({ message, clients, meta }: {
       safeSend(client, {
         type: message.type, channelId: message.channelId,
         error: message.error, deviceId: meta.deviceId,
+        ...(message.bulk===1 && process.env.BRIDGE_BULK!=='off' ? {bulk:1,direct:process.env.BRIDGE_DIRECT!=='off'}:{}),
       });
       return;
     }

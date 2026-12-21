@@ -1,5 +1,7 @@
 import type { DeviceIdentity } from '../../src/shared/device-auth';
 import type { FrameSendOptions } from './websocket-send';
+import { BulkLink, bulkActions, wire } from '../../src/shared/bulk-link';
+import { createBrowserPath } from '../../src/shared/rtc-path';
 import {
   SecureChannelCodec,
   createSecureChannelEphemeralKeyPair,
@@ -26,6 +28,11 @@ export class BrowserSecureChannel {
   private ephemeral: SecureChannelEphemeralKeyPair | null = null;
   private codec: SecureChannelCodec | null = null;
   private ready = false;
+  private bulk?: BulkLink;
+  private resetNetwork=()=>this.bulk?.direct?.close();
+  binary(route:string,body:Uint8Array) {
+    if (route===this.routeDeviceId) this.bulk?.receive(body);
+  }
   private handshakeTimer?: ReturnType<typeof setTimeout>;
 
   constructor({
@@ -82,7 +89,21 @@ export class BrowserSecureChannel {
       if (this.codec && frame.channelId === this.codec.channelId) {
         clearTimeout(this.handshakeTimer);
         this.handshakeTimer = undefined;
+        if (this.ready) return true;
         this.ready = true;
+        if (frame.bulk===1) {
+          const codec=this.codec;
+          const link=this.bulk=new BulkLink(
+            data=>this.send({type:'secure',deviceId:this.routeDeviceId,envelope:codec.seal(data)}),
+            body=>this.send(wire(this.routeDeviceId,body)),this.onFrame,()=>this.fail());
+          if(frame.direct!==false && typeof RTCPeerConnection!=='undefined' && typeof globalThis.crypto?.randomUUID==='function')
+            link.direct=createBrowserPath(link,RTCPeerConnection);
+          if(link.direct){
+            window.addEventListener('online',this.resetNetwork);
+            (navigator as any).connection?.addEventListener('change',this.resetNetwork);
+          }
+          if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct})) {this.fail();return true;}
+        }
         this.onReady();
       } else if (frame.channelId === this.activeChannelId()) {
         this.fail();
@@ -98,7 +119,9 @@ export class BrowserSecureChannel {
       if (frame.envelope?.channelId && frame.envelope.channelId !== this.activeChannelId()) return true;
       try {
         if (!this.ready || !this.codec) throw new Error('secure_channel_not_ready');
-        this.onFrame(this.codec.open(frame.envelope as SecureChannelEnvelope));
+        const data=this.codec.open(frame.envelope as SecureChannelEnvelope);
+        if(this.bulk)this.bulk.accept(data);
+        else this.onFrame(data);
       } catch {
         this.fail();
       }
@@ -108,8 +131,12 @@ export class BrowserSecureChannel {
   }
 
   sendFrame(frame: JsonObject, options?: FrameSendOptions) {
-    if (!this.ready || !this.codec) return false;
+    if (!this.ready || !this.codec || options?.signal.aborted) return false;
     try {
+      if(this.bulk && (bulkActions.has(frame.action)||frame.action==='file.download.open'||frame.action==='file.upload.begin')){
+        this.bulk.direct?.warm();
+        if(['file.upload.chunk','attachment.upload'].includes(frame.action)&&this.bulk.send(frame))return true;
+      }
       return this.send({
         type: 'secure', deviceId: this.routeDeviceId, envelope: this.codec.seal(frame),
       }, options);
@@ -127,6 +154,12 @@ export class BrowserSecureChannel {
     clearTimeout(this.handshakeTimer);
     this.handshakeTimer = undefined;
     this.ready = false;
+    if(this.bulk?.direct){
+      window.removeEventListener('online',this.resetNetwork);
+      (navigator as any).connection?.removeEventListener('change',this.resetNetwork);
+    }
+    this.bulk?.close();
+    this.bulk=undefined;
     this.codec?.destroy();
     this.codec = null;
     this.offer = null;

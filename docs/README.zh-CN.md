@@ -4,6 +4,12 @@
 
 从 [Fribench 账户版](owner-deployment.md#fribench-account-mode)、[多引擎配置](owner-deployment.md#multi-engine-access)和[开发约定](CONTRIBUTING.zh-CN.md)开始。v0.4.5 的[发布与升级说明](release-0.4.5.zh-CN.md)适用于自托管配对版。
 
+### Fribench 账户版体验功能
+
+新版 Windows 连接器和 Web 同时支持时，文件、图片及影音数据会自动尝试局域网、IPv6 或 IPv4 直连。Cloudflare STUN 可见公网地址信息。聊天和审批仍走原加密通道。直连慢或不可用时自动使用加密中转。旧版仍可使用。服务端设置 `BRIDGE_DIRECT=off` 可关闭直连，`BRIDGE_BULK=off` 可关闭全部新传输能力，重连生效。
+
+任务提醒默认关闭。iPhone 从主屏幕打开应用，点击会话标题旁的铃铛，可选择仅本次正在运行的 Codex 任务，或所有支持的电脑。单次提醒结束后自动取消，最长保留 24 小时。默认只显示电脑名和结束状态，标题可选。通知链接限本账号访问。系统设置、长时间离线和发送频率都会影响送达。邮件需绑定已验证的邮箱并启用经过审核的独立模板。详见[构建与部署说明](owner-deployment.md#automatic-file-transfer-and-optional-task-alerts)。
+
 | 指南 | 内容 |
 | --- | --- |
 | [部署](deployment.zh-CN.md) | Relay、Windows/Desktop 与 Linux/headless Connector、配对、设备管理及排错 |

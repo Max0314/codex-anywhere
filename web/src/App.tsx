@@ -110,6 +110,8 @@ import {
   type BridgeRequestOptions as RequestOptions,
 } from './bridge-request-manager';
 import { BrowserSecureChannel } from './secure-channel-client';
+import { unpack } from '../../src/shared/bulk-link';
+import { TaskBell,useNoticeTarget } from './task-notices';
 import { sendWebSocketFrame } from './websocket-send';
 import {
   DEFAULT_ENVIRONMENT_ID,
@@ -621,8 +623,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails } = useFileTransfer({
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
-  const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId);
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
+  const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId, imageScope);
   const { expanded, setExpanded, multiline } = useComposerLayout(composerInput,prompt,imageScope);
   useEffect(()=>setPicker(undefined),[imageScope,online]);
   useEffect(()=>{
@@ -1224,6 +1226,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setStatusText(reconnectAttemptRef.current ? t('正在重新连接…', 'Reconnecting…') : t('正在连接…', 'Connecting…'));
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${scheme}//${location.host}${window.__CODEX_ANYWHERE_CONFIG__?.owner ? '/ws/browser' : '/ws'}`);
+    socket.binaryType = 'arraybuffer';
     socketRef.current = socket;
     lastServerActivityRef.current = Date.now();
     socketAuthenticatedRef.current = false;
@@ -1231,6 +1234,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (socketRef.current !== socket) return;
       lastServerActivityRef.current = Date.now();
       try {
+        if (incoming.data instanceof ArrayBuffer) {
+          const {route,body} = unpack(new Uint8Array(incoming.data));
+          secureChannelRef.current?.binary(route,body);
+          return;
+        }
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
         const recovery = probe.received(socket);
         if (recovery && socketAuthenticatedRef.current && connectorOnlineRef.current && secureChannelRef.current?.isReady()) {
@@ -2525,6 +2533,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     running, ownedTurnThreadId, threadId || (creatingNewSession ? NEW_TURN_KEY : null),
   ) || Boolean(desktopState?.canStop);
   const executionActive = executionState === 'running' || executionState === 'waiting';
+  useNoticeTarget(account?.key,authenticated,environmentId,online,selectEnvironment,selectSession);
   const deliveryReceipt = useDeliveryNotice(
     visibleDelivery(messageDelivery, environmentId, threadId, selectedRequestRef.current),
     JSON.stringify([executionState, liveActivity, toolPurpose, activityDetail, turnProgress]),
@@ -2871,6 +2880,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   {!online && <span className="owner-pc-offline">{selectedPcOnline || connecting ? '连接中' : '离线'}</span>}
                 </span>
               </button> : <span>{environmentShortName(environmentId, environmentLabels)}</span>}
+              {account&&connectorStatus?.taskNotices&&<TaskBell key={account.key+environmentId+threadId} account={account.key}
+                route={environmentId} thread={threadId} request={request}
+                active={executionActive||running||!!activeSession&&isSessionRunning(activeSession.status)}/>}
               {threadId && connectorStatus?.capabilities.sessionArchive && (
                 <button type="button" className="session-rename-button" disabled={!online || (executionActive && !(approval?.actionable === false && connectorStatus.capabilities.sessionArchivePendingApproval))}
                   aria-label={t('归档会话', 'Archive session')} title={t('归档会话', 'Archive session')}

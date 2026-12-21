@@ -1,4 +1,5 @@
 import { WindowsRollout } from './windows-rollout.js';
+import { TaskNotices } from './task-notices.js';
 import { publisher, readRecovery, saveRecovery } from './recovery-report.js';
 import { availableReleases } from './release-catalog.js';
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -76,6 +77,7 @@ export class OwnerAccess {
   readonly bindingKey = process.env.SESSION_BINDING_KEY || "";
   readonly file: string;
   readonly rollout: WindowsRollout;
+  readonly notices: TaskNotices;
   private state: State;
   private intents = new Map<string, Intent>();
   private counts = new Map<string, { start: number; count: number }>();
@@ -97,6 +99,7 @@ export class OwnerAccess {
       throw Error("owner_configuration_invalid");
     const directory = dirname(registry.filePath || "/data/devices.json");
     this.rollout = new WindowsRollout(directory,this.owner,()=>this.activeDevices());
+    this.notices=new TaskNotices(directory,this.origin,()=>this.activeDevices(),undefined,sub=>this.accountKey(sub));
     this.file = resolve(directory, this.multiAccount ? "accounts.v2.json" : "owner-devices.v1.json");
     const stored = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : null;
     if (this.multiAccount && !stored && existsSync(resolve(directory, "owner-devices.v1.json")))
@@ -721,6 +724,12 @@ export class OwnerAccess {
         if (body.csrf !== this.csrf(session.key)) fail(403, "csrf_invalid");
         if (this.state.sessions[session.key]?.revoked)
           fail(403, "device_revoked");
+        if(this.multiAccount && path==='/api/devices/notices'){
+          const client=this.state.sessions[session.key]?.keyId;
+          if(!client)fail(409,'binding_required');
+          json(200,await this.notices.settings(session.sub,client,body));
+          return true;
+        }
         if(this.multiAccount && path==='/api/devices/updates'){
           await this.rollout.action(session.sub,body);
           json(200,{ok:true});
@@ -786,6 +795,7 @@ export class OwnerAccess {
             if (binding.sub === device.sub && binding.keyId === device.id) binding.revoked = true;
           this.persist(next);
           if (!this.multiAccount) this.registry.remove(device.role, device.id);
+          if(this.multiAccount)this.notices.revoke(device);
           this.onRevoke(device.role, device.id, device.sub);
           json(200, { revoked: true });
           return true;

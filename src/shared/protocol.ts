@@ -8,7 +8,7 @@ export type BridgeFrame = Record<string, any>;
 type SendableSocket = {
   OPEN: number;
   readyState: number;
-  send(data: string): void;
+  send(data: string | Uint8Array): void;
 };
 
 export function createId(prefix: string) {
@@ -26,7 +26,7 @@ export function parseFrame(data: unknown): BridgeFrame {
 export function safeSend(socket: SendableSocket | null | undefined, payload: BridgeFrame) {
   if (!socket || socket.readyState !== socket.OPEN) return false;
   try {
-    socket.send(JSON.stringify({ ...payload, version: BRIDGE_PROTOCOL_VERSION }));
+    socket.send(payload instanceof Uint8Array ? payload : JSON.stringify({ ...payload, version: BRIDGE_PROTOCOL_VERSION }));
     return true;
   } catch { return false; }
 }

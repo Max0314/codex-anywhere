@@ -44,6 +44,7 @@ export type SessionModelConfig = {
 };
 export type ModelConfigDraft = Pick<SessionModelConfig, 'model' | 'reasoningEffort' | 'fastMode' | 'collaborationMode'>;
 export type ConnectorStatus = {
+  taskNotices?:boolean;
   enginesV1?: 1;
   legacyCodex?: boolean;
   desktopInputTransport?: 'owner' | 'appTools' | 'unavailable';
@@ -148,7 +149,7 @@ export type TurnDiffDocument = {
   content: string;
   truncated: boolean;
 };
-export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number };
+export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number; window?:number; chunkBytes?:number };
 export type DownloadFileChunk = { offset: number; nextOffset: number; done: boolean; data: string };
 export type FileDownloadState = {
   destination: 'download' | 'image' | 'viewer';

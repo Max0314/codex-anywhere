@@ -1,4 +1,6 @@
 import { WebSocket } from 'ws';
+import { unpack } from '../shared/bulk-link.js';
+import { TaskMonitor } from './task-monitor.js';
 import { BrowserSessionBroker } from '../browser-control/session-broker.js';
 import { startBrowserEndpoint } from '../browser-control/local-endpoint.js';
 import { CodexAppServer } from './codex-app-server.js';
@@ -133,7 +135,9 @@ const handleRequest = createRequestHandler({
   networkAccess,
   allowFullAccess,
 });
+const notices=new TaskMonitor(data=>connectorAuthenticated&&safeSend(socket,{type:'relay.notify.event',data}));
 const secureChannels = new ConnectorSecureChannels({
+  bulkEnabled: ownerMode && process.platform==='win32',
   identity: deviceIdentity,
   deviceId,
   send: (frame) => safeSend(socket, frame),
@@ -160,6 +164,11 @@ const secureChannels = new ConnectorSecureChannels({
     if (ownerMode && process.platform !== 'win32' && request.action !== 'connector.status' && !request.action.startsWith('file.')) {
       return {type:'response',clientId:request.clientId,requestId:request.requestId,ok:false,error:'engine_selection_required'};
     }
+    if(ownerMode&&request.action==='notification.current'){
+      const thread=String(request.payload?.thread||'');
+      const turn=codex.activeTurns.get(thread)?.turnId || await notices.current(thread).catch(()=>'');
+      return {type:'response',clientId:request.clientId,requestId:request.requestId,ok:true,data:{turn}};
+    }
     if (request.action === 'session.subscribe') {
       const accepted = secureChannels.select(request.clientId || '', String(request.payload?.threadId || ''), Number(request.payload?.selectionEpoch || 0));
       return { type: 'response', clientId: request.clientId, requestId: request.requestId, ok: true, data: { accepted } };
@@ -167,6 +176,9 @@ const secureChannels = new ConnectorSecureChannels({
     if (writing) requestsInFlight++;
     try {
       const response=await handleRequest(request);
+      if(request.action==='connector.status'&&response.ok&&response.data&&ownerMode&&process.platform==='win32'){
+        response.data.taskNotices=true;
+      }
       if(request.action==='connector.status' && response.ok && engines?.offered && response.data) {
         let legacyCodex;
         if(process.platform==='win32') {
@@ -258,6 +270,10 @@ const ownerControl = process.env.BRIDGE_OWNER_MODE === '1' ? startOwnerControl(a
 }) : null;
 codex.on('turn-event', (message) => {
   if(ownerMode && process.platform!=='win32')return;
+  if(message.event==='turn.ended'&&message.payload?.turnId){
+    const {threadId,turnId,reason}=message.payload;
+    notices.report({thread:threadId,turn:turnId,status:reason,at:Date.now()});
+  }
   const frame = { type: 'event', ...message };
   secureChannels.sendEvent(frame);
   secureChannels.sendThreadEvent(frame);
@@ -297,8 +313,14 @@ function connect() {
   monitorConnectorSocket(current, {
     onTimeout: () => console.log('Connector relay connection became stale; reconnecting.'),
   });
-  current.on('message', async (data) => {
+  current.on('message', async (data,binary) => {
     if (socket !== current || stopped) return;
+    if(binary){
+      if(connectorAuthenticated&&Buffer.isBuffer(data)){
+        try{const {route,body}=unpack(data);secureChannels.binary(route,body);}catch{}
+      }
+      return;
+    }
     let message;
     try { message = parseFrame(data); } catch { return; }
     if(message.type==='relay.engine.policy.result' && connectorAuthenticated && policyRequest && message.requestId===policyRequest) {
@@ -351,11 +373,15 @@ function connect() {
       console.log('Connector device approval required. Approve the pending connector from the relay host.');
       return;
     }
+    if(connectorAuthenticated&&ownerMode&&message.type==='relay.notify.config'){
+      notices.configure(message.config);return;
+    }
     if (message.type === 'auth.ok') {
       needsLogin = false;
       connectorAuthenticated = true;
       reconnectAttempt = 0;
       if(updater) safeSend(current,{type:'relay.update.hello',data:updater.report});
+      if(ownerMode&&process.platform==='win32'&&message.notices===1)safeSend(current,{type:'relay.notify.hello'});
       if(ownerMode){fetchPolicy();clearInterval(policyTimer);policyTimer=setInterval(fetchPolicy,30000);policyTimer.unref();}
       return;
     }
@@ -364,6 +390,7 @@ function connect() {
   });
   current.on('close', (code, reason) => {
     if (socket !== current) return;
+    notices.close();
     if (code === 4409) console.error(`Connector route rejected (${deviceId}): ${reason.toString()}. Use a unique device ID and approve its registration.`);
     policyTime=0;policyGeneration++;clearInterval(policyTimer);engines?.disconnect();
     if ([4401, 4403, 4407].includes(code)) {needsLogin = true; engines?.close();engines=undefined;}

@@ -1,6 +1,9 @@
 import type { DeviceIdentity } from '../shared/device-auth.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { RequestReplayCache } from './request-replay.js';
+import { BulkLink, wire } from '../shared/bulk-link.js';
+import { createWorkerPath } from './rtc-worker.js';
+import { DOWNLOAD_CHUNK_BYTES } from './file-downloads.js';
 import {
   SecureChannelCodec,
   acceptSecureChannelOffer,
@@ -17,6 +20,9 @@ type SecureChannelState = {
   acceptance: SecureChannelAcceptance;
   codec: SecureChannelCodec;
   confirmed: boolean;
+  bulk?:BulkLink;
+  tail?:Promise<void>;
+  queued?:number;
   lastActivity: number;
 };
 const DEFAULT_REQUEST_RESULT_TTL_MS = 2 * 60_000;
@@ -72,17 +78,22 @@ export class ConnectorSecureChannels {
   private readonly channels = new Map<string, SecureChannelState>();
   private readonly requestResults = new RequestReplayCache<JsonObject>();
 
+  private readonly bulkEnabled:boolean;
+  binary(clientId:string,body:Uint8Array){this.channels.get(clientId)?.bulk?.receive(body);}
   constructor({
+    bulkEnabled=false,
     identity,
     deviceId,
     send,
     handleRequest,
   }: {
+    bulkEnabled?:boolean;
     identity: DeviceIdentity;
     deviceId: string;
     send: (frame: JsonObject) => boolean;
     handleRequest: (frame: JsonObject & { action: string }) => Promise<JsonObject>;
   }) {
+    this.bulkEnabled=bulkEnabled;
     this.identity = identity;
     this.deviceId = deviceId;
     this.send = send;
@@ -92,6 +103,7 @@ export class ConnectorSecureChannels {
   async handle(frame: JsonObject) {
     if (frame.type === 'client.disconnected') {
       const clientId = String(frame.clientId || '');
+      this.channels.get(clientId)?.bulk?.close();
       this.channels.get(clientId)?.codec.destroy();
       this.channels.delete(clientId);
       this.selections.delete(clientId);
@@ -142,7 +154,7 @@ export class ConnectorSecureChannels {
 
   clear() {
     this.selections.clear();
-    for (const state of this.channels.values()) state.codec.destroy();
+    for (const state of this.channels.values()) {state.bulk?.close();state.codec.destroy();}
     this.channels.clear();
   }
 
@@ -166,6 +178,7 @@ export class ConnectorSecureChannels {
       });
       ephemeral.secretKey.fill(0);
       const previous = this.channels.get(clientId);
+      previous?.bulk?.close();
       previous?.codec.destroy();
       this.channels.set(clientId, {
         acceptance,
@@ -197,7 +210,7 @@ export class ConnectorSecureChannels {
       return;
     }
     state.confirmed = true;
-    this.send({ type: 'channel.ready', clientId, channelId });
+    this.send({ type: 'channel.ready', clientId, channelId, ...(this.bulkEnabled ? {bulk:1}:{}) });
   }
 
   private async receive(clientId: string, envelope: SecureChannelEnvelope) {
@@ -208,6 +221,30 @@ export class ConnectorSecureChannels {
     }
     try {
       const request = state.codec.open(envelope);
+      if(state.bulk) return state.bulk.accept(request);
+      if(this.bulkEnabled && request.type==='bulk.hello'){
+        const fail=()=>this.fail(clientId,envelope.channelId);
+        const link=state.bulk=new BulkLink(
+          data=>this.send({type:'secure',clientId,envelope:state.codec.seal(data)}),
+          body=>this.send(wire(clientId,body)),data=>{
+            if(!['file.upload.chunk','file.download.chunk'].includes(data.action)){
+              void this.dispatch(clientId,state,data);return;
+            }
+            if((state.queued??0)>=12)return fail();
+            state.queued=(state.queued??0)+1;
+            state.tail=(state.tail??Promise.resolve()).then(async()=>{
+              if(this.channels.get(clientId)===state)await this.dispatch(clientId,state,data);
+            }).finally(()=>{state.queued=(state.queued??1)-1;});
+          },fail);
+        if(request.direct===true)link.direct=createWorkerPath(link);
+        return;
+      }
+      await this.dispatch(clientId,state,request);
+    } catch { this.fail(clientId,envelope.channelId); }
+  }
+
+  private async dispatch(clientId:string,state:SecureChannelState,request:JsonObject){
+    try {
       const requestId = String(request.requestId || '');
       if (request.type !== 'request' || typeof request.action !== 'string'
         || !requestId || requestId.length > 128) {
@@ -250,9 +287,14 @@ export class ConnectorSecureChannels {
       // newly established channel.
       if (this.channels.get(clientId) !== state || !state.confirmed) return;
       const { clientId: _clientId, ...payload } = response;
+      if(state.bulk && payload.ok && payload.data){
+        if(['file.download.open','file.upload.begin'].includes(action))payload.data={...payload.data,window:4,
+          ...(action==='file.download.open'?{chunkBytes:DOWNLOAD_CHUNK_BYTES}:{})};
+        if(['file.download.chunk','attachment.read','engine.image.read'].includes(action) && state.bulk.send(payload))return;
+      }
       this.send({ type: 'secure', clientId, envelope: state.codec.seal(payload) });
     } catch {
-      this.fail(clientId, envelope?.channelId);
+      this.fail(clientId, state.codec.channelId);
     }
   }
 
@@ -260,6 +302,7 @@ export class ConnectorSecureChannels {
     const failedChannelId = String(channelId || '');
     const state = this.channels.get(clientId);
     if (state && (!failedChannelId || state.acceptance.transcript.channelId === failedChannelId)) {
+      state.bulk?.close();
       state.codec.destroy();
       this.channels.delete(clientId);
     }

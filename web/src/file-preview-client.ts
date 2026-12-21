@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { BridgeRequest } from './bridge-request-manager';
 import type { TextPreviewDocument, TurnDiffDocument, VisualizationDocument } from './app-types';
 import type { DownloadedImage } from './app-types';
@@ -35,8 +35,19 @@ export async function readLinkedImagePreview(request: BridgeRequest, path: strin
   return `data:${image.mimeType};base64,${image.data}`;
 }
 
-export function useFilePreviews(request: BridgeRequest, threadId: string | null) {
-  const readPreviewImage = useCallback((path: string, signal?: AbortSignal) => readLinkedImagePreview(request, path, signal), [request]);
+export function useFilePreviews(request: BridgeRequest, threadId: string | null,scope=threadId) {
+  const cache=useMemo(()=>new Map<string,{value:string;until:number}>(),[scope,request]);
+  const readPreviewImage = useCallback(async(path: string, signal?: AbortSignal) => {
+    if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+    const item=cache.get(path);
+    if(item&&item.until>Date.now())return item.value;
+    const value=await readLinkedImagePreview(request,path,signal);
+    if(!signal?.aborted&&value.length<=1024*1024){
+      cache.set(path,{value,until:Date.now()+10000});
+      if(cache.size>4)cache.delete(cache.keys().next().value!);
+    }
+    return value;
+  }, [request,cache]);
   const readVisualization = useCallback(async (path: string) => {
     const result = await request<VisualizationDocument>('visualization.read', { path });
     if (!result?.content || !validPreviewText(result.content, result.size, 2 * 1024 * 1024)) {

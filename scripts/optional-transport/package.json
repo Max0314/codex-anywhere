@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "web-push": "3.6.7",
+    "werift": "0.29.4"
+  }
+}

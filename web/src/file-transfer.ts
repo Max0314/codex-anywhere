@@ -151,13 +151,14 @@ export function useFileTransfer({
       const resumeDownload = () => setFileDownload((current) => (current ? {
         ...current, paused: false, pauseReason: undefined,
       } : current));
-      const resilientRequest = async <T,>(action: string, payload: Record<string, unknown>) => (
+      const resilientRequest = async <T,>(action: string, payload: Record<string, unknown>,requestId?:string) => (
         runResumableDownloadRequest<T>({
           signal: abortController.signal,
           isReady,
           onPause: pauseDownload,
           onResume: resumeDownload,
           request: () => request<T>(action, payload, {
+            requestId,
             timeoutMs: DEFAULT_BRIDGE_REQUEST_TIMEOUT_MS,
             signal: abortController.signal,
           }),
@@ -183,13 +184,21 @@ export function useFileTransfer({
       }));
       const parts: BlobPart[] = [];
       let offset = 0;
+      const width=opened.window===4 && opened.chunkBytes===384*1024 ? 4:1;
+      const pending=new Map<number,Promise<DownloadFileChunk>>();
       while (true) {
         if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
-        const chunk = await resilientRequest<DownloadFileChunk>('file.download.chunk', {
-          downloadId: opened.downloadId,
-          downloadToken: opened.downloadToken,
-          offset,
-        });
+        for(let i=0;i<width;i++){
+          const at=offset+i*384*1024;
+          if(pending.has(at)||(i && at>=opened.size))continue;
+          const part=resilientRequest<DownloadFileChunk>('file.download.chunk', {
+            downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,
+          },width>1?crypto.randomUUID():undefined);
+          void part.catch(()=>{});
+          pending.set(at,part);
+        }
+        const chunk=await pending.get(offset)!;
+        pending.delete(offset);
         if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
         const bytes = decodeDownloadChunk(chunk, offset, opened.size);
         parts.push(bytes);

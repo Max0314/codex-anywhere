@@ -41,7 +41,7 @@ export async function openStream(path: string, type: string, request: BridgeRequ
   const url = '/_local-media/' + crypto.randomUUID();
   let tail = Promise.resolve();
   // A single download lease has one reader. Serialize overlapping Safari range probes.
-  let last: { offset: number; bytes: Uint8Array } | undefined;
+  const cache:{offset:number;bytes:Uint8Array}[]=[];
   const receive = (event: MessageEvent) => {
     if (
       event.source !== navigator.serviceWorker.controller ||
@@ -55,13 +55,16 @@ export async function openStream(path: string, type: string, request: BridgeRequ
       tail = tail
         .then(async () => {
           if (signal.aborted || !Number.isSafeInteger(offset) || offset < 0 || offset >= size) throw Error();
-          if (!last || offset < last.offset || offset >= last.offset + last.bytes.length) {
+          let last=cache.find(item=>offset>=item.offset && offset<item.offset+item.bytes.length);
+          if (!last) {
             const chunk = await request<DownloadFileChunk>(
               'file.download.chunk',
               { downloadId, downloadToken, offset },
               { signal, timeoutMs: 24000 },
             );
             last = { offset, bytes: decodeDownloadChunk(chunk, offset, size) };
+            cache.unshift(last);
+            if(cache.length>3)cache.pop();
           }
           if (signal.aborted) throw Error();
           const bytes = last.bytes.slice(offset - last.offset);

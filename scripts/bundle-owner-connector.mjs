@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   readFileSync,
   writeFileSync,
   mkdirSync,
@@ -21,6 +22,11 @@ if (
 )
   throw Error("Use an external package directory");
 mkdirSync(output, { recursive: true });
+if (process.platform === "win32" && existsSync(join(root,"scripts/optional-transport/node_modules/werift"))) {
+  await build({entryPoints:[join(root,"scripts/optional-transport/rtc-worker.ts")],
+    bundle:true,platform:"node",target:"node24",minify:true,legalComments:"linked",
+    outfile:join(output,"build/connector/rtc-worker.cjs")});
+}
 const result = await build({
   absWorkingDir: root,
   entryPoints: [

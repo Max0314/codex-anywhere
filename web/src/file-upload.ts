@@ -23,7 +23,8 @@ async function requireFileUpload(request: Request) {
   if (!status.capabilities?.fileUpload) throw new Error('file_upload_unsupported');
 }
 
-export type UploadCheckpoint = { uploadId?: string; offset: number; requestId?: string; prepared?: PendingAttachment };
+export type UploadCheckpoint = { uploadId?: string; offset: number; requestId?: string; prepared?: PendingAttachment;
+  window?:number; parts?: Map<number,UploadCheckpoint> };
 type UploadConnection = { signal?: AbortSignal; ready?: () => boolean };
 
 async function uploadRequest<T>(
@@ -69,22 +70,38 @@ export async function uploadFile(
     if (!checkpoint.uploadId) {
       await checkSupport();
       check();
-      const opened = await send<{ uploadId: string; chunkBytes: number }>('begin', { name: file.name, size: file.size });
+      const opened = await send<{ uploadId: string; chunkBytes: number; window?:number }>('begin', { name: file.name, size: file.size });
+      checkpoint.window=opened.window===4?4:1;
       checkpoint.uploadId = opened.uploadId;
       if (opened.chunkBytes !== UPLOAD_CHUNK_BYTES || !opened.uploadId) throw new Error('file_upload_protocol_error');
     }
     const uploadId = checkpoint.uploadId;
-    while (checkpoint.offset < file.size) {
+    const parts=checkpoint.parts??=new Map<number,UploadCheckpoint>();
+    const pending=new Map<number,Promise<{nextOffset:number}>>();
+    let next=checkpoint.offset;
+    while(checkpoint.offset<file.size){
+      while(next<file.size && pending.size<(checkpoint.window||1)){
+        check();
+        const offset=next;
+        next=Math.min(file.size,offset+UPLOAD_CHUNK_BYTES);
+        const data=await fileToBase64(new File([file.slice(offset,next)],file.name));
+        check();
+        const part=parts.get(offset)??{offset,requestId:crypto.randomUUID()};
+        parts.set(offset,part);
+        // Only retire the id once every preceding write was also acknowledged.
+        const flight=uploadRequest<{nextOffset:number}>(request,'file.upload.chunk',{uploadId,offset,data},
+          {...part},isCurrent,connection,()=>onProgress({phase:'paused',percent:Math.floor(checkpoint.offset/file.size*100)}));
+        void flight.catch(()=>{});
+        pending.set(offset,flight);
+      }
+      const offset=checkpoint.offset;
+      const result=await pending.get(offset)!;
+      const end=Math.min(file.size,offset+UPLOAD_CHUNK_BYTES);
+      if(result.nextOffset!==end)throw new Error('file_upload_offset_mismatch');
+      parts.delete(offset);pending.delete(offset);
+      checkpoint.offset=end;
       check();
-      const offset = checkpoint.offset;
-      const end = Math.min(file.size, offset + UPLOAD_CHUNK_BYTES);
-      const data = await fileToBase64(new File([file.slice(offset, end)], file.name));
-      check();
-      const result = await send<{ nextOffset: number }>('chunk', { uploadId, offset, data });
-      if (result.nextOffset !== end) throw new Error('file_upload_offset_mismatch');
-      checkpoint.offset = end;
-      check();
-      onProgress({ phase: 'sending', percent: Math.floor(end / file.size * 100) });
+      onProgress({phase:'sending',percent:Math.floor(end/file.size*100)});
     }
     check();
     onProgress({ phase: 'confirming', percent: 100 });
@@ -100,6 +117,7 @@ export async function uploadFile(
       await request('file.upload.cancel', { uploadId: checkpoint.uploadId }).catch(() => {});
     }
     checkpoint.uploadId = checkpoint.requestId = undefined;
+    checkpoint.parts?.clear();
     checkpoint.offset = 0;
     throw error;
   }

@@ -2,6 +2,35 @@
 // Each range is served only by the requesting tab, including after a worker restart.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('push', event => {
+  const data=event.data?.json();
+  if(!/^[\w-]{32}$/.test(data?.token))return;
+  event.waitUntil((async()=>{
+    // A browser may have switched accounts while the push was in flight.
+    const access=await fetch('/api/access',{cache:'no-store',signal:AbortSignal.timeout(3500)})
+      .then(r=>r.ok?r.json():null).catch(()=>null);
+    const same=!!data.account&&access?.accountKey===data.account;
+    await self.registration.showNotification(same?'Codex · '+data.status:'Codex',{
+      body:same?[data.computer,data.title].filter(Boolean).join(' · '):'请登录对应账号查看任务。',
+      tag:data.token,data:{token:data.token}
+    });
+  })());
+});
+self.addEventListener('notificationclick', event=>{
+  event.notification.close();
+  const token=event.notification.data?.token;
+  if(!/^[\w-]{32}$/.test(token))return;
+  event.waitUntil((async()=>{
+    const url=new URL('/#notice='+token,self.location.origin);
+    const clients=await self.clients.matchAll({type:'window'});
+    const existing=clients.find(c=>new URL(c.url).pathname==='/');
+    if(existing){
+      await existing.focus();
+      existing.postMessage({type:'anywhere.notice',token});return;
+    }
+    await self.clients.openWindow(url.href);
+  })());
+});
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin || !/^\/_local-media\/[a-f0-9-]{36}$/.test(url.pathname)) return;

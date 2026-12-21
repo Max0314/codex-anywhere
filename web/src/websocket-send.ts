@@ -11,8 +11,8 @@ const queuedBytes = new WeakMap<Socket, number>();
 // earlier frame's progress. Drained bytes mean sent, not saved by the connector.
 export function sendWebSocketFrame(socket: Socket, frame: unknown, options?: FrameSendOptions) {
   if (socket.readyState !== 1 || options?.signal.aborted) return false;
-  const data = JSON.stringify(frame);
-  const totalBytes = new TextEncoder().encode(data).byteLength;
+  const data = frame instanceof Uint8Array ? frame as Uint8Array<ArrayBuffer> : JSON.stringify(frame);
+  const totalBytes = typeof data === 'string' ? new TextEncoder().encode(data).byteLength : data.byteLength;
   const start = queuedBytes.get(socket) || 0;
   socket.send(data);
   queuedBytes.set(socket, start + totalBytes);
