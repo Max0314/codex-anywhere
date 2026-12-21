@@ -112,6 +112,7 @@ import {
 import { BrowserSecureChannel } from './secure-channel-client';
 import { unpack } from '../../src/shared/bulk-link';
 import { TaskBell,useNoticeTarget } from './task-notices';
+import { confirmBrowserSession } from './browser-session';
 import { sendWebSocketFrame } from './websocket-send';
 import {
   DEFAULT_ENVIRONMENT_ID,
@@ -383,6 +384,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectWantedRef = useRef(false);
+  const loginRetryAt = useRef(0);
   const socketAuthenticatedRef = useRef(false);
   const environmentIdRef = useRef(environmentId);
   const onlineEnvironmentIdsRef = useRef<string[]>([]);
@@ -1230,7 +1232,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     socketRef.current = socket;
     lastServerActivityRef.current = Date.now();
     socketAuthenticatedRef.current = false;
-    socket.addEventListener('message', (incoming) => {
+    socket.addEventListener('message', async (incoming) => {
       if (socketRef.current !== socket) return;
       lastServerActivityRef.current = Date.now();
       try {
@@ -1273,6 +1275,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             const device = createBrowserDeviceProof({
               challenge, role: 'client', authProof: DEVICE_KEY_AUTH_CONTEXT,
             }, account?.identity);
+            if(account && message.browserSession===1){
+              const failure=await confirmBrowserSession(account.key, challenge, device);
+              if(socketRef.current!==socket||socket.readyState!==WebSocket.OPEN)return;
+              if(failure){socket.close(failure,'browser authorization unavailable');return;}
+            }
             sendWebSocketFrame(socket, { type: 'auth.device', role: 'client', device, protocol,
               ...(account && { clientAccountVersion: 1, accountKey: account.key }) });
           } else {
@@ -1332,16 +1339,24 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       if (event.code === 4401) {
         setAuthenticated(false);
         finishInitialBootstrap();
-        reconnectWantedRef.current = false;
-        setStatusText(t('Fribench 登录已过期，请重新登录。', 'Your Fribench session expired. Sign in again.'));
         window.dispatchEvent(new Event('fribench:account-change'));
+        if(account && Date.now()-loginRetryAt.current>60000){
+          loginRetryAt.current=Date.now();
+          setStatusText(t('正在重新确认登录状态…','Checking your session…'));
+          scheduleReconnectRef.current();
+          return;
+        }
+        reconnectWantedRef.current = false;
+        setStatusText(t('未能确认登录状态。请用普通浏览窗口重新登录，并允许本站使用 Cookie。', 'Could not confirm your session. Allow cookies and sign in again outside private browsing.'));
         return;
       }
       if (event.code === 4407) {
         reconnectWantedRef.current = false;
         setAuthenticated(false);
         finishInitialBootstrap();
-        setStatusText(t('设备身份验证失败', 'Device identity verification failed'));
+        setStatusText(window.__CODEX_ANYWHERE_CONFIG__?.owner
+          ? t('浏览器身份已变化，请在普通窗口重新登录 Fribench。','Browser identity changed. Sign in to Fribench again in a regular window.')
+          : t('设备身份验证失败', 'Device identity verification failed'));
         return;
       }
       if (event.code === 4406) {

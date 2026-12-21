@@ -82,6 +82,20 @@ export class OwnerAccess {
   private intents = new Map<string, Intent>();
   private counts = new Map<string, { start: number; count: number }>();
   private checks = new Map<string, Promise<any>>();
+  // Some mobile browsers omit first-party cookies during WebSocket upgrade.
+  // Only a live cookie-less socket can opt in. Nothing is put in the URL.
+  private pendingBrowsers = new Map<string, {
+    request: IncomingMessage; expires: number; binding?: { cookie:string; proof:string };
+  }>();
+  expectBrowserSession(request: IncomingMessage, challenge: string) {
+    if (!this.multiAccount || request.url !== '/ws/browser' || request.headers.origin !== this.origin ||
+        this.session(request).cookie || this.pendingBrowsers.size >= 256) return false;
+    this.pendingBrowsers.set(challenge,{request,expires:Date.now()+10000});
+    return true;
+  }
+  forgetBrowserSession(challenge:string) {
+    this.pendingBrowsers.delete(challenge);
+  }
   private downloadGrants = new Map<
     string,
     { sub: string; keyId: string; revision: number; path: string; expires: number }
@@ -312,6 +326,14 @@ export class OwnerAccess {
     let sessionHash: string | undefined;
     if (browser) {
       if (request.headers.origin !== this.origin) fail(403, "origin_invalid");
+      const pending = this.pendingBrowsers.get(challenge);
+      this.forgetBrowserSession(challenge);
+      if (pending?.binding) {
+        if (pending.request !== request || pending.expires <= Date.now() || this.session(request).cookie ||
+            pending.binding.proof !== proof.signature) fail(403,"device_proof_invalid");
+        // Revalidate the same HttpOnly session now and at each lease renewal.
+        request.headers.cookie = pending.binding.cookie;
+      }
       const session = await this.guard(request);
       sessionHash = session.key;
       if (this.multiAccount && frame.accountKey !== this.accountKey(session.sub)) fail(401, "account_changed");
@@ -724,6 +746,20 @@ export class OwnerAccess {
         if (body.csrf !== this.csrf(session.key)) fail(403, "csrf_invalid");
         if (this.state.sessions[session.key]?.revoked)
           fail(403, "device_revoked");
+        if (this.multiAccount && path === '/api/devices/browser-session') {
+          const pending = this.pendingBrowsers.get(body.challenge);
+          const device = body.device as DeviceAuthProof;
+          if (!pending || pending.binding || pending.expires <= Date.now() || !session.cookie)
+            fail(409,'challenge_expired');
+          if (!device || !verifyDeviceAuthProof(device, {
+            challenge: body.challenge, role:'client',routeDeviceId:'',authProof:DEVICE_KEY_AUTH_CONTEXT
+          })) fail(403,'device_proof_invalid');
+          const keyId = this.state.sessions[session.key]?.keyId;
+          if (keyId && keyId!==device.id) fail(403,'browser_identity_changed');
+          pending.binding = {cookie:session.cookie,proof:device.signature};
+          json(200,{ok:true});
+          return true;
+        }
         if(this.multiAccount && path==='/api/devices/notices'){
           const client=this.state.sessions[session.key]?.keyId;
           if(!client)fail(409,'binding_required');

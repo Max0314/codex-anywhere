@@ -29,6 +29,7 @@ export async function taskEvents(path: string, thread: string, since: number, ma
   try {
     const size = (await handle.stat()).size;
     let end = size;
+    let rowEnd = size;
     let rest = Buffer.alloc(0);
     while (end > 0 && size - end < max) {
       const start = Math.max(0, end - 65536);
@@ -47,12 +48,31 @@ export async function taskEvents(path: string, thread: string, since: number, ma
         if (match) {
           const at = Date.parse(match[1]);
           if (at < since) return events;
-          const turn = /"turn_id":"([\da-f-]{32,48})"/i.exec(prefix)?.[1];
-          if (turn && Number.isFinite(at)) {
-            events.push({ thread, turn, status: statuses[match[2]], at });
-            if (!since || events.length >= 16) return events;
+          // A terminal record can be split across reads, or still be getting
+          // appended. Never report success until the complete row is valid.
+          const pos = start + nl + 1;
+          const length = rowEnd - pos;
+          if (length > 0 && length <= 4 * 1024 * 1024) {
+            let raw = bytes.subarray(nl + 1, cursor);
+            if (raw.length !== length) {
+              raw = Buffer.alloc(length);
+              if ((await handle.read(raw, 0, length, pos)).bytesRead !== length) break;
+            }
+            let payload;
+            try {
+              payload = JSON.parse(raw.toString()).payload;
+            } catch {
+              /* Incomplete lifecycle row. */
+            }
+            const turn = payload?.turn_id;
+            if (typeof turn === 'string' && valid.test(turn) && Number.isFinite(at) && payload.type === match[2]) {
+              const status = match[2] === 'task_complete' && payload.error ? 'failed' : statuses[match[2]];
+              events.push({ thread, turn, status, at });
+              if (!since || events.length >= 16) return events;
+            }
           }
         }
+        rowEnd = start + nl;
         cursor = nl;
       }
       rest = Buffer.from(bytes.subarray(0, Math.max(0, Math.min(cursor, 512))));
@@ -72,6 +92,7 @@ export class TaskMonitor {
   private seen = new Set<string>();
   private positions = new Map<string, { size: number; mtime: number }>();
   private busy = false;
+  private rescan = false;
   private timer?: NodeJS.Timeout;
   private journal: string;
   constructor(
@@ -148,7 +169,11 @@ export class TaskMonitor {
   }
   private async scan(recent = false) {
     const config = this.config;
-    if (!config || this.busy) return;
+    if (!config) return;
+    if (this.busy) {
+      this.rescan ||= recent;
+      return;
+    }
     this.busy = true;
     try {
       const ids = recent ? config.once.map((o) => o.thread) : [...this.dirty];
@@ -169,7 +194,20 @@ export class TaskMonitor {
       /* Desktop schema temporarily unavailable. Never infer completion from a missing task. */
     } finally {
       this.busy = false;
+      const rescan = this.rescan;
+      this.rescan = false;
+      if (this.config && (rescan || this.dirty.size)) void this.scan(rescan);
     }
+  }
+  async ended(event: Event) {
+    const config = this.config;
+    if (!config || !this.wanted(event.thread, event.turn)) return;
+    if (config.titles) {
+      const rows = await this.rows([event.thread], true).catch(() => []);
+      if (this.config !== config) return;
+      if (rows[0]?.title) event = { ...event, title: rows[0].title };
+    }
+    this.report(event);
   }
   report(event: Event) {
     if (!this.wanted(event.thread, event.turn) || this.seen.has(event.turn) || !this.emit(event)) return;

@@ -6,8 +6,15 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { TaskNotices, subscription } from '../src/server/task-notices.js';
 import { taskEvents } from '../src/connector/task-monitor.js';
+import { noticeToken } from '../web/src/notice-target.js';
 import type { AccountDevice } from '../src/server/account-state.js';
 
+test('only exact notice tickets survive owner app startup', () => {
+  const token = 'a_b-'.repeat(8);
+  assert.equal(noticeToken('#notice=' + token), token);
+  for (const hash of ['#notice=short', '#pair=123', '#notice=' + token + '&pair=token', '#notice=' + token + '/'])
+    assert.equal(noticeToken(hash), undefined);
+});
 const thread = randomUUID(),
   turn = randomUUID();
 const client = 'client',
@@ -41,6 +48,16 @@ test('desktop event parsing supports ordinal, skips quotes, and reads only the c
     });
   writeFileSync(path, [row('task_started'), JSON.stringify({ content: row('task_complete') })].join('\n'));
   assert.equal((await taskEvents(path, thread, 0))[0].status, 'active');
+  const failed = JSON.parse(row('task_complete'));
+  failed.payload.error = { message: 'not exported' };
+  writeFileSync(path, JSON.stringify(failed));
+  const [failure] = await taskEvents(path, thread, 0);
+  assert.equal(failure.status, 'failed');
+  assert.ok(!JSON.stringify(failure).includes('not exported'));
+  writeFileSync(path, JSON.stringify(failed).slice(0, 200));
+  assert.deepEqual(await taskEvents(path, thread, 0), []);
+  writeFileSync(path, row('turn_aborted'));
+  assert.equal((await taskEvents(path, thread, 0))[0].status, 'cancelled');
   writeFileSync(path, [row('task_started'), row('task_complete')].join('\n'));
   assert.deepEqual(
     (await taskEvents(path, thread, Date.now() - 60000)).map((e) => e.status),

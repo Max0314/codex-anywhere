@@ -272,7 +272,7 @@ codex.on('turn-event', (message) => {
   if(ownerMode && process.platform!=='win32')return;
   if(message.event==='turn.ended'&&message.payload?.turnId){
     const {threadId,turnId,reason}=message.payload;
-    notices.report({thread:threadId,turn:turnId,status:reason,at:Date.now()});
+    void notices.ended({thread:threadId,turn:turnId,status:reason,at:Date.now()});
   }
   const frame = { type: 'event', ...message };
   secureChannels.sendEvent(frame);

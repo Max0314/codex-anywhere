@@ -4,7 +4,9 @@
 
 从 [Fribench 账户版](owner-deployment.md#fribench-account-mode)、[多引擎配置](owner-deployment.md#multi-engine-access)和[开发约定](CONTRIBUTING.zh-CN.md)开始。v0.4.5 的[发布与升级说明](release-0.4.5.zh-CN.md)适用于自托管配对版。
 
-### Fribench 账户版体验功能
+### Fribench 账户版
+
+部分手机浏览器在建立实时连接时不会携带登录 Cookie。网页会用同源 HTTPS 请求确认已登录的账号和浏览器设备，仅对当前连接生效。仍需验证登录状态和设备签名。若登录失效，请在普通浏览窗口重新登录。
 
 新版 Windows 连接器和 Web 同时支持时，文件、图片及影音数据会自动尝试局域网、IPv6 或 IPv4 直连。Cloudflare STUN 可见公网地址信息。聊天和审批仍走原加密通道。直连慢或不可用时自动使用加密中转。旧版仍可使用。服务端设置 `BRIDGE_DIRECT=off` 可关闭直连，`BRIDGE_BULK=off` 可关闭全部新传输能力，重连生效。
 

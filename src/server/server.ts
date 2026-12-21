@@ -312,6 +312,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     });
 
     socket.on('close', () => {
+      owner?.forgetBrowserSession(authChallenge);
       clearTimeout(authTimer);
       if (sessionTimer) clearTimeout(sessionTimer);
       const sub = owner?.multiAccount ? leases.get(socket)?.device.sub || '' : '';
@@ -333,6 +334,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     });
     safeSend(socket, {
       type: 'auth.challenge', challenge: authChallenge, protocol: createProtocolOffer(undefined, Boolean(owner) && request.url !== '/ws'),
+      ...(owner?.expectBrowserSession(request,authChallenge) ? {browserSession:1}:{}),
     });
   });
 

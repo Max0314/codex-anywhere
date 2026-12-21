@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { OwnerShell } from './owner-shell';
 import { takePairingInput } from './pairing-input';
+import { installNoticeTarget } from './notice-target';
 import './styles.scss';
 import './owner-theme.css';
 import './mobile-workspace.css';
@@ -14,7 +15,7 @@ let pairingStorage: Storage | undefined;
 try { pairingStorage = sessionStorage; } catch { /* blocked store */ }
 const owner = Boolean(window.__CODEX_ANYWHERE_CONFIG__?.owner);
 const initialPairingInput = owner ? null : takePairingInput(location, history, pairingStorage);
-if (owner && location.hash) history.replaceState(null, '', location.pathname + location.search);
+if (owner) installNoticeTarget();
 if (owner) { const script = document.createElement('script'); script.src = '/_fribench/client.js'; script.defer = true; document.head.appendChild(script); }
 
 createRoot(document.getElementById('root')!).render(

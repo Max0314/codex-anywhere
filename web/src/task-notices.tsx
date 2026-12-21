@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BridgeRequest } from './bridge-request-manager';
+import { noticeToken } from './notice-target';
 import './task-notices.css';
 
 type Settings = {
@@ -39,7 +40,7 @@ export function useNoticeTarget(
     if (!account || !ready) return;
     let disposed = false;
     function open() {
-      const token = /^#notice=([\w-]{32})$/.exec(location.hash)?.[1];
+      const token = noticeToken(location.hash);
       if (!token) return;
       void call(account!, { action: 'open', token })
         .then((data) => {
@@ -50,21 +51,11 @@ export function useNoticeTarget(
         })
         .catch(() => {});
     }
-    const message = (e: MessageEvent) => {
-      if (
-        e.source === navigator.serviceWorker.controller &&
-        e.data?.type === 'anywhere.notice' &&
-        /^[\w-]{32}$/.test(e.data.token)
-      )
-        location.hash = 'notice=' + e.data.token;
-    };
     open();
     window.addEventListener('hashchange', open);
-    navigator.serviceWorker?.addEventListener('message', message);
     return () => {
       disposed = true;
       window.removeEventListener('hashchange', open);
-      navigator.serviceWorker?.removeEventListener('message', message);
     };
   }, [account, ready, choose]);
   useEffect(() => {
@@ -77,7 +68,11 @@ export function useNoticeTarget(
 const supported = () =>
   typeof Notification !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window;
 async function subscribe(key: string) {
-  if (!supported() || (await Notification.requestPermission()) !== 'granted') throw Error('permission');
+  if (
+    !supported() ||
+    (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted')
+  )
+    throw Error('permission');
   await navigator.serviceWorker.register('/media-worker.js', { scope: '/', updateViaCache: 'none' });
   const manager = (await navigator.serviceWorker.ready).pushManager;
   return (
@@ -133,7 +128,7 @@ export function TaskBell({
     try {
       const s = settings;
       const enabled = s.global || s.once || s.count > Number(initial.current?.once);
-      const push = enabled && s.push && s.key ? await subscribe(s.key) : undefined;
+      const push = enabled && (s.push || (!s.canMail && !s.email)) && s.key ? await subscribe(s.key) : undefined;
       if (enabled && !push && !s.email) throw Error('channel');
       const arm = s.once && !initial.current?.once;
       const turn = arm ? (await request<{ turn: string }>('notification.current', { thread })).turn : undefined;
@@ -174,18 +169,39 @@ export function TaskBell({
       setBusy(false);
     }
   }
-  const toggle = (field: 'once' | 'global' | 'titles' | 'push' | 'email', label: string, disabled = false) => (
+  const toggle = (
+    field: 'once' | 'global' | 'titles' | 'push' | 'email',
+    label: string,
+    disabled = false,
+    hint?: string,
+  ) => (
     <label>
-      <span>{label}</span>
+      <span>
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
       <input
         type="checkbox"
         checked={!!settings?.[field]}
         disabled={busy || disabled}
-        onChange={(e) => set({ ...settings!, [field]: e.target.checked })}
+        onChange={(e) => {
+          show('');
+          set({ ...settings!, [field]: e.target.checked });
+        }}
       />
     </label>
   );
   const enabled = settings && (settings.global || settings.once || settings.count > Number(initial.current?.once));
+  const pushAvailable = supported() && !!settings?.key;
+  const singleChannel = settings && !settings.canMail && !settings.email;
+  const unavailable = enabled && singleChannel && (!pushAvailable || Notification.permission === 'denied');
+  const onceHint = !settings?.ready
+    ? '请连接已更新的电脑'
+    : settings.global && !settings.once
+      ? '已包含在所有任务提醒中'
+      : !settings.once && (!thread || !active)
+        ? '任务运行时可开启'
+        : '结束后自动关闭，最长 24 小时';
   return (
     <>
       <button
@@ -194,6 +210,8 @@ export function TaskBell({
         onClick={() => setOpen(true)}
         title="任务提醒"
         aria-label="任务提醒"
+        aria-haspopup="dialog"
+        aria-expanded={open}
       >
         <svg
           width="18"
@@ -234,25 +252,33 @@ export function TaskBell({
                   {toggle(
                     'once',
                     '本次任务结束时提醒我',
-                    !settings.once && (!thread || !active || !settings.ready),
+                    !settings.once && (!thread || !active || !settings.ready || settings.global),
+                    onceHint,
                   )}
-                  {toggle('global', '所有电脑的 Codex 任务', !settings.global && !settings.ready)}
-                  <p>
-                    {!settings.ready
-                      ? '这台电脑需要新版连接器在线。'
-                      : '仅本次提醒跟随当前任务，结束后自动关闭，最长保留 24 小时。'}
-                  </p>
+                  {toggle(
+                    'global',
+                    '所有任务结束时提醒我',
+                    !settings.global && !settings.ready,
+                    '覆盖账号下各电脑的 Codex 任务',
+                  )}
                   {enabled && (
                     <>
                       <hr />
-                      {toggle('push', '此设备的系统通知', !supported() || !settings.key)}
+                      {!singleChannel && toggle('push', '此设备的系统通知', !pushAvailable)}
+                      {!settings.key && <p>系统通知暂不可用，请稍后重试。</p>}
                       {!supported() && <p>iPhone 请从主屏幕打开此应用，再允许通知。</p>}
                       {supported() && Notification.permission === 'denied' && (
                         <p>系统通知已被关闭，请在系统设置中允许通知。</p>
                       )}
-                      {settings.canMail && toggle('email', 'Fribench 绑定邮箱')}
-                      {toggle('titles', '显示会话标题')}
-                      <p>默认仅显示电脑名和任务状态。标题可能包含私密信息。</p>
+                      {(settings.canMail || settings.email) &&
+                        toggle('email', 'Fribench 绑定邮箱', !settings.canMail && !settings.email)}
+                      {toggle(
+                        'titles',
+                        '显示会话标题',
+                        false,
+                        settings.titles ? '锁屏通知可能显示私密信息' : '默认仅显示电脑名和任务状态',
+                      )}
+                      {singleChannel && !unavailable && <p className="notice-delivery">通过此设备的系统通知送达</p>}
                     </>
                   )}
                 </>
@@ -260,7 +286,11 @@ export function TaskBell({
                 !message && <p>读取中…</p>
               )}
               {message && <p role="alert">{message}</p>}
-              <button className="notice-save" disabled={busy || !settings} onClick={() => void save()}>
+              <button
+                className="notice-save"
+                disabled={busy || !settings || !!unavailable}
+                onClick={() => void save()}
+              >
                 {busy ? '正在保存…' : '保存'}
               </button>
             </section>

@@ -1,3 +1,12 @@
+.conversation-title .task-bell {
+  position: relative;
+  color: var(--ui-secondary);
+}
+.conversation-title .task-bell::after {
+  content: '';
+  position: absolute;
+  inset: -11px -3px;
+}
 dialog.task-notices {
   margin: auto;
   padding: 0;
@@ -14,7 +23,7 @@ dialog.task-notices {
   background: #0005;
 }
 .task-notices section {
-  padding: 20px;
+  padding: 16px 21px 20px;
 }
 .task-notices header,
 .task-notices label {
@@ -24,6 +33,42 @@ dialog.task-notices {
   gap: 12px;
   min-height: 46px;
   font-size: 15px;
+}
+.task-notices label {
+  padding: 9px 0;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.task-notices label small {
+  display: block;
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--ui-muted);
+  font-weight: 400;
+}
+.task-notices :is(label:has(:disabled), label:has(:disabled) input) {
+  cursor: default;
+}
+.task-notices label:has(:disabled) > span {
+  color: var(--ui-muted);
+}
+.task-notices label:has(:focus-visible) input {
+  outline: 2px solid var(--ui-link);
+  outline-offset: 3px;
+}
+.task-notices .notice-delivery {
+  font-size: 12px;
+  text-align: center;
+  margin: 10px 0 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .task-notices input::before {
+    transition: transform 0.14s ease-out;
+  }
+  .task-notices input {
+    transition: background-color 0.14s ease-out;
+  }
 }
 .task-notices strong {
   font-size: 18px;

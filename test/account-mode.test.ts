@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { createBridgeServer } from '../src/server/server.js';
+import { unpack, wire } from '../src/shared/bulk-link.js';
 import { migrateAccounts } from '../src/server/migrate-accounts.js';
 import { createDeviceAuthProof, createDeviceIdentity } from '../src/shared/device-auth.js';
 import { DEVICE_KEY_AUTH_CONTEXT } from '../src/shared/pairing-auth.js';
@@ -68,14 +69,17 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     assert.equal(a.migrateLegacyBrowser, true);
     assert.equal(b.migrateLegacyBrowser, false);
 
-    async function connect(role: 'client' | 'connector', identity: typeof pcA, token = '', key = '', route = '') {
+    async function connect(role: 'client' | 'connector', identity: typeof pcA, token = '', key = '', route = '', omitCookie = false) {
       const socket = new WebSocket(base.replace(/^http/, 'ws') + (role === 'client' ? '/ws/browser' : '/ws/connector'), {
-        origin, headers: { ...headers(token), host: new URL(origin).host },
+        origin, headers: { ...(omitCookie?{}:headers(token)), host: new URL(origin).host },
       });
       sockets.push(socket);
       const events: Record<string, any>[] = [];
       let wake: (() => void) | undefined;
-      socket.on('message', raw => { events.push(JSON.parse(raw.toString())); wake?.(); });
+      socket.on('message', (raw,binary) => {
+        events.push(binary && Buffer.isBuffer(raw)?{type:'binary',...unpack(raw)}:JSON.parse(raw.toString()));
+        wake?.();
+      });
       async function take(type: string) {
         while (!events.some(event => event.type === type)) {
           await new Promise<void>((resolve, reject) => {
@@ -87,10 +91,24 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
       }
       const challenge = await take('auth.challenge');
       const send = (frame: object) => socket.send(JSON.stringify(frame));
-      send({ type: 'auth.device', role, ...(route && { deviceId: route }), protocol: createProtocolOffer(undefined, true),
-        ...(role === 'client' && { clientAccountVersion: 1, accountKey: key }),
-        device: createDeviceAuthProof(identity, { role, challenge: challenge.challenge, routeDeviceId: route, authProof: DEVICE_KEY_AUTH_CONTEXT }) });
-      return { admitted: await take('auth.ok'), events, send, take, close: () => socket.close() };
+      const device=createDeviceAuthProof(identity, {role,challenge:challenge.challenge,routeDeviceId:route,authProof:DEVICE_KEY_AUTH_CONTEXT});
+      assert.equal(challenge.browserSession,omitCookie?1:undefined);
+      if(omitCookie){
+        const post=(accountKey:string,csrf:string,proof=device,cookie=token)=>fetch(base+'/api/devices/browser-session',{
+          method:'POST',headers:{...headers(cookie),origin,'content-type':'application/json','x-codex-account':accountKey},
+          body:JSON.stringify({challenge:challenge.challenge,device:proof,csrf})});
+        assert.equal((await post(key,a.csrf,device,'expired')).status,401);
+        assert.equal((await post(b.accountKey,a.csrf)).status,409);
+        assert.equal((await post(key,'wrong')).status,403);
+        assert.equal((await post(key,a.csrf,{...device,signature:'invalid'})).status,403);
+        const other=createDeviceAuthProof(browserB,{role,challenge:challenge.challenge,routeDeviceId:'',authProof:DEVICE_KEY_AUTH_CONTEXT});
+        assert.equal((await post(key,a.csrf,other)).status,403);
+        assert.equal((await post(key,a.csrf)).status,200);
+        assert.equal((await post(key,a.csrf)).status,409);
+      }
+      send({ type:'auth.device',role,...(route&&{deviceId:route}),protocol:createProtocolOffer(undefined,true),
+        ...(role==='client'&&{clientAccountVersion:1,accountKey:key}),device });
+      return { admitted: await take('auth.ok'), events, send, take, socket,close: () => socket.close() };
     }
 
     const leftPc = await connect('connector', pcA, '', '', 'shared-name');
@@ -110,6 +128,24 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
       method: 'POST', headers: { ...leftHeaders, origin, 'content-type': 'application/json' }, body: JSON.stringify({ csrf: a.csrf }),
     })).status, 404);
 
+    leftPc.send({type:'relay.notify.hello'});
+    assert.equal((await leftPc.take('relay.notify.config')).config.since,0);
+    const preferences=async (key:string)=>fetch(base+'/api/devices/notices',{method:'POST',
+      headers:{...leftHeaders,origin,'content-type':'application/json','x-codex-account':key},
+      body:JSON.stringify({action:'get',route:'shared-name',csrf:a.csrf})});
+    assert.equal((await preferences(b.accountKey)).status,409);
+    const settings=await (await preferences(a.accountKey)).json() as {ready:boolean;global:boolean};
+    assert.equal(settings.ready,true);assert.equal(settings.global,false);
+    const chunk=Buffer.alloc(384*1024+38,99);
+    left.socket.send(wire('shared-name',chunk));
+    const upload=await leftPc.take('binary');
+    assert.equal(upload.route,left.admitted.clientId);
+    assert.equal(Buffer.compare(upload.body,chunk),0);
+    rightPc.socket.send(wire(left.admitted.clientId,Buffer.alloc(50,11)));
+    leftPc.socket.send(wire(left.admitted.clientId,chunk));
+    const download=await left.take('binary');
+    assert.equal(download.route,'shared-name');
+    assert.equal(Buffer.compare(download.body,chunk),0);
     const updateURL=base+'/api/devices/updates';
     const rightHeaders={...headers('two'),'x-codex-account':b.accountKey};
     const postUpdate=(action:string,id:string,csrf=b.csrf)=>fetch(updateURL,{method:'POST',
@@ -145,7 +181,11 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     // Frames already sent to the other PC precede its reply to this ping.
     rightPc.send({ type: 'ping' });
     await rightPc.take('pong');
-    assert.ok(!rightPc.events.some(event => event.type === 'client.disconnected'));
+    assert.ok(!rightPc.events.some(event => event.type === 'client.disconnected' || event.type==='binary'));
+    assert.ok(!left.events.some(event => event.type==='binary'));
+    const mobile=await connect('client',browserA,'one',a.accountKey,'',true);
+    assert.deepEqual(mobile.admitted.environments.map((pc:{label:string})=>pc.label),['Private A']);
+    mobile.close();
   } finally {
     for (const socket of sockets) socket.terminate();
     await relay.close();
