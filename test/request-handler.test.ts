@@ -951,6 +951,27 @@ test('Desktop-owned approval is reported as informational instead of an actionab
   });
 });
 
+test('Desktop upload hints have no decision id and cannot fall through to the bridge writer', async () => {
+  const calls: unknown[] = [];
+  const handle = createRequestHandler(createDependencies({
+    desktop: { controls: {
+      read: async threadId => ({ threadId, status: 'active', waitingOnApproval: true, approvals: [],
+        approvalHint: { kind: 'upload', summary: 'https://files.example.org' } }),
+      respond: async () => calls.push('desktop'),
+    } },
+    codex: { respondApproval: async () => calls.push('connector') },
+  }));
+  const threadId = 'selected';
+  const result = await handle(request('approval.pending', {threadId}));
+  assert.deepEqual(result.data.externalApproval, { threadId, approvalId: '', kind: 'upload',
+    summary: 'https://files.example.org', source: 'desktop', actionable: false });
+  for (const payload of [{ threadId, approvalId: '', approved: true }, { threadId, approvalId: 'desktop:x' },
+    { threadId, approvalId: 'x', approved: 'false' }, { approvalId: 'x', approved: true }]) {
+    assert.equal((await handle(request('approval.respond', payload))).ok, false);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('unavailable Desktop status is distinct from a resolved approval', async () => {
   const unavailable = createRequestHandler(createDependencies({
     desktop: { readThreadState: async () => { throw new Error('desktop_timeout'); } },

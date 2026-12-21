@@ -3,6 +3,45 @@ import test from 'node:test';
 import { createApprovalPoller, resolvedDesktopExecution } from '../web/src/approval-poller.js';
 import type { PendingApprovals } from '../web/src/app-types.js';
 
+test('pending Desktop notices stay on a short check even after a push', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const waiting = { approvals: [], desktopState: { status: 'active', waitingOnApproval: true } };
+  let reads = 0;
+  const poller = createApprovalPoller({ read: async () => { reads++; return waiting; },
+    apply() {}, onError: () => assert.fail() });
+  try {
+    poller.push(waiting);
+    t.mock.timers.tick(2000);
+    await Promise.resolve();
+    assert.equal(reads, 1);
+    await poller.refresh();
+    t.mock.timers.tick(2000);
+    await Promise.resolve();
+    assert.equal(reads, 2);
+  } finally { poller.stop(); }
+});
+
+test('a decision invalidates the previous read and coalesces follow-up checks', async () => {
+  let reads = 0;
+  let finish!: (value: PendingApprovals) => void;
+  const applied: PendingApprovals[] = [];
+  const poller = createApprovalPoller({
+    read: async () => ++reads === 1 ? new Promise(resolve => { finish = resolve; }) : { approvals: [] },
+    apply: result => applied.push(result), onError: () => assert.fail(),
+  });
+  try {
+    const old = poller.refresh();
+    await Promise.resolve();
+    poller.afterDecision();
+    poller.afterDecision();
+    finish({ approvals: [{ approvalId: 'old', threadId: 'fixture' }] });
+    await old;
+    await poller.refresh();
+    assert.equal(reads, 2);
+    assert.deepEqual(applied, [{approvals: []}]);
+  } finally { poller.stop(); }
+});
+
 test('approval polling retries a failed read and manual refresh shares an in-flight request', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let reads = 0;

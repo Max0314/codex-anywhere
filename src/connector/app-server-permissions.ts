@@ -15,9 +15,24 @@ export type PendingApproval = {
   summary: string;
 };
 
-// Only the host's empty MCP approval form can use our approve/deny UI. Never
+function mcpChoices(params: JsonObject) {
+  const questions = params.questions;
+  if (!Array.isArray(questions) || questions.length !== 1) return;
+  const q = questions[0];
+  if (q?.isSecret || typeof q?.id !== 'string' || !q.id.startsWith('mcp_tool_call_approval')
+    || !Array.isArray(q.options)) return;
+  const labels = q.options.map((o: JsonObject) => o?.label);
+  if (new Set(labels).size !== labels.length) return;
+  const allowed = labels.filter((label: unknown) => label === 'Allow' || label === 'Accept');
+  const denied = labels.includes('Decline') ? 'Decline' : labels.includes('Cancel') ? 'Cancel' : null;
+  if (allowed.length === 1 && denied) return { id: q.id, allowed: allowed[0], denied };
+}
+
+// Only host-marked tool decisions can use the approve/deny UI. Never
 // reinterpret arbitrary elicitation forms (credentials, URLs, custom inputs).
 export function isMcpToolApproval(method: string, params: JsonObject) {
+  const prompt = method === 'item/tool/requestUserInput' ? params.questions?.[0]?.question : params.message;
+  if (typeof prompt === 'string' && /^\s*Allow upload to\s/i.test(prompt) && !uploadOrigin(method, params)) return false;
   if (method === 'mcpServer/elicitation/request') {
     const schema = params.requestedSchema;
     return params.mode === 'form' && params._meta?.codex_approval_kind === 'mcp_tool_call'
@@ -26,14 +41,23 @@ export function isMcpToolApproval(method: string, params: JsonObject) {
       && (!schema.required || (Array.isArray(schema.required) && schema.required.length === 0));
   }
   if (method === 'item/tool/requestUserInput') {
-    const questions = params.questions;
-    return Array.isArray(questions) && questions.length === 1
-      && typeof questions[0]?.id === 'string' && questions[0].id.startsWith('mcp_tool_call_approval')
-      && Array.isArray(questions[0].options)
-      && questions[0].options.some((option: JsonObject) => option?.label === 'Allow')
-      && questions[0].options.some((option: JsonObject) => option?.label === 'Cancel');
+    return Boolean(mcpChoices(params));
   }
   return false;
+}
+
+// Presentation only. Neither a URL nor prompt text ever grants authority.
+export function uploadOrigin(method: string, params: JsonObject) {
+  if (method !== 'mcpServer/elicitation/request' && method !== 'item/tool/requestUserInput') return;
+  if (method === 'item/tool/requestUserInput' && (params.questions?.length !== 1 || params.questions[0]?.isSecret)) return;
+  const text = method === 'item/tool/requestUserInput' ? params.questions?.[0]?.question : params.message;
+  if (typeof text !== 'string' || text.length > 4096 || /[\u0000-\u001f\\]/.test(text)) return;
+  const match = /^Allow upload to (https?:\/\/[^\s]+)\?$/i.exec(text);
+  if (!match) return;
+  try {
+    const url = new URL(match[1]);
+    if (!url.username && !url.password && url.hostname.length <= 253) return url.origin;
+  } catch { /* An unrecognized prompt has no destination hint. */ }
 }
 
 export function approvalKind(method: string) {
@@ -47,6 +71,8 @@ export function approvalKind(method: string) {
 
 export function approvalSummary(method: string, params: JsonObject, limit = 4_000) {
   if (isMcpToolApproval(method, params)) {
+    const origin = uploadOrigin(method, params);
+    if (origin) return `Allow upload to ${origin}?`;
     return `${params.serverName || 'MCP'} · ${params.message || params.questions?.[0]?.question || 'Tool approval'}\n${JSON.stringify(params._meta?.tool_params || {})}`.slice(0, limit);
   }
   const value = params.command || params.reason || params.grantRoot || params.permissions
@@ -79,7 +105,8 @@ export function approvalResult(
 ) {
   if (isMcpToolApproval(method, params)) {
     if (method === 'mcpServer/elicitation/request') return { action: approved ? 'accept' : 'decline', content: approved ? {} : null, _meta: null };
-    return { answers: { [params.questions[0].id]: { answers: [approved ? 'Allow' : 'Cancel'] } } };
+    const choice = mcpChoices(params)!;
+    return { answers: { [choice.id]: { answers: [approved ? choice.allowed : choice.denied] } } };
   }
   if (method==='item/tool/requestUserInput') return {answers:{}};
   if (/permissions\/requestApproval/i.test(method)) {

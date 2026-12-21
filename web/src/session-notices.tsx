@@ -12,34 +12,48 @@ export function SessionNoticeIcon({ kind }: { kind: 'computer' | 'archive' | 'ch
   </svg>;
 }
 
-export function ApprovalNotice({ approval, online, refreshing, error, onRefresh, onArchive, onAnswer }: {
+function approvalLabel(kind?: string) {
+  switch (kind) {
+    case 'upload': return t('上传文件', 'File upload');
+    case 'command': case 'item/commandExecution/requestApproval': return t('执行命令', 'Run command');
+    case 'file-change': case 'item/fileChange/requestApproval': return t('修改文件', 'Change files');
+    case 'permission': case 'item/permissions/requestApproval': return t('申请权限', 'Request permissions');
+    case 'mcp-tool': return t('调用工具', 'Use tool');
+    default: return '';
+  }
+}
+
+export function ApprovalNotice({ approval, online, refreshing, submitting, error, onRefresh, onOpen, onArchive, onAnswer }: {
   approval: Approval; online: boolean; refreshing: boolean; error: string;
-  onOpen: () => void; onRefresh: () => void; onArchive?: () => void; onAnswer: (approved: boolean) => void;
+  submitting?: boolean; onOpen?: () => void; onRefresh: () => void; onArchive?: () => void; onAnswer: (approved: boolean) => void;
 }) {
-  const desktop = approval.actionable === false;
+  const desktop = approval.actionable === false || !approval.approvalId;
+  const label = approvalLabel(approval.kind);
+  const origin = approval.kind === 'upload' && approval.summary?.match(/^(?:Allow upload to )?(https?:\/\/[a-z0-9.\[\]:-]+)\??$/i)?.[1];
   return <section className={`session-notice approval-card${desktop ? ' desktop-approval' : ''}`} aria-live="polite">
     <div className="session-notice-head">
       <span className="session-notice-icon"><SessionNoticeIcon kind={desktop ? 'computer' : 'shield'} /></span>
       <div className="session-notice-copy">
-        <strong>{desktop ? t('需要在电脑上批准', 'Approval on your computer') : t('需要你的批准', 'Your approval is required')}</strong>
-        {desktop ? <p>{t('请在 Codex 电脑端处理此审批。', 'Review this request in Codex Desktop.')}</p>
-          : <span className="session-notice-kind">{approval.kind}</span>}
+        <strong>{label && label + ' · '}{desktop ? t('需在电脑端确认', 'Review on computer') : t('需要你的批准', 'Your approval is required')}</strong>
+        {origin && <p className="approval-destination">{t('目标网站', 'Destination')} <bdi dir="ltr">{origin}</bdi></p>}
+        {desktop && <p>{t('处理后自动更新。已配对的 ChatGPT 手机端也可查看同一会话。', 'Updates automatically. You can also check this task in a paired ChatGPT mobile app.')}</p>}
       </div>
       {desktop && <button className="session-notice-icon-button" type="button" disabled={!online || refreshing}
         aria-label={t('刷新状态', 'Refresh status')} title={t('刷新状态', 'Refresh status')} aria-busy={refreshing} onClick={onRefresh}>
         <SessionNoticeIcon kind="refresh" />
       </button>}
     </div>
-    {!desktop && <pre className="session-notice-summary" tabIndex={0} aria-label={t('待批准操作', 'Pending action')}>{approval.summary}</pre>}
+    {!desktop && !origin && <pre className="session-notice-summary" tabIndex={0} aria-label={t('待批准操作', 'Pending action')}>{approval.summary}</pre>}
     <div className="session-notice-actions">
       {desktop ? <>
         {onArchive && <button type="button" disabled={!online} onClick={onArchive}
           aria-label={t('停止等待并归档', 'Stop waiting and archive')} title={t('停止等待并归档', 'Stop waiting and archive')}>
           {t('结束等待…', 'End wait…')}
         </button>}
+        {onOpen && <button type="button" disabled={!online} onClick={onOpen}>{t('在电脑上打开会话', 'Open on computer')}</button>}
       </> : <>
-        <button type="button" disabled={!online} onClick={() => onAnswer(false)}>{t('拒绝', 'Reject')}</button>
-        <button className="notice-primary" type="button" disabled={!online} onClick={() => onAnswer(true)}>{t('批准一次', 'Approve once')}</button>
+        <button type="button" disabled={!online || submitting} onClick={() => onAnswer(false)}>{t('拒绝', 'Reject')}</button>
+        <button className="notice-primary" type="button" disabled={!online || submitting} onClick={() => onAnswer(true)}>{submitting ? t('提交中…', 'Submitting…') : t('仅批准一次', 'Approve once')}</button>
       </>}
     </div>
     {error && <p className="session-notice-error" role="status">{error}</p>}

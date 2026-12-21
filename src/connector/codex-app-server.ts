@@ -40,6 +40,7 @@ import {
 import {
   approvalDecisionSummary,
   approvalKind,
+  uploadOrigin,
   isMcpToolApproval,
   approvalResult,
   approvalSummary,
@@ -1308,7 +1309,11 @@ export class CodexAppServer extends EventEmitter {
     if (pending?.questions) throw Error('question_reply_required');
     if (!pending) throw new Error('approval_not_found');
     const expectedThreadId = String(threadId || '').trim();
-    if (expectedThreadId && pending.threadId !== expectedThreadId) throw new Error('approval_thread_mismatch');
+    if (pending.threadId !== expectedThreadId) throw new Error('approval_thread_mismatch');
+    const active = this.getActiveTurn(pending.threadId);
+    if (!active || active.state !== 'running' || (pending.params.turnId && pending.params.turnId !== active.turnId)) {
+      throw new Error('approval_not_found');
+    }
     this.writeRpc({
       jsonrpc: '2.0',
       id: pending.id,
@@ -1322,7 +1327,7 @@ export class CodexAppServer extends EventEmitter {
       kind: pending.kind,
       summary: approvalDecisionSummary(pending),
       approved: approved === true,
-    }, this.getActiveTurn(pending.threadId));
+    }, active);
     return { approvalId: String(approvalId), approved: approved === true };
   }
 
@@ -1438,6 +1443,9 @@ export class CodexAppServer extends EventEmitter {
   handleServerRequest(message: JsonObject) {
     const method = message.method || '';
     const params = message.params || {};
+    // A live JSON-RPC id has exactly one response. Re-delivery must not
+    // mint another phone decision for the same outstanding call.
+    for (const pending of this.approvals.values()) if (pending.id === message.id) return;
     const mcpApproval = isMcpToolApproval(method, params);
     if (method === 'item/tool/requestUserInput' && !mcpApproval) {
       if (this.bufferStartingMessage(message)) return;
@@ -1472,13 +1480,15 @@ export class CodexAppServer extends EventEmitter {
     }
     if (this.bufferStartingMessage(message)) return;
     const active = this.notificationTurn(params);
-    if (!active || (mcpApproval && !params.threadId)) {
+    if (!active || active.state !== 'running' || (mcpApproval && params.threadId !== active.threadId)) {
       this.writeRpc({ jsonrpc: '2.0', id: message.id, result: approvalResult(method, false, params) });
       return;
     }
-    const approvalId = String(message.id);
+    // RPC IDs may be reused after a restart. Never let a stale phone answer
+    // match a different request, even in the same conversation.
+    const approvalId = 'approval:' + randomUUID();
     const threadId = active.threadId;
-    const kind = approvalKind(method);
+    const kind = mcpApproval && uploadOrigin(method, params) ? 'upload' : approvalKind(method);
     const summary = approvalSummary(method, params, SUMMARY_LIMIT);
     this.approvals.set(approvalId, {
       id: message.id, method, params, threadId, kind, summary,
@@ -1496,9 +1506,12 @@ export class CodexAppServer extends EventEmitter {
     const active = this.notificationTurn(params);
     if (method==='serverRequest/resolved' && active) {
       for (const [key,pending] of this.approvals) {
-        if (pending.questions && pending.threadId===active.threadId && pending.id===params.requestId) {
+        if (pending.threadId===active.threadId && params.threadId===active.threadId && pending.id===params.requestId) {
           this.approvals.delete(key);
-          this.emitTurn('approval.resolved',{approvalId:key,kind:'user-input'},active);
+          // The native notification also covers cancellation. It does not
+          // tell us which decision, if any, was made.
+          this.emitTurn(pending.questions ? 'approval.resolved' : 'approval.cleared',
+            { approvalId: key, kind: pending.kind }, active);
         }
       }
       return;

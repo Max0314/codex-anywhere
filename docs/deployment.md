@@ -259,6 +259,13 @@ Run details can open the selected chat in Desktop if the navigation tool is avai
 An edited Connector-owned turn can replace the rollout file. History follows the file returned
 by Codex so a refresh displays the replacement message and its reply.
 
+While a request is pending, the visible conversation checks again every two seconds. When Desktop
+only reports a wait, the phone offers to open the selected conversation on the computer if supported.
+If a single matching request contains a recognizable upload destination, the card shows the site
+without its path or query. A status flag or a chat message cannot authorize an upload.
+Connector-owned MCP requests with explicit one-time choices or a supported empty approval form
+can be approved once or declined. Resolution or cancellation clears the matching request.
+
 The Windows Desktop build 26.1117.4957.0 starts its own app-server over stdio. Its local app tools
 expose model and effort on message delivery, with no equivalent operations for changing permissions
 or Fast, stopping a turn, answering an execution approval, or editing history. A second app-server

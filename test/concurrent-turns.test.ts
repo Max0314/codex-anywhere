@@ -133,22 +133,23 @@ test('approvals and reconnect ownership stay scoped while both tasks await decis
   const { codex, events, writes, start, notification, approve } = fixture();
   await Promise.all([start('a'), start('b')]);
   approve('a', 101); approve('b', 102);
-  assert.equal(codex.listApprovals('a', 'reconnected-a').approvals[0].approvalId, '101');
-  assert.equal(codex.listApprovals('b').approvals[0].approvalId, '102');
+  const a = codex.listApprovals('a', 'reconnected-a').approvals[0].approvalId;
+  const b = codex.listApprovals('b').approvals[0].approvalId;
+  assert.notEqual(a, b);
   assert.equal(codex.getActiveTurn('b')?.clientId, 'client-b');
-  await assert.rejects(codex.respondApproval('102', true, 'a'), /approval_thread_mismatch/);
+  await assert.rejects(codex.respondApproval(b, true, 'a'), /approval_thread_mismatch/);
   assert.equal(writes.length, 0);
-  await codex.respondApproval('101', true, 'a');
+  await codex.respondApproval(a, true, 'a');
   assert.equal(writes.at(-1).id, 101);
   assert.equal(events.at(-1).clientId, 'reconnected-a');
   assert.equal(events.at(-1).payload.threadId, 'a');
   approve('a', 103);
   notification('a', 'turn/completed', { status: 'failed', error: { message: 'A failed' } });
-  assert.equal(codex.approvals.has('103'), false);
-  assert.equal(codex.approvals.has('102'), true);
+  assert.equal(codex.listApprovals('a').approvals.length, 0);
+  assert.equal(codex.approvals.has(b), true);
   assert.equal(codex.getActiveTurn('b')?.state, 'running');
   codex.handleServerRequest({ id: 104, method: 'item/commandExecution/requestApproval', params: { threadId: 'b', turnId: 'stale-b', command: 'echo stale' } });
-  assert.equal(codex.approvals.has('104'), false);
+  assert.deepEqual([...codex.approvals.keys()], [b]);
   assert.equal(writes.at(-1).result.decision, 'decline');
 });
 
@@ -240,7 +241,7 @@ test('start response selects buffered events and approvals by turn ID, discardin
   assert.deepEqual(events.filter(event => event.payload.threadId === 'a').map(event => event.event),
     ['turn.started', 'turn.delta', 'approval.requested']);
   assert.equal(events.find(event => event.event === 'turn.delta').payload.delta, 'current-a');
-  assert.deepEqual([...codex.approvals.keys()], ['current-a']);
+  assert.deepEqual([...codex.approvals.values()].map(item => item.id), ['current-a']);
   assert.deepEqual(writes.map(message => [message.id, message.result.decision]), [['old-a', 'decline']]);
 });
 

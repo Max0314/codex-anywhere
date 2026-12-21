@@ -2348,11 +2348,12 @@ test('app-server approval requests survive reconnect and use protocol decisions'
   assert.equal(pending.approvals.length, 1);
   assert.equal(codex.getActiveTurn().clientId, 'new-client');
   const resolvedPromise = once(codex, 'turn-event');
-  await codex.respondApproval('41', true, 'thread-1');
+  assert.equal(pending.approvals[0].approvalId, event.payload.approvalId);
+  await codex.respondApproval(event.payload.approvalId, true, 'thread-1');
   const [resolved] = await resolvedPromise;
   assert.equal(resolved.event, 'approval.resolved');
   assert.deepEqual(resolved.payload, {
-    approvalId: '41', kind: 'command', summary: 'command · npm test', approved: true,
+    approvalId: event.payload.approvalId, kind: 'command', summary: 'command · npm test', approved: true,
     threadId: 'thread-1', turnId: undefined,
   });
   assert.deepEqual(writes.at(-1).result, { decision: 'accept' });

@@ -90,7 +90,7 @@ import { EnginePicker, useEngineChoices } from './engine-choices';
 import { SessionRenameDialog } from './session-rename-dialog';
 import { SessionArchiveDialog } from './session-archive-dialog';
 import { ApprovalNotice, ArchivedSessionNotice } from './session-notices';
-import { createApprovalPoller, resolvedDesktopExecution } from './approval-poller';
+import { createApprovalPoller, desktopNotice, resolvedDesktopExecution } from './approval-poller';
 import { SessionDeleteDialog } from './session-delete-dialog';
 import {
   epochMillis,
@@ -312,6 +312,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const approvalPollRef = useRef<ReturnType<typeof createApprovalPoller> | null>(null);
   const [approvalStatusError, setApprovalStatusError] = useState('');
   const [refreshingApproval, setRefreshingApproval] = useState(false);
+  const [answeringApproval, setAnsweringApproval] = useState('');
+  const approvalSubmission = useRef('');
   const [followState, setFollowState] = useState<FollowState>('idle');
   const {
     execution: {
@@ -947,10 +949,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         executionVersionRef.current++;
         const state = payload as NativeDesktopState;
         setNativeState({ environmentId: environmentIdRef.current, value: state });
-        approvalPollRef.current?.push({ approvals: state.approvals || [], desktopState: { ...state, waitingOnApproval: Boolean(state.waitingOnApproval) },
-          ...(state.waitingOnApproval && !state.approvals?.length ? { externalApproval: {
-            approvalId: '', threadId: eventThreadId, kind: 'desktop', source: 'desktop', actionable: false,
-          } } : {}) });
+        if (!ownedTurnThreadIdRef.current) approvalPollRef.current?.push({ approvals: state.approvals || [],
+          desktopState: { ...state, waitingOnApproval: Boolean(state.waitingOnApproval) }, externalApproval: desktopNotice(state) });
       }
       return;
     }
@@ -1070,7 +1070,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         actionable: true,
       };
       if (!nextApproval.threadId || nextApproval.threadId === threadIdRef.current) {
-        setApproval(nextApproval);
+        setApproval(current => current && current.source !== 'desktop' && current.threadId === nextApproval.threadId
+          ? current : nextApproval);
         runningRef.current = true;
         ownedTurnThreadIdRef.current = nextApproval.threadId || threadIdRef.current || NEW_TURN_KEY;
         updateExecution((current) => ({
@@ -1082,13 +1083,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         }));
         if (viewport.following) viewport.forceBottom = true;
       }
-    } else if (message.event === 'approval.resolved') {
-      if (payload.kind==='user-input') {
-        setApproval(current=>current?.approvalId===payload.approvalId?null:current);
-        updateExecution({state:'running',activity:'working'});
-        return;
-      }
-      setApproval(null);
+    } else if (message.event === 'approval.resolved' || message.event === 'approval.cleared') {
+      setApproval(current => current?.approvalId === payload.approvalId ? null : current);
+      if (approvalRef.current?.approvalId === payload.approvalId) updateExecution({state:'running',activity:'working'});
+      approvalPollRef.current?.afterDecision();
+      if (message.event === 'approval.cleared' || payload.kind === 'user-input' || typeof payload.approved !== 'boolean') return;
       addTimelineNotice({
         kind: 'approval',
         decision: payload.approved === true ? 'approved' : 'rejected',
@@ -2382,10 +2381,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setApproval(current => current?.source === 'desktop' ? { ...current, actionable: false } : current);
       return;
     }
-    const pending = desktopState.approvals?.[0];
+    const pending = desktopState.approvals?.[0] || desktopNotice(desktopState);
     if (pending) setApproval(pending);
-    else if (desktopState.waitingOnApproval) setApproval({ approvalId: '', threadId: desktopState.threadId,
-      kind: 'desktop', source: 'desktop', actionable: false });
     else if (approvalRef.current?.source === 'desktop') setApproval(null);
     const state = desktopState.waitingOnApproval ? 'waiting' : desktopState.status === 'active' ? 'running'
       : desktopState.status === 'idle' ? 'completed' : null;
@@ -2393,23 +2390,36 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [desktopState, updateExecution]);
 
   const answerApproval = useCallback(async (approved: boolean) => {
-    if (!approval || approval.actionable === false) return;
+    if (!approval?.approvalId || approval.actionable === false || approval.threadId !== threadIdRef.current
+        || approvalRef.current?.approvalId !== approval.approvalId || approvalSubmission.current === approval.approvalId) return;
     const current = approval;
     const selectionVersion = selectedRequestRef.current;
-    setApproval(null);
+    approvalSubmission.current = current.approvalId;
+    setAnsweringApproval(current.approvalId);
+    setApprovalStatusError('');
     try {
-      await request('approval.respond', {
+      const receipt = await request<{ approvalId: string; approved: boolean; resolved?: boolean }>('approval.respond', {
         approvalId: current.approvalId,
         threadId: current.threadId,
         approved,
       });
+      if (receipt?.approvalId !== current.approvalId || receipt.approved !== approved
+        || (current.source === 'desktop' && receipt.resolved !== true)) throw new Error('desktop_approval_unconfirmed');
+      if (selectionVersion === selectedRequestRef.current) {
+        setApproval(item => item?.approvalId === current.approvalId ? null : item);
+      }
     } catch (error) {
       if (selectionVersion === selectedRequestRef.current) {
-        setApproval(current);
-        reportTimelineError(error);
+        setApprovalStatusError(friendlyError(error));
       }
+    } finally {
+      if (approvalSubmission.current === current.approvalId) {
+        approvalSubmission.current = '';
+        setAnsweringApproval('');
+      }
+      if (selectionVersion === selectedRequestRef.current) approvalPollRef.current?.afterDecision();
     }
-  }, [approval, reportTimelineError, request]);
+  }, [approval, request]);
 
   useEffect(() => {
     setApprovalStatusError('');
@@ -2431,15 +2441,17 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       apply: (result, source) => {
         if (!isCurrent() || (source === 'poll' && snapshotVersion !== executionVersionRef.current)
           || sendingRef.current.has(JSON.stringify([environmentIdRef.current, threadId]))) return;
-        if (result.desktopStatusUnavailable) {
+        if (result.desktopStatusUnavailable || result.desktopState?.status === 'unknown') {
           setNativeState(null);
+          setApproval(current => current?.source === 'desktop' ? { ...current, actionable: false } : current);
           setApprovalStatusError(t('暂时无法确认电脑端状态，正在重试。', 'Desktop status is temporarily unavailable; retrying.'));
           return;
         }
         setApprovalStatusError('');
         if (result.desktopState?.threadId) setNativeState({ environmentId: targetEnvironment, value: result.desktopState as NativeDesktopState });
         const previous = approvalRef.current;
-        const pending = result.approvals?.[0] || result.externalApproval || null;
+        const pending = result.approvals?.find(item => item.approvalId === previous?.approvalId)
+          || result.approvals?.[0] || result.externalApproval || null;
         if (pending) {
           setApproval(pending);
           const webOwned = pending.actionable !== false && pending.source !== 'desktop';
@@ -3030,14 +3042,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         </div>}
         {approval && approval.kind!=='user-input' && (
           <ApprovalNotice approval={approval} online={online} refreshing={refreshingApproval} error={approvalStatusError}
+            submitting={Boolean(answeringApproval && answeringApproval === approval.approvalId)}
             onAnswer={(approved) => void answerApproval(approved)}
             onRefresh={() => void refreshApprovalStatus()}
-            onOpen={() => {
+            onOpen={canOpenSessionOnDesktop ? () => {
               const selected = selectedRequestRef.current;
               void openPermissionSettingsOnDesktop().catch((error) => {
                 if (selected === selectedRequestRef.current) setApprovalStatusError(friendlyError(error));
               });
-            }}
+            } : undefined}
             onArchive={threadId && connectorStatus?.capabilities.sessionArchivePendingApproval
               ? () => setArchiveTarget({ id: threadId, title: activeSession?.title || threadId,
                 environment: environmentId, cancelPendingApproval: true }) : undefined} />

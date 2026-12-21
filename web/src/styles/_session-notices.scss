@@ -19,7 +19,8 @@
 .session-notice-copy { min-width: 0; flex: 1; }
 .session-notice-copy strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .session-notice-copy p { margin: 2px 0 0; color: var(--c-98a5b8, #98a5b8); font-size: 12px; line-height: 1.5; }
-.session-notice-kind { color: var(--c-98a5b8, #98a5b8); font-size: 11px; overflow-wrap: anywhere; }
+.approval-destination bdi { color: var(--c-e3e9f2, #e3e9f2); font-weight: 600; overflow-wrap: anywhere; }
+.approval-card .session-notice-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-notice .session-notice-icon-button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: transparent; color: var(--c-a1aec0, #a1aec0); }
 .session-notice-icon-button { @include interaction.hover(':not(:disabled)') { color: var(--c-ecf2fb, #ecf2fb); background: var(--c-212c3c, #212c3c); } }
 .session-notice-icon-button[aria-busy='true'] svg { animation: notice-refresh 1s linear infinite; }

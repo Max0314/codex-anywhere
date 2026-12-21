@@ -483,7 +483,8 @@ async function dispatchAction({
         const state = await desktop.controls.read(threadId);
         return { ...pending, approvals: state.approvals, desktopState: state,
           ...(state.waitingOnApproval && !state.approvals.length ? { externalApproval: {
-            approvalId: '', threadId, kind: 'desktop', source: 'desktop', actionable: false,
+            approvalId: '', threadId, kind: state.approvalHint?.kind || 'desktop', summary: state.approvalHint?.summary,
+            source: 'desktop', actionable: false,
           } } : {}) };
       }
       const state = await desktop.readThreadState({
@@ -512,9 +513,10 @@ async function dispatchAction({
     return codex.respondQuestions(payload.approvalId,payload.threadId,payload.replies);
   }
   if (action === 'approval.respond') {
+    if (typeof payload.approved !== 'boolean') throw new Error('approval_decision_required');
+    if (!String(payload.threadId || '').trim() || !String(payload.approvalId || '').trim()) throw new Error('approval_not_found');
     if (String(payload.approvalId || '').startsWith('desktop:')) {
       if (mode !== 'desktop' || !desktop?.controls) throw new Error('desktop_input_unsupported');
-      if (typeof payload.approved !== 'boolean') throw new Error('approval_decision_required');
       return desktop.controls.respond(String(payload.threadId || ''), payload.approvalId, payload.approved);
     }
     return codex.respondApproval(payload.approvalId, payload.approved === true, payload.threadId);

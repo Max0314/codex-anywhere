@@ -1,4 +1,4 @@
-import { DesktopControls } from './desktop-controls.js';
+import { DesktopControls, desktopApprovalHint } from './desktop-controls.js';
 import { DesktopUserInput } from './desktop-user-input.js';
 import { DesktopMessageModels, accepts } from './desktop-message-models.js';
 import { readdir } from 'node:fs/promises';
@@ -288,10 +288,14 @@ export class CodexDesktopClient {
     if (result?.success !== true) throw new Error('desktop_thread_read_failed');
     const payload = parseToolPayload(result);
     const status = payload?.thread?.status;
+    if (payload?.thread?.id != null && payload.thread.id !== targetThreadId) throw new Error('desktop_thread_identity_mismatch');
     const activeFlags = Array.isArray(status?.activeFlags) ? status.activeFlags.map(String) : [];
+    const waitingOnApproval = activeFlags.includes('waitingOnApproval');
+    const approvalHint = waitingOnApproval && desktopApprovalHint(payload.thread, targetThreadId);
     return {
       status: String(status?.type || status || 'unknown'),
-      waitingOnApproval: activeFlags.includes('waitingOnApproval'),
+      waitingOnApproval,
+      ...(approvalHint ? { approvalHint } : {}),
     };
   }
 

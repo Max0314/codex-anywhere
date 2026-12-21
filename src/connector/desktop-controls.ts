@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { uploadOrigin } from './app-server-permissions.js';
 import { selectServiceTier, tierSpeed } from '../shared/service-tier.js';
 import { DesktopUserInput, classifyDesktopError } from './desktop-user-input.js';
 import { measureOperation } from './operation-metrics.js';
@@ -18,6 +19,18 @@ const approvalMethods = {
 function approvalId(owner: string, request: Value) {
   return 'desktop:' + createHash('sha256').update(JSON.stringify([owner, request.id, request.method, request.params])).digest('hex');
 }
+
+// Only project the one outstanding native request. Never infer a pending
+// upload from chat text, tool output or a previous turn.
+export function desktopApprovalHint(thread: Value, threadId: string) {
+  if (!threadId || thread.id !== threadId || !Array.isArray(thread.requests) || thread.requests.length !== 1) return;
+  const request = thread.requests[0];
+  if (request?.id == null || request.params?.threadId !== threadId) return;
+  const origin = uploadOrigin(request.method, request.params);
+  if (origin) return { kind: 'upload', summary: origin };
+  if (Object.hasOwn(approvalMethods, request.method)) return { kind: String(request.method) };
+}
+
 export function desktopSummary(state: Value, owner: string) {
   const status = String(state.threadRuntimeStatus?.type || 'unknown');
   let active: Value | undefined;
@@ -39,7 +52,9 @@ export function desktopSummary(state: Value, owner: string) {
         kind: r.method, source: 'desktop', actionable: supported && summary.length <= 24_000,
         summary: summary.slice(0, 24_000) };
     });
+  const approvalHint = !approvals.length && desktopApprovalHint(state, state.id);
   return { threadId: state.id, status, turnId, canStop: Boolean(turnId) && state.threadGoal?.status !== 'active',
+    ...(approvalHint ? { approvalHint } : {}),
     waitingOnApproval: (state.requests || []).length > 0, approvals,
     ...(mode === 'plan' || mode === 'default' ? {collaborationMode:mode} : {}),
     model: state.latestCollaborationMode?.settings?.model || state.latestModel || '',
