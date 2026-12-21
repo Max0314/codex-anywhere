@@ -173,6 +173,17 @@ export class DownloadManager {
     if (session.busy) throw new Error('download_in_progress');
     session.busy = true;
     try {
+      // A fast direct connection can fill a whole rate window. Keep at most
+      // one waiter on this lease, then recheck both the capability and budget.
+      const rate = this.clientRates.get(session.clientId);
+      if (payload.waitForSlot === true && rate && rate.chunks >= this.maxChunksPerWindow) {
+        const remaining = rate.windowStartedAt + this.rateWindowMs - this.clock();
+        if (remaining > 0 && remaining <= DEFAULT_RATE_WINDOW_MS) {
+          await new Promise<void>(resolve => setTimeout(resolve, remaining + 1));
+          await this.#pruneExpired();
+          if (this.closed || this.#authorize(payload, clientId) !== session) throw Error('download_capability_invalid');
+        }
+      }
       return await this.#readSession(session, payload);
     } finally {
       session.busy = false;

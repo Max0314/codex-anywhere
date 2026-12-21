@@ -192,7 +192,7 @@ export function useFileTransfer({
           const at=offset+i*384*1024;
           if(pending.has(at)||(i && at>=opened.size))continue;
           const part=resilientRequest<DownloadFileChunk>('file.download.chunk', {
-            downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,
+            downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,waitForSlot:true,
           },width>1?crypto.randomUUID():undefined);
           void part.catch(()=>{});
           pending.set(at,part);
@@ -201,7 +201,8 @@ export function useFileTransfer({
         pending.delete(offset);
         if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
         const bytes = decodeDownloadChunk(chunk, offset, opened.size);
-        parts.push(bytes);
+        // Keep completed chunks outside the JS heap during large mobile transfers.
+        parts.push(new Blob([bytes]));
         offset = chunk.nextOffset;
         const transferPaused = !isReady();
         setFileDownload((current) => (current ? {
@@ -258,6 +259,7 @@ export function useFileTransfer({
           && selectedRequestRef.current === selectionVersion) throw error;
       }
     } finally {
+      abortController.abort();
       signal?.removeEventListener('abort', abortTransfer);
       const ownsDownload = fileDownloadAbortRef.current === abortController;
       if (opened && environmentIdRef.current === sourceEnvironmentId) {

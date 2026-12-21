@@ -94,6 +94,9 @@ dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe
 .media-viewer .media-rate {display:flex;align-items:center;gap:10px;border-radius:30px;background:var(--viewer-tint);color:var(--ui-secondary);font-size:13px;padding:0 12px 0 18px}
 .media-viewer .media-rate select {border:0;background:none;color:var(--ui-text);min-height:44px;padding:0 4px}
 .media-rate option {background:var(--ui-raised)}
+.media-viewer .media-controls {display:flex;align-items:center;justify-content:center;gap:10px;flex:none;max-width:100%;flex-wrap:wrap}
+.media-viewer .media-controls .media-buffer {border:0;color:var(--ui-text);background:var(--viewer-tint);min-height:44px;border-radius:28px;padding:0 16px;font-size:14px}
+.media-viewer .media-controls .media-buffer:active {background:var(--ui-hover)}
 .media-viewer .attachment-viewer-status {background:var(--ui-panel);color:var(--ui-text);flex:none}
 .media-loading,.media-audio-title {display:grid;justify-items:center;gap:16px;max-width:100%;font-size:14px;overflow-wrap:anywhere}
 .media-loading svg,.media-audio-title svg {width:56px;height:56px;color:var(--ui-muted)}

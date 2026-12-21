@@ -92,6 +92,24 @@ test('download rejects directories, relative paths, and files changed during tra
   await assert.rejects(() => downloads.read({ ...opened, offset: 0 }, 'client-a'), /download_file_changed/);
 });
 
+test('paced reads resume after the rate window and respect revocation while waiting', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'bridge-download-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'movie.mp4');
+  await writeFile(path, Buffer.alloc(DOWNLOAD_CHUNK_BYTES * 2 + 1, 0x41));
+  const downloads = new DownloadManager({ auditPath: null, rateWindowMs: 50,
+    maxChunksPerWindow: 1, allowAnyFileDownload: true });
+  t.after(() => downloads.closeAll());
+  const lease = await downloads.open({path,confirmed:true},'viewer');
+  const read = (offset: number) => downloads.read({...lease,offset,waitForSlot:true},'viewer');
+  const first = await read(0);
+  const second = await read(first.nextOffset);
+  assert.equal(second.nextOffset,DOWNLOAD_CHUNK_BYTES*2);
+  const pending = assert.rejects(read(second.nextOffset),/download_capability_invalid/);
+  await downloads.closeAll();
+  await pending;
+});
+
 test('download capabilities expire and chunk requests are rate limited', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'bridge-download-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

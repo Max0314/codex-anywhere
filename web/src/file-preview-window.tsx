@@ -14,7 +14,7 @@ import type { FileDownloadState } from './app-types';
 import { friendlyError } from './app-utils';
 import { formatBytes } from './image-utils';
 import { t } from './i18n';
-import { mediaLimit, openStream } from './media-stream';
+import { mediaLimit, openStream, supportsSegments } from './media-stream';
 import { mediaType, wordFileType } from './file-utils';
 import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
@@ -86,6 +86,8 @@ export function FilePreviewWindow({
   const wordPreview = word && word !== 'application/msword';
   const gif = mime === 'image/gif';
   const [stream, setStream] = useState('');
+  const [buffering, setBuffering] = useState(false);
+  const [segmented, setSegmented] = useState(false);
   const streaming = useRef<AbortController | null>(null);
   const releaseStream = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
   const resume = useRef<{ time: number; playing: boolean } | null>(null);
@@ -96,12 +98,13 @@ export function FilePreviewWindow({
   const active = scope.current === access?.scope;
 
   const read = useCallback(
-    async (intent: Intent, bufferOnly = false) => {
+    async (intent: Intent, mode: 'normal'|'segments'|'buffer' = 'normal') => {
       const source = accessRef.current;
       if (!source || transfer.current || source.scope !== scope.current) return;
       const controller = new AbortController();
       transfer.current = controller;
       setBusy(intent);
+      setBuffering(mode==='buffer');
       setFailure(undefined);
       setNotice('');
       const current = player.current;
@@ -126,13 +129,14 @@ export function FilePreviewWindow({
           if (!details) return;
           if (!controller.signal.aborted) setInfo(details);
         } else {
-          if (intent === 'preview' && !bufferOnly && mime && !gif && source.request) {
-            const opened = await openStream(path, mime, source.request, controller.signal);
+          if (intent === 'preview' && mode!=='buffer' && mime && !gif && source.request) {
+            const opened = await openStream(path, mime, source.request, controller.signal, ()=>player.current,mode==='segments');
             if (controller.signal.aborted) return;
             if (opened) {
               streaming.current = controller;
               releaseStream.current = opened.drained;
               setInfo({ name, size: opened.size });
+              setSegmented(opened.segmented);
               setStream(opened.url);
               return;
             }
@@ -164,8 +168,8 @@ export function FilePreviewWindow({
             ? word ? t('文档超过 12 MiB，请下载原文件。','Document exceeds 12 MiB. Download the original.')
               : mime
               ? t(
-                  '超出当前设备的预览限制，请更新连接器或下载原文件。',
-                  'Preview limit exceeded. Update the Connector or download the original.',
+                  '此浏览器无法分段播放，请换浏览器或下载原文件。',
+                  'Streaming unavailable. Try a different browser or download the original.',
                 )
               : t('此 PDF 超过 24 MiB，请下载后打开。', 'This PDF exceeds 24 MiB. Download it to open it.')
             : friendlyError(error),
@@ -205,6 +209,27 @@ export function FilePreviewWindow({
     return () => URL.revokeObjectURL(url);
   }, [file, mime]);
 
+  const alternative = stream && !segmented && supportsSegments(mime)
+    ? 'segments' : stream && info && info.size <= mediaLimit ? 'buffer' : undefined;
+
+  // Some mobile browsers take over the video element and never report an
+  // error when their native player cannot read a tab-local service worker URL.
+  useEffect(()=>{
+    if (!active || !stream || !alternative || segmented || decodeFailed) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check=()=>{
+      clearTimeout(timer);
+      if(document.visibilityState==='hidden')return;
+      timer=setTimeout(()=>{
+        if(document.visibilityState==='visible' && player.current?.readyState===0 && streaming.current &&
+          !streaming.current.signal.aborted && !transfer.current)void read('preview',alternative);
+      },12000);
+    };
+    check();
+    document.addEventListener('visibilitychange',check);
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',check);};
+  },[active,stream,alternative,segmented,decodeFailed,read]);
+
   function cancel() {
     if (transfer.current) {
       transfer.current.abort();
@@ -232,9 +257,12 @@ export function FilePreviewWindow({
     src,
     preload: 'metadata',
     onError: () => {
-      if (stream && info && info.size <= mediaLimit && streaming.current && !streaming.current.signal.aborted) {
-        void read('preview', true);
-      } else setDecodeFailed(true);
+      if (alternative && streaming.current && !streaming.current.signal.aborted) {
+        void read('preview', alternative);
+      } else {
+        streaming.current?.abort();
+        setDecodeFailed(true);
+      }
     },
     onLoadedMetadata: () => {
       const node = player.current;
@@ -351,6 +379,7 @@ export function FilePreviewWindow({
                 <MediaIcon kind={gif ? 'image' : mime.startsWith('video') ? 'video' : 'audio'} />
                 {busy === 'download'
                   ? t('正在准备原文件，保留播放位置…', 'Preparing original. Playback position saved…')
+                  : buffering ? t('正在缓冲原文件，完成后即可播放。','Buffering the original for playback.')
                   : t('正在载入…', 'Loading…')}
               </div>
             )}
@@ -383,6 +412,7 @@ export function FilePreviewWindow({
                 />
               ))}
             {src && !decodeFailed && !gif && (
+              <div className="media-controls">
               <label className="media-rate">
                 {t('播放速度', 'Speed')}{' '}
                 <select
@@ -400,6 +430,11 @@ export function FilePreviewWindow({
                   ))}
                 </select>
               </label>
+              {alternative && !segmented &&
+                <button className="media-buffer" type="button" onClick={()=>void read('preview',alternative)}>
+                  {t('兼容播放','Compatibility')}
+                </button>}
+              </div>
             )}
             {decodeFailed && (
               <p>

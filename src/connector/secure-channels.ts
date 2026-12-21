@@ -227,7 +227,7 @@ export class ConnectorSecureChannels {
         const link=state.bulk=new BulkLink(
           data=>this.send({type:'secure',clientId,envelope:state.codec.seal(data)}),
           body=>this.send(wire(clientId,body)),data=>{
-            if(!['file.upload.chunk','file.download.chunk'].includes(data.action)){
+            if(!['file.upload.chunk','file.download.open','file.download.chunk','file.download.close'].includes(data.action)){
               void this.dispatch(clientId,state,data);return;
             }
             if((state.queued??0)>=12)return fail();
