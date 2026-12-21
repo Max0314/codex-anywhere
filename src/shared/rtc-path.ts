@@ -1,4 +1,5 @@
 import type { BulkLink, Direct } from './bulk-link.js';
+import type {DataPath} from './transfer-sample.js';
 type Signal = Record<string, any>;
 const max = 4 * 1024 * 1024 + 38;
 const fragment = 16380;
@@ -101,7 +102,15 @@ export function dataOnly(sdp: unknown): sdp is string {
   );
 }
 
-export function createBrowserPath(link: BulkLink, Peer: any): Direct {
+// Inspect only the selected pair. Never retain candidate addresses or SDP.
+export function dataPath(candidate?:{address?:string;ip?:string;candidateType?:string}):DataPath {
+  const host=candidate?.address||candidate?.ip||'';
+  if(!host)return 'p2p';
+  if(host.includes(':'))return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/i.test(host)?'lan6':'ipv6';
+  if(!/^\d+\.\d+\.\d+\.\d+$/.test(host))return 'p2p';
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(host)?'lan4':'ipv4';
+}
+export function createBrowserPath(link: BulkLink, Peer: any,selected?:(path:DataPath)=>void): Direct {
   let pc: any,
     pipe: PacketStream | undefined,
     attempt = '',
@@ -138,6 +147,20 @@ export function createBrowserPath(link: BulkLink, Peer: any): Direct {
         if (pc !== next) return;
         failures = 0;
         touch();
+        if(selected && typeof next.getStats==='function'){
+          const inspect=async()=>{
+            try{
+              const stats=await next.getStats();
+              const values=Array.from(stats.values()) as any[];
+              const selectedId=values.find(s=>s.type==='transport'&&s.selectedCandidatePairId)?.selectedCandidatePairId;
+              const pair=stats.get(selectedId) || values.find(s=>s.type==='candidate-pair' && s.nominated && s.state==='succeeded');
+              if(pc===next)selected(dataPath(stats.get(pair?.remoteCandidateId)));
+            }catch{/* Stats are optional on mobile. */}
+          };
+          selected('p2p');
+          void inspect();
+          next.sctp?.transport?.iceTransport?.addEventListener?.('selectedcandidatepairchange',inspect);
+        }
         pipe = new PacketStream(
           channel,
           (b) => {

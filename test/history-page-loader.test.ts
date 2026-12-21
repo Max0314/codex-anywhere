@@ -16,6 +16,28 @@ test('conversation publication does not wait for a stalled live request', async 
   await loading;
 });
 
+test('a slow history head can preview its live tail without replacing pagination or crossing threads',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const cancel of [false,true]){
+    const controller=new AbortController();
+    let resolve!: (page:HistoryPage)=>void;
+    const request=(async (_action:string,p:any)=>p.mode==='live'
+      ?{turns:[{id:'t',items:[{type:'agentMessage',text:'latest'}]}],nextCursor:null}
+      :new Promise<HistoryPage>(done=>{resolve=done;})) as BridgeRequest;
+    const seen:string[]=[];
+    const read=loadHistoryPage(request,'t',null,6,undefined,undefined,controller.signal,
+      items=>seen.push(items[0].text));
+    await new Promise(r=>setImmediate(r));
+    assert.equal(seen.length,0);
+    if(cancel)controller.abort();
+    t.mock.timers.tick(1000);
+    assert.deepEqual(seen,cancel?[]:['latest']);
+    resolve({turns:[],nextCursor:'older'});
+    if(cancel)await assert.rejects(read,/abort/i);
+    else assert.equal((await read).page.nextCursor,'older');
+  }
+});
+
 test('a failed conversation read retains a successful live tail', async () => {
   const request = (async (_action: string, payload: any) => {
     if (payload.mode === 'conversation') throw Error('history_timeout');

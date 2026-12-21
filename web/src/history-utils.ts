@@ -63,6 +63,7 @@ export type ImageAttachment = { path: string; name: string; source?: 'generated'
 export type VisualizationArtifact = { path: string; name: string; source: 'visualize' };
 export type TimelineItem = {
   sourceItemId?: string;
+  questionEnded?: boolean;
   compactionProgress?: { startedAt: number; status: 'inProgress' | 'completed' };
   questions?: AsyncQuestion[];
   questionReplies?: QuestionReply[];
@@ -207,7 +208,7 @@ export function historyItems(turns: Turn[], source?: string) {
         ...(visualization ? { visualization } : {}),
         ...(compaction ? { compaction } : {}),
         ...(notice ? { notice } : {}),
-        ...(questions ? { questions } : {}),
+        ...(questions ? { questions, questionEnded: historyTurnId===turn.id && /^(completed|failed|cancelled|interrupted)$/.test(turn.status||'') } : {}),
         ...(questionReplies ? { questionReplies } : {}),
         contexts: mergeMessageContexts(item.contexts, content.contexts),
         ...(completedAt ? { completedAt } : {}),
@@ -682,6 +683,7 @@ function messageContentIdentity(item: TimelineItem) {
     JSON.stringify(item.compaction || null),
     JSON.stringify(item.notice || null),
     JSON.stringify(item.questions || null),
+    item.questionEnded,
     JSON.stringify(item.questionReplies || null),
   ].join('\0');
 }

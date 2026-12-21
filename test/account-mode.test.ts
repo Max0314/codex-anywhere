@@ -153,6 +153,23 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     rightPc.send({type:'relay.update.hello',data:{seq:10,version:'0.5.0-fribench.10',phase:'current',mode:'auto',token:'private'}});
     assert.equal((await rightPc.take('relay.update.command')).policy.channel,'stable');
     assert.equal((await fetch(updateURL+'?admin=1',{headers:rightHeaders})).status,403);
+    const network=base+'/api/devices/network';
+    assert.equal((await fetch(network,{headers:rightHeaders})).status,403);
+    const sampling=fetch(network,{headers:leftHeaders});
+    const challenge=(await left.take('relay.network.read')).challenge;
+    const second=(await right.take('relay.network.read')).challenge;
+    assert.notEqual(second,challenge);
+    const send=(ticket:string,direct:number)=>right.send({type:'relay.network.sample',route:'shared-name',challenge:ticket,
+      data:{path:'ipv6',direct,address:'sensitive-ip',title:'sensitive-name'}});
+    send(challenge,900);send(second,500);
+    left.send({type:'relay.network.sample',route:'shared-name',challenge,data:{path:'relay',relay:100}});
+    const networkResponse=await sampling;
+    assert.equal(networkResponse.status,200);
+    const readings=await networkResponse.json() as any[];
+    assert.equal(readings.length,2);
+    assert.equal(readings.find(x=>x.account!=='管理员').sample.direct,500);
+    assert.doesNotMatch(JSON.stringify(readings),/sensitive|Private B|shared-name|challenge/);
+    assert.equal((await fetch(network,{headers:leftHeaders})).status,429);
     const self=await fetch(updateURL,{headers:rightHeaders}).then(r=>r.text());
     assert.doesNotMatch(self,/Private A|private/);
     assert.match(self,/fribench.10/);

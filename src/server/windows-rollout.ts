@@ -38,6 +38,15 @@ const key = (d: AccountDevice) =>
     .digest('hex');
 const describe = (r?: Release) => r && { version: r.version, seq: r.releaseSeq };
 export class WindowsRollout {
+  collectNetwork:()=>Promise<{device:AccountDevice;sample:import('../shared/transfer-sample.js').TransferSample}[]>=async()=>[];
+  async network(sub:string){
+    if(sub!==this.owner)reject(403);
+    const samples=await this.collectNetwork();
+    return samples.map(({device,sample})=>{
+      const d=this.row(device,true);
+      return {label:d.label,account:d.account,version:d.report?.version,sample};
+    });
+  }
   private state: State;
   private file: string;
   private ready = new Set<string>();
@@ -146,7 +155,7 @@ export class WindowsRollout {
           d.sub === this.owner ? '管理员' : '用户 ' + createHash('sha256').update(d.sub).digest('hex').slice(0, 6),
       }),
       ...this.policy(d),
-      report,
+      report: !admin && report?.stage ? {...report,stage:undefined,cause:undefined}:report,
       latest: this.offer(d.sub)?.version,
     };
   }

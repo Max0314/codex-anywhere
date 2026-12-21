@@ -116,6 +116,7 @@ export type BridgeMessage = {
 };
 export type HistoryPage = {
   questionReplies?: import('../../src/shared/async-questions').QuestionReply[];
+  skippedQuestionIds?:string[];
   compactionStartedAt?: number | null;
   threadId: string;
   turns: Turn[];
@@ -151,7 +152,7 @@ export type TurnDiffDocument = {
   truncated: boolean;
 };
 export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number; window?:number; chunkBytes?:number };
-export type DownloadFileChunk = { offset: number; nextOffset: number; done: boolean; data: string };
+export type DownloadFileChunk = { offset: number; nextOffset: number; done: boolean; data: string | Uint8Array<ArrayBuffer> };
 export type FileDownloadState = {
   destination: 'download' | 'image' | 'viewer';
   path: string;

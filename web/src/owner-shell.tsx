@@ -1,4 +1,5 @@
 import {ConnectorUpdates, notices} from './connector-updates';
+import {NetworkDiagnostics} from './network-diagnostics';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { prepareAccountIdentity, type BrowserAccount } from './device-identity';
@@ -42,7 +43,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
   const verifying = useRef(false);
   const accountMode = Boolean(window.__CODEX_ANYWHERE_CONFIG__?.multiAccount);
   const checks = useRef(0);
-  const [updateTab,setUpdateTab]=useState<'devices'|'updates'|'admin'>('devices');
+  const [updateTab,setUpdateTab]=useState<'devices'|'updates'|'admin'|'network'>('devices');
   const [admin,setAdmin]=useState(false);
   const [notice,setNotice]=useState('');
   const [dismissed,setDismissed]=useState('');
@@ -295,8 +296,10 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
               <button aria-pressed={updateTab==='devices'} onClick={()=>setUpdateTab('devices')}>设备</button>
               <button aria-pressed={updateTab==='updates'} onClick={()=>setUpdateTab('updates')}>客户端更新</button>
               {admin&&<button aria-pressed={updateTab==='admin'} onClick={()=>setUpdateTab('admin')}>发布管理</button>}
+              {admin&&<button aria-pressed={updateTab==='network'} onClick={()=>setUpdateTab('network')}>网络诊断</button>}
             </nav>}
-            {account&&updateTab!=='devices' ? <ConnectorUpdates key={account.key+updateTab} account={account.key} admin={admin&&updateTab==='admin'}/> : <>
+            {account&&admin&&updateTab==='network' ? <NetworkDiagnostics key={account.key} account={account.key}/> :
+            account&&updateTab!=='devices' ? <ConnectorUpdates key={account.key+updateTab} account={account.key} admin={admin&&updateTab==='admin'}/> : <>
             {deviceError && <p role="alert">当前无法取得中转设备状态，请检查网络或账号登录。下方为最近取得的记录。</p>}
             <div className="owner-device-list">
             {devices.map((d) => (

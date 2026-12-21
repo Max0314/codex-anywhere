@@ -19,6 +19,8 @@ type Data = {
   paused: boolean;
   minimum: number;
 };
+const stages={preflight:'安装前检查',drain:'等待旧进程退出',files:'更新文件',registration:'注册启动项',startup:'启动新版'};
+const causes={locked:'文件占用',denied:'权限不足',space:'磁盘空间不足',timeout:'等待超时',unknown:'原因待确认'};
 const phases = {
   idle: '等待手动检查',
   checking: '正在检查',
@@ -210,6 +212,7 @@ export function ConnectorUpdates({ account, admin }: { account: string; admin: b
                           ? phases[r.phase]
                           : ''}
             </p>
+            {admin && r?.error==='rollback' && <p>{r.stage?stages[r.stage]+' · '+causes[r.cause||'unknown']:'安装已交接，未确认新版启动。旧版未报告具体阶段。'}</p>}
             {r && d.minimum > r.seq && <p>版本低于最低要求，请先更新。</p>}
             {d.online && !d.capable && (
               <details open={!admin}>

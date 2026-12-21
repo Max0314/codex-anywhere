@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
+import { noticeTitle } from '../shared/notice-title.js';
 import { request } from 'node:http';
 import { writePrivateState, type AccountDevice } from './account-state.js';
 
@@ -262,7 +263,7 @@ export class TaskNotices {
     try {
       await Promise.allSettled(
         targets.map(async (p) => {
-          const title = p.titles ? clean(data.title) : '';
+          const title = p.titles ? noticeTitle(data.title) : '';
           const computer = clean(d.label);
           const jobs: Promise<unknown>[] = [];
           if (p.email && !mailed) {
@@ -270,7 +271,11 @@ export class TaskNotices {
             jobs.push(this.mail({ sub: d.sub, title, computer, status }));
           }
           if (p.push && this.push && this.store.keys) {
-            const body = JSON.stringify({ computer, status, title, token, account: this.accountKey(d.sub) });
+            const account=this.accountKey(d.sub);
+            // Notification replacement and click routing have different lifetimes.
+            const group=data.status==='completed'?createHash('sha256')
+              .update(JSON.stringify([account,d.id,data.thread])).digest('base64url').slice(0,32):undefined;
+            const body = JSON.stringify({ computer, status, title, token, account, group });
             jobs.push(this.send(p, body, 0));
           }
           await Promise.allSettled(jobs);

@@ -27,9 +27,12 @@ export async function loadHistoryPage(
   onConversation?: (result: { page: HistoryPage; items: ReturnType<typeof historyItems> }) => void,
   firstPage?: HistoryPage,
   signal?: AbortSignal,
+  onSlowHead?: (items:ReturnType<typeof historyItems>)=>void,
 ) {
   const project = (page: HistoryPage) => attachLatestAssistantFileChanges(historyItems(page.turns, page.source), page.turnProgress);
   let projected: ReturnType<typeof project> | undefined;
+  const started=performance.now();
+  let fallback:ReturnType<typeof setTimeout>|undefined;
   const results = await Promise.allSettled([
     (firstPage ? Promise.resolve(firstPage) : request<HistoryPage>('session.turns.list',
       { threadId, cursor, limit, mode: 'conversation' }, { signal, timeoutMs: 20_000 })).then(page => {
@@ -40,8 +43,14 @@ export async function loadHistoryPage(
     }),
     cursor ? Promise.resolve(null) : request<HistoryPage>(
       'session.turns.list', { threadId, limit: 2, mode: 'live' }, { timeoutMs: 5_000, ...(signal && { signal }) },
-    ).catch(() => null),
+    ).then(page=>{
+      if(!projected && onSlowHead && page?.turns?.length)fallback=setTimeout(()=>{
+        if(!projected && !signal?.aborted)onSlowHead(project(page));
+      },Math.max(0,800-(performance.now()-started)));
+      return page;
+    }).catch(() => null),
   ]);
+  clearTimeout(fallback);
   signal?.throwIfAborted();
   const historyFailed = results[0].status === 'rejected';
   const live = results[1].status === 'fulfilled' ? results[1].value : null;

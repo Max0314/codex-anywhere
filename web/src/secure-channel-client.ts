@@ -15,6 +15,7 @@ import {
   type SecureChannelOffer,
 } from '../../src/shared/secure-channel';
 
+import {NetworkMeter} from './network-meter';
 type JsonObject = Record<string, any>;
 
 export class BrowserSecureChannel {
@@ -29,6 +30,12 @@ export class BrowserSecureChannel {
   private codec: SecureChannelCodec | null = null;
   private ready = false;
   private bulk?: BulkLink;
+  readonly meter=new NetworkMeter();
+  warmTransfer(){this.bulk?.direct?.warm();}
+  sample(){
+    const data=this.meter.snapshot(this.bulk?.counts.fallback||0);
+    return {route:this.routeDeviceId,data};
+  }
   private resetNetwork=()=>this.bulk?.direct?.close();
   binary(route:string,body:Uint8Array) {
     if (route===this.routeDeviceId) this.bulk?.receive(body);
@@ -53,13 +60,14 @@ export class BrowserSecureChannel {
     this.identity = identity;
     this.routeDeviceId = routeDeviceId;
     this.send = send;
-    this.onFrame = onFrame;
+    this.onFrame = frame=>{this.meter.response(frame);onFrame(frame);};
     this.onReady = onReady;
     this.onError = onError;
   }
 
   start() {
     this.clear();
+    this.meter.opening();
     this.ephemeral = createSecureChannelEphemeralKeyPair();
     this.offer = createSecureChannelOffer({
       identity: this.identity,
@@ -92,18 +100,22 @@ export class BrowserSecureChannel {
         if (this.ready) return true;
         this.ready = true;
         if (frame.bulk===1) {
+          this.meter.binaryEnabled=true;
           const codec=this.codec;
           const link=this.bulk=new BulkLink(
             data=>this.send({type:'secure',deviceId:this.routeDeviceId,envelope:codec.seal(data)}),
             body=>this.send(wire(this.routeDeviceId,body)),this.onFrame,()=>this.fail());
           if(frame.direct!==false && typeof RTCPeerConnection!=='undefined' && typeof globalThis.crypto?.randomUUID==='function')
-            link.direct=createBrowserPath(link,RTCPeerConnection);
+            link.direct=createBrowserPath(link,RTCPeerConnection,path=>this.meter.selected(path));
+          link.onBody=(length,direct,retries,frame)=>this.meter.decoded(frame,length,direct,retries);
+          link.onSent=(length,direct)=>this.meter.body(length,direct);
           if(link.direct){
             window.addEventListener('online',this.resetNetwork);
             (navigator as any).connection?.addEventListener('change',this.resetNetwork);
           }
           if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct})) {this.fail();return true;}
         }
+        this.meter.ready();
         this.onReady();
       } else if (frame.channelId === this.activeChannelId()) {
         this.fail();
@@ -133,6 +145,7 @@ export class BrowserSecureChannel {
   sendFrame(frame: JsonObject, options?: FrameSendOptions) {
     if (!this.ready || !this.codec || options?.signal.aborted) return false;
     try {
+      if(frame.type==='request')this.meter.request(frame);
       if(this.bulk && (bulkActions.has(frame.action)||frame.action==='file.download.open'||frame.action==='file.upload.begin')){
         this.bulk.direct?.warm();
         if(['file.upload.chunk','attachment.upload'].includes(frame.action)&&this.bulk.send(frame))return true;

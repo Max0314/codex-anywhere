@@ -98,6 +98,12 @@ test('one shot, account isolation, expiry, privacy defaults and duplicate suppre
   await hub.settings(sub, client, { action: 'save', global: true, titles: true, push });
   await hub.event(pc, { ...event, turn: randomUUID(), at: Date.now() });
   assert.equal(delivered[1].title, 'private');
+  assert.match(delivered[0].group,/^[\w-]{32}$/);
+  assert.equal(delivered[0].group,delivered[1].group);
+  assert.notEqual(delivered[0].token,delivered[1].token);
+  await hub.event(pc,{...event,turn:randomUUID(),at:Date.now(),status:'failed',title:'# Files mentioned by the user'});
+  assert.equal(delivered[2].group,undefined);
+  assert.equal(delivered[2].title,'');
   await hub.settings(sub, client, { action: 'save', global: false });
   assert.equal(hub.config(pc).since, 0);
 });

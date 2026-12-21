@@ -276,7 +276,7 @@ export function TaskBell({
                         'titles',
                         '显示会话标题',
                         false,
-                        settings.titles ? '锁屏通知可能显示私密信息' : '默认仅显示电脑名和任务状态',
+                        settings.titles ? '锁屏可见，标题最多 16 个字' : '默认仅显示电脑名和任务状态',
                       )}
                       {singleChannel && !unavailable && <p className="notice-delivery">通过此设备的系统通知送达</p>}
                     </>

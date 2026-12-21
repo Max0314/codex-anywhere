@@ -273,11 +273,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [editingMessage, setEditingMessage] = useState(false);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [resolvedQuestionAnswers, setResolvedQuestionAnswers] = useState<Record<string, string>>({});
+  const [historyEnded,setHistoryEnded]=useState(false);
   const visibleQuestionIdsRef = useRef<string[]>([]);
   visibleQuestionIdsRef.current = useMemo(() =>
     [...new Set(timeline.flatMap(item => item.questions?.map(question => question.id) || []))]
       .filter(id => !Object.hasOwn(resolvedQuestionAnswers, id)).slice(-512), [timeline, resolvedQuestionAnswers]);
-  const rememberQuestionReplies = useCallback((replies: QuestionReply[] = []) => {
+  const rememberQuestionReplies = useCallback((replies: QuestionReply[] = [],skipped:string[] = []) => {
+    if(Array.isArray(skipped)&&skipped.length) setResolvedQuestionAnswers(current=>({
+      ...Object.fromEntries(skipped.slice(0,512).filter(id=>typeof id==='string'&&id.length>0&&id.length<=1024).map(id=>[id,''])),
+      ...current
+    }));
     // Each reply is validated independently; a history page may cover many
     // separate question batches (the per-call maximum is not a page maximum).
     const valid = replies.flatMap((reply) => normalizeQuestionReplies([reply]) || []);
@@ -975,6 +980,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       executionVersionRef.current++;
     }
     if (message.event === 'turn.started') {
+      setHistoryEnded(false);
       const selectedThreadId = threadIdRef.current;
       const previousOwnedThreadId = ownedTurnThreadIdRef.current;
       const nextThreadId = String(payload.threadId || '');
@@ -1242,6 +1248,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           return;
         }
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
+        if (message.type==='relay.network.read'){
+          const channel=secureChannelRef.current;
+          if(account && socketAuthenticatedRef.current && channel?.isReady() && /^[a-f0-9]{32}$/.test(message.challenge||''))
+            sendWebSocketFrame(socket,{type:'relay.network.sample',challenge:message.challenge,...channel.sample()});
+          return;
+        }
         const recovery = probe.received(socket);
         if (recovery && socketAuthenticatedRef.current && connectorOnlineRef.current && secureChannelRef.current?.isReady()) {
           setOnline(true);
@@ -1554,18 +1566,38 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (!recover) setHistoryLoading(true);
     if (cursor) setOlderHistoryError(false);
     let publishedConversation = false;
+    const openedAt=performance.now();
+    let measured=false;
+    const measureFirstDisplay=()=>{
+      if(measured||recover||cursor)return;
+      measured=true;
+      requestAnimationFrame(()=>{
+        if(!signal.aborted && requestVersion===selectedRequestRef.current && requestChannel===secureChannelRef.current)
+          requestChannel?.meter.render(performance.now()-openedAt);
+      });
+    };
     try {
       const { page, snapshot, items, historyFailed } = await loadHistoryPage(request, targetThreadId, cursor, HISTORY_PAGE_SIZE, ({ page: earlyPage, items }) => {
         if (signal.aborted || requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId || requestChannel !== secureChannelRef.current) return;
         const turnIds = new Set(items.map(item => item.historyTurnId).filter((id): id is string => Boolean(id)));
         setTimeline(current => !current.length ? items : executionAtRead !== executionVersionRef.current
           ? prependHistoryPage(items, current) : mergeHistorySnapshot(current, items, turnIds, { partial: true }));
+        rememberQuestionReplies(earlyPage.questionReplies,earlyPage.skippedQuestionIds);
         setInitialHistoryLoaded(true);
         if (!recover) setHistoryLoading(false);
         if (!pagedBack.current) setNextCursor(earlyPage.nextCursor || null);
         publishedConversation = true;
+        measureFirstDisplay();
         finishInitialBootstrap();
-      }, firstPage, signal);
+      }, firstPage, signal, recover||cursor?undefined:liveItems=>{
+        if(!liveItems.length || signal.aborted || requestVersion!==selectedRequestRef.current ||
+          threadIdRef.current!==targetThreadId || requestChannel!==secureChannelRef.current)return;
+        // Show the available tail while an expensive summary is still pending.
+        // It must not advance pagination or mark the full history as loaded.
+        setTimeline(current=>current.length?current:liveItems);
+        measureFirstDisplay();
+        setHistoryLoading(false);
+      });
       if (signal.aborted || selectedRequestRef.current !== requestVersion || threadIdRef.current !== targetThreadId
         || secureChannelRef.current !== requestChannel) {
         return;
@@ -1576,8 +1608,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         // The live read may have finished before a delayed/failed history read.
         // Fill missing history without replacing newer streamed content or state.
         if (!publishedConversation) setTimeline(current => prependHistoryPage(items, current));
-        rememberQuestionReplies(page.questionReplies);
-        rememberQuestionReplies(snapshot?.questionReplies);
+        rememberQuestionReplies(page.questionReplies,page.skippedQuestionIds);
+        rememberQuestionReplies(snapshot?.questionReplies,snapshot?.skippedQuestionIds);
         if (!publishedConversation && !recover) setNextCursor(page.nextCursor || null);
         setInitialHistoryLoaded(true);
         finishInitialBootstrap();
@@ -1603,6 +1635,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         latestActivityIdRef.current = state.activityId || '';
         receiveRunSteps(state.activityId || '', state.activitySteps || page.activitySteps);
         const latestStatus = state.turns[0]?.status;
+        setHistoryEnded(latestStatus==='completed'||latestStatus==='failed');
+        measureFirstDisplay();
         if (snapshot) liveHistoryHydratedThreadRef.current = targetThreadId;
         firstPollDelay.current = !snapshot ? 800 : latestStatus === 'inProgress' ? 1500 : 6000;
         const active = latestStatus === 'inProgress';
@@ -1621,8 +1655,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           progress: active ? normalizeTurnProgress(state.turnProgress) : {},
         });
       }
-      rememberQuestionReplies(page.questionReplies);
-      rememberQuestionReplies(snapshot?.questionReplies);
+      rememberQuestionReplies(page.questionReplies,page.skippedQuestionIds);
+      rememberQuestionReplies(snapshot?.questionReplies,snapshot?.skippedQuestionIds);
       if (!publishedConversation && !recover) setNextCursor(page.nextCursor || null);
       if (cursor) setOlderHistoryError(false);
       setInitialHistoryLoaded(true);
@@ -1680,13 +1714,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         if (disposed || threadIdRef.current !== threadId || secureChannelRef.current !== requestChannel) return;
         if (executionVersionRef.current !== executionAtRead) { schedule(1500); return; }
         lastHistorySync.current = Date.now();
-        rememberQuestionReplies(page.questionReplies);
+        rememberQuestionReplies(page.questionReplies,page.skippedQuestionIds);
         const nextContextUsage = normalizeContextUsage(page.contextUsage);
         if (nextContextUsage) setContextUsage(nextContextUsage);
         const fingerprint = historyFingerprint(page.turns, page.turnProgress);
         const previousFingerprint = followFingerprintRef.current;
         const changed = Boolean(previousFingerprint && previousFingerprint !== fingerprint);
         const latestStatus = page.turns[0]?.status;
+        setHistoryEnded(latestStatus==='completed'||latestStatus==='failed');
         const inProgress = latestStatus === 'inProgress';
         const failed = latestStatus === 'failed';
         receiveRunSteps(page.activityId || '', page.activitySteps);
@@ -1804,6 +1839,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (nextThreadId) storeEnvironmentValue(LAST_THREAD_KEY, environmentIdRef.current, nextThreadId);
     setTimeline([]);
     setResolvedQuestionAnswers({});
+    setHistoryEnded(false);
     setContextUsage(null);
     viewport.reset();
     olderHistoryLoadingRef.current = null;
@@ -2978,6 +3014,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           && editTarget.selection === selectedRequestRef.current && <MessageEditDialog
           originalText={editTarget.item.text} onPrepare={prepareMessageEdit} onSubmit={submitMessageEdit} onClose={closeMessageEditor} />}
         <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, cite: citePreview, request,
+          channel:secureChannelRef.current,
           localAssets: connectorStatus?.capabilities.mobileControls,
           readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
         <ThreadReferenceContext.Provider value={{ childIds, sessions: referenceSessions, open: openReferencedThread }}><ConversationTimeline
@@ -3009,6 +3046,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           imageOnline={online}
           onRetryImages={retryImages}
           executionActive={executionActive}
+          executionEnded={initialHistoryLoaded && !executionActive && (historyEnded||executionState==='completed'||executionState==='failed')}
           progressAnimationReady={!headPending && followState !== 'checking'}
           liveProgressItemId={liveProgressItemId}
           onScroll={handleMessageScroll}
@@ -3085,6 +3123,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
         {picker && online && (picker==='new' ? newSessionDialogOpen : !uploading && !running) &&
           <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, request,
+            channel:secureChannelRef.current,
             readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
           <AttachmentPicker key={imageScope} session={threadId} sessions={sessions} timeline={timeline} images={timelineAttachments}
             urls={attachmentUrls} request={request} items={picker==='new'?newAttachments:attachments}

@@ -1,5 +1,5 @@
 import {
-  lazy, memo, Suspense, useEffect, useMemo, useRef, type RefObject, type UIEventHandler,
+  lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type RefObject, type UIEventHandler,
 } from 'react';
 import {
   resolveTimelineAttachment,
@@ -10,6 +10,7 @@ import { t } from './i18n';
 import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
 import type { QuestionReply } from '../../src/shared/async-questions';
 import { AsyncQuestionCard } from './async-question-card';
+import { questionClosures } from './question-state';
 import { hiddenInternalContext } from './internal-context';
 import type { OpenMessageImages } from './image-save-dialog';
 
@@ -47,6 +48,7 @@ type ConversationTimelineProps = {
   imageOnline?: boolean;
   onRetryImages?: () => void;
   executionActive: boolean;
+  executionEnded?: boolean;
   progressAnimationReady: boolean;
   liveProgressItemId: string | null;
   onScroll: UIEventHandler<HTMLDivElement>;
@@ -85,6 +87,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   imageOnline,
   onRetryImages,
   executionActive,
+  executionEnded,
   progressAnimationReady,
   liveProgressItemId,
   onScroll,
@@ -134,11 +137,15 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     olderHistoryError, onLoadOlder, threadId,
   ]);
 
-  const pending = resolvedItems.reduce((n,{item})=>n+(item.questions?.filter(q=>!questionAnswers.has(q.id)).length || 0),0);
+  const [dismissed, setDismissed]=useState<string[]>([]);
+  useEffect(()=>setDismissed([]),[environmentId,threadId]);
+  const closed=useMemo(()=>questionClosures(resolvedItems,executionEnded),[resolvedItems,executionEnded]);
+  const closure=(item:TimelineItem)=>closed.get(item.id) || (dismissed.includes(item.questions![0].id)?'dismissed':undefined);
+  const pending = resolvedItems.reduce((n,{item})=>n+(item.questions?.length && !closure(item)?item.questions.filter(q=>!questionAnswers.has(q.id)).length:0),0);
   return (
     <div className="conversation-history">
       {!!pending && onQuestionReply && <button className="question-jump" type="button" onClick={() => {
-        messageListRef.current?.querySelector('form.async-question-card')?.scrollIntoView({block:'start'});
+        messageListRef.current?.querySelector('form.async-question-card[data-waiting]')?.scrollIntoView({block:'start'});
       }}>{t(`待回答 · ${pending} 个问题`,`Questions to answer · ${pending}`)} <span aria-hidden="true">›</span></button>}
       <div className="message-list" ref={messageListRef} onScroll={onScroll}>
       <div className="message-list-content" ref={messageContentRef}>
@@ -187,6 +194,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
             <AsyncQuestionCard
               key={`${environmentId}:${threadId}:${item.questions.map((question) => question.id).join(':')}`}
               timelineId={item.id} questions={item.questions} answers={questionAnswers}
+              closure={closure(item)} onDismiss={()=>setDismissed(ids=>[...ids.slice(-127),item.questions![0].id])}
               disabled={questionReplyDisabled} onReply={onQuestionReply}
               forwarded={forwardedQuestions}
             />

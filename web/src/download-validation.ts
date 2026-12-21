@@ -12,11 +12,13 @@ export function validateDownloadCapability(value: OpenedDownload) {
 
 export function decodeDownloadChunk(chunk: DownloadFileChunk, offset: number, size: number) {
   if (!chunk || chunk.offset !== offset || !Number.isSafeInteger(chunk.nextOffset)
-    || typeof chunk.done !== 'boolean' || typeof chunk.data !== 'string'
+    || typeof chunk.done !== 'boolean' || (typeof chunk.data !== 'string' && !(chunk.data instanceof Uint8Array))
     || chunk.nextOffset > size || chunk.nextOffset < offset
     || (chunk.nextOffset === offset && !(size === 0 && offset === 0 && chunk.done))
     || chunk.done !== (chunk.nextOffset === size)) throw new Error('download_chunk_invalid');
-  const bytes = size === 0 && chunk.data === '' ? new Uint8Array() : decodeBase64Chunk(chunk.data);
+  const bytes = chunk.data instanceof Uint8Array ? chunk.data :
+    size === 0 && chunk.data === '' ? new Uint8Array() : decodeBase64Chunk(chunk.data);
+  if (bytes.length>384*1024)throw Error('download_chunk_invalid');
   if (bytes.byteLength !== chunk.nextOffset - offset) throw new Error('download_chunk_invalid');
   return bytes;
 }

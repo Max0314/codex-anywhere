@@ -10,9 +10,10 @@ self.addEventListener('push', event => {
     const access=await fetch('/api/access',{cache:'no-store',signal:AbortSignal.timeout(3500)})
       .then(r=>r.ok?r.json():null).catch(()=>null);
     const same=!!data.account&&access?.accountKey===data.account;
-    await self.registration.showNotification(same?'Codex · '+data.status:'Codex',{
-      body:same?[data.computer,data.title].filter(Boolean).join(' · '):'请登录对应账号查看任务。',
-      tag:data.token,data:{token:data.token}
+    const grouped=same&&data.status==='已完成'&&/^[\w-]{32}$/.test(data.group);
+    await self.registration.showNotification(same?data.status:'Codex',{
+      body:same?[data.title,data.computer].filter(Boolean).join(' · '):'请登录对应账号查看任务。',
+      tag:grouped?data.group:data.token,data:{token:data.token}
     });
   })());
 });

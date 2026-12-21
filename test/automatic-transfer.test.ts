@@ -21,7 +21,8 @@ test('encrypted binary path works over old relay negotiation or new relay withou
       deviceId: 'pc',
       bulkEnabled: true,
       send: (f) => !!b.push(f),
-      handleRequest: async (f) => ({ requestId: f.requestId, type: 'response', ok: true, data: { data } }),
+      handleRequest: async (f) => ({ requestId: f.requestId, type: 'response', ok: true,
+        data: { data,...(f.requestId==='real'?{offset:0,nextOffset:384*1024,done:true}:{}) } }),
     });
     const browser = new BrowserSecureChannel({
       identity: createDeviceIdentity(),
@@ -55,6 +56,12 @@ test('encrypted binary path works over old relay negotiation or new relay withou
     browser.sendFrame({ type: 'request', action: 'file.download.chunk', requestId: 'req', payload: {} });
     await process();
     assert.equal(received.at(-1)?.data.data === data, true);
+    browser.sendFrame({type:'request',action:'file.download.chunk',requestId:'real',payload:{}});
+    await process();
+    const raw=received.at(-1)?.data.data;
+    assert.equal(raw instanceof Uint8Array,!legacy);
+    assert.equal(legacy?raw:Buffer.from(raw).toString('base64'),data);
+    assert.equal(browser.sample().data.path,legacy?'legacy':'relay');
     browser.clear();
     connector.clear();
   }

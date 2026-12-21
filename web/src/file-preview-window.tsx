@@ -27,6 +27,7 @@ type FileInfo = { name: string; size: number };
 type Intent = 'preview' | 'details' | 'download';
 
 export const AttachmentAccess = createContext<{
+  channel?:import('./secure-channel-client').BrowserSecureChannel|null;
   localAssets?: boolean;
   cite?: (path: string) => void;
   request?: BridgeRequest;
@@ -89,6 +90,9 @@ export function FilePreviewWindow({
   const [buffering, setBuffering] = useState(false);
   const [segmented, setSegmented] = useState(false);
   const streaming = useRef<AbortController | null>(null);
+  const hasRequest = useRef<()=>boolean>(()=>false);
+  const started = useRef(0);
+  const lastWait = useRef(0);
   const releaseStream = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
   const resume = useRef<{ time: number; playing: boolean } | null>(null);
   const [decodeFailed, setDecodeFailed] = useState(false);
@@ -130,11 +134,14 @@ export function FilePreviewWindow({
           if (!controller.signal.aborted) setInfo(details);
         } else {
           if (intent === 'preview' && mode!=='buffer' && mime && !gif && source.request) {
+            source.channel?.warmTransfer();
+            if (mode!=='segments'||!started.current) started.current=performance.now();
             const opened = await openStream(path, mime, source.request, controller.signal, ()=>player.current,mode==='segments');
             if (controller.signal.aborted) return;
             if (opened) {
               streaming.current = controller;
               releaseStream.current = opened.drained;
+              hasRequest.current = opened.hasRequest;
               setInfo({ name, size: opened.size });
               setSegmented(opened.segmented);
               setStream(opened.url);
@@ -220,10 +227,15 @@ export function FilePreviewWindow({
     const check=()=>{
       clearTimeout(timer);
       if(document.visibilityState==='hidden')return;
-      timer=setTimeout(()=>{
+      const retry=()=>{
         if(document.visibilityState==='visible' && player.current?.readyState===0 && streaming.current &&
           !streaming.current.signal.aborted && !transfer.current)void read('preview',alternative);
-      },12000);
+      };
+      timer=setTimeout(()=>{
+        // Some system players take over playback without ever reaching the service worker.
+        if(alternative==='segments' && !hasRequest.current() && player.current?.networkState===2) retry();
+        else timer=setTimeout(retry,8000);
+      },4000);
     };
     check();
     document.addEventListener('visibilitychange',check);
@@ -256,10 +268,25 @@ export function FilePreviewWindow({
     controls: true,
     src,
     preload: 'metadata',
+    onLoadedData: () => {
+      if (started.current && mime?.startsWith('video/')) {
+        access?.channel?.meter.video('frame',performance.now()-started.current);
+        started.current=0;
+      }
+    },
+    onWaiting: () => {
+      const node=player.current;
+      if(mime?.startsWith('video/') && node && !node.paused && !node.seeking && node.currentTime>0 &&
+         performance.now()-lastWait.current>1000){
+        lastWait.current=performance.now();
+        access?.channel?.meter.video('stall',0);
+      }
+    },
     onError: () => {
       if (alternative && streaming.current && !streaming.current.signal.aborted) {
         void read('preview', alternative);
       } else {
+        if(mime?.startsWith('video/'))access?.channel?.meter.video('error',0);
         streaming.current?.abort();
         setDecodeFailed(true);
       }

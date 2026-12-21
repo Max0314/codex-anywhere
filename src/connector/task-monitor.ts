@@ -3,6 +3,7 @@ import { resolve, relative, isAbsolute, basename } from 'node:path';
 import { watch, type FSWatcher } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 
+import { noticeTitle } from '../shared/notice-title.js';
 type Row = { id: string; rollout_path: string; title?: string };
 type Event = {
   thread: string;
@@ -105,7 +106,7 @@ export class TaskMonitor {
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(resolve(this.home, 'state_5.sqlite'), { readOnly: true });
     try {
-      const columns = 'id,rollout_path' + (titles ? ',substr(title,1,64) AS title' : '');
+      const columns = 'id,rollout_path' + (titles ? ',substr(title,1,512) AS title' : '');
       const query =
         'SELECT ' + columns + " FROM threads WHERE archived=0 AND source IN ('vscode','cli','appServer','exec') ";
       const exact = db.prepare(query + ' AND id=?');
@@ -210,6 +211,7 @@ export class TaskMonitor {
     this.report(event);
   }
   report(event: Event) {
+    if(event.title)event={...event,title:noticeTitle(event.title)};
     if (!this.wanted(event.thread, event.turn) || this.seen.has(event.turn) || !this.emit(event)) return;
     this.seen.add(event.turn);
     if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!);

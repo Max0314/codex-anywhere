@@ -13,7 +13,11 @@ export const updatePhases = [
   'failed',
 ] as const;
 export const updateErrors = ['query', 'signature', 'download', 'install', 'rollback', 'storage'] as const;
+export const installStages=['preflight','drain','files','registration','startup'] as const;
+export const installCauses=['locked','denied','timeout','space','unknown'] as const;
 export type UpdateReport = {
+  stage?:(typeof installStages)[number];
+  cause?:(typeof installCauses)[number];
   version: string;
   seq: number;
   mode: UpdateMode;
@@ -42,6 +46,9 @@ export function cleanReport(raw: Partial<UpdateReport> | null): UpdateReport | n
     mode,
     phase,
     ...(updateErrors.includes(error!) && { error }),
+    ...(phase==='failed' && error==='rollback' && installStages.includes(raw.stage!) && {
+      stage:raw.stage, cause:installCauses.includes(raw.cause!)?raw.cause:'unknown' as const
+    }),
     ...(releaseVersion(latest) && { latest }),
   };
 }

@@ -31,7 +31,7 @@ export type Direct = {
   close: () => void;
   slow: () => void;
 };
-type Meta = { id: string; key: string; nonce: string; size: number };
+type Meta = { id: string; key: string; nonce: string; size: number; retries?: number };
 type Waiting = {
   body?: Uint8Array;
   meta?: Meta;
@@ -72,6 +72,8 @@ export class BulkLink {
   private closed = false;
   direct?: Direct;
   readonly counts = { direct: 0, relay: 0, fallback: 0 };
+  onBody?: (length:number,direct:boolean,retries:number,frame:Frame)=>boolean;
+  onSent?: (length:number,direct:boolean)=>void;
   constructor(
     private control: (frame: Frame) => boolean,
     private relay: (bytes: Uint8Array) => boolean,
@@ -102,6 +104,7 @@ export class BulkLink {
       key: base64urlnopad.encode(key),
       nonce: base64urlnopad.encode(nonce),
       size: encrypted.length,
+      ...(this.counts.fallback ? {retries:this.counts.fallback}:{}),
     };
     key.fill(0);
     const packet = new Uint8Array(22 + encrypted.length);
@@ -121,7 +124,9 @@ export class BulkLink {
           this.direct?.slow();
           this.sendRelay(item.packet);
         },
-        Math.min(6500, 1500 + packet.length / 850),
+        // A slow relay should not cause us to duplicate the full window
+        // whenever a mobile ACK takes a little longer than two seconds.
+        Math.min(6500, 1500 + packet.length / Math.min(850,this.relaySpeed || 850)),
       );
       this.sending += packet.length;
       this.outgoing.set(id, { timer, packet, at: Date.now() });
@@ -136,7 +141,10 @@ export class BulkLink {
       if (this.probes.size > 16) this.probes.delete(this.probes.keys().next().value!);
     }
     if (!this.relay(packet)) this.fail();
-    else this.counts.relay += packet.length;
+    else {
+      this.counts.relay += packet.length;
+      this.onSent?.(packet.length-38,false);
+    }
   }
   private release(id: string) {
     const item = this.outgoing.get(id);
@@ -157,6 +165,7 @@ export class BulkLink {
       const probe = this.probes.get(frame.id);
       if (item) {
         this.counts.direct += item.packet.length;
+        this.onSent?.(item.packet.length-38,true);
         const elapsed = Math.max(1, Date.now() - item.at);
         if (item.packet.length >= 65536) {
           // Includes acknowledgement time on both paths. Ignore brief jitter.
@@ -250,8 +259,9 @@ export class BulkLink {
     this.received.add(id);
     if (this.received.size > 128) this.received.delete(this.received.values().next().value!);
     const frame = item.frame;
+    const binary = this.onBody?.(bytes.length,!!item.direct,item.meta.retries || 0,frame);
     (frame.type === 'response' ? frame.data : frame.payload).data =
-      typeof Buffer !== 'undefined'
+      binary ? bytes : typeof Buffer !== 'undefined'
         ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
         : ((bytes as any).toBase64?.() ?? base64.encode(bytes));
     if (item.direct || size + 22 >= 65536) this.control({ type: 'bulk.ack', id });

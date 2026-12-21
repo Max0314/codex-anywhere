@@ -12,10 +12,17 @@ if(-not $mutex.WaitOne(0)){throw '另一安装任务正在进行'}
 $transaction = $null
 $oldStopped = $false
 $stage = 'preflight'
+$cause = 'unknown'
 function Write-InstallerResult([string]$Result) {
     if($FilesOnly){return}
     try {
         $summary = @{result=$Result;stage=$stage;time=[datetime]::UtcNow.ToString('o')}
+        if($Result -ne 'installed'){
+            $summary.cause = $cause
+            if(Test-Path -LiteralPath (Join-Path $payload 'connector-release.json')){
+                $summary.targetSeq = (Get-Content -LiteralPath (Join-Path $payload 'connector-release.json') -Raw | ConvertFrom-Json).releaseSeq
+            }
+        }
         [IO.File]::WriteAllText((Join-Path $InstallBase 'last-install-result.json'), ($summary | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     } catch { Write-Warning 'Could not save installer status' }
 }
@@ -153,7 +160,13 @@ try {
     Write-Output '安装完成。已有登录和设备身份已保留。'
 } catch {
     $failure = $_
-    $fileLocked = ($failure.Exception.GetBaseException().HResult -band 0xffff) -in @(32,33)
+    $baseError = $failure.Exception.GetBaseException()
+    $nativeCode = $baseError.HResult -band 0xffff
+    $fileLocked = $nativeCode -in @(32,33)
+    if($fileLocked){$cause='locked'}
+    elseif($nativeCode -eq 5 -or $baseError -is [UnauthorizedAccessException]){$cause='denied'}
+    elseif($nativeCode -eq 112){$cause='space'}
+    elseif($baseError -is [TimeoutException] -or $nativeCode -eq 1460){$cause='timeout'}
     if($fileLocked){ Write-InstallerResult 'locked' }else{ Write-InstallerResult 'interrupted' }
     $alreadyRecovered = $false
     if($transaction) {

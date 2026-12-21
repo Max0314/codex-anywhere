@@ -291,10 +291,12 @@ export class CodexAppServer extends EventEmitter {
         path: thread.path || '',
         canAcceptDirectInput: thread.canAcceptDirectInput !== false,
       });
+      const title=thread.name || thread.title || thread.preview || thread.id;
       return {
         id: thread.id,
-        title: thread.name || thread.title || thread.preview || thread.id,
-        preview: thread.preview || '',
+        title,
+        // List search already includes the title. Avoid sending long prompts twice.
+        preview: thread.preview===title ? '' : thread.preview || '',
         cwd: threadCwd,
         updatedAt: thread.recencyAt || thread.updatedAt || thread.createdAt || null,
         status: thread.status?.type || 'unknown',
@@ -430,7 +432,8 @@ export class CodexAppServer extends EventEmitter {
     const questionReplies = ids.size && path
       ? await readRolloutQuestionReplies(path, ids).catch(() => [])
       : [];
-    return { ...page, questionReplies };
+    const skippedQuestionIds=questionReplies.filter(r=>!r.answer).map(r=>r.questionItemId);
+    return { ...page, questionReplies:questionReplies.filter(r=>r.answer), ...(skippedQuestionIds.length && {skippedQuestionIds}) };
   }
 
   async readSessionTurns(threadId: unknown, options: { mode?: string; limit?: unknown; cursor?: unknown } = {}) {

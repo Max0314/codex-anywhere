@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { cleanupInstalled, readOffer, stageWindows } from './owner-update.js';
 import {
-  updateModes,
+  updateModes, installCauses, installStages,
   type UpdateCommand,
   type UpdateMode,
   type UpdatePolicy,
@@ -12,8 +12,15 @@ import {
 } from '../shared/update-policy.js';
 
 type Offer = Awaited<ReturnType<typeof readOffer>>;
-type Settings = { mode: UpdateMode; deferUntil?: number; attempted?: number };
+type Settings = { mode: UpdateMode; deferUntil?: number; attempted?: number; attemptedAt?:number };
+export function installerDetail(result:Record<string,any>,target:number,at:number,now:number){
+  const stamp=Date.parse(result.time);
+  if(!Number.isFinite(at)||!Number.isFinite(stamp)||stamp<at||stamp>now||now-stamp>86400000
+    || result.targetSeq!==target||!['locked','rollback','interrupted'].includes(result.result)||!installStages.includes(result.stage))return {};
+  return {stage:result.stage,cause:installCauses.includes(result.cause)?result.cause:'unknown'};
+}
 type Operations = {
+  detail?:(seq:number,at:number)=>Pick<UpdateReport,'stage'|'cause'>;
   busy: () => boolean;
   report: (report: UpdateReport) => void;
   save: (value: Settings) => void;
@@ -61,7 +68,9 @@ export class AutomaticUpdate {
     return (this.policy?.minimum || 0) > this.status.seq;
   }
   get report() {
-    return { ...this.status };
+    const {attempted,attemptedAt}=this.settings;
+    return {...this.status,...(this.status.error==='rollback' && attempted && attemptedAt
+      ?this.ops.detail?.(attempted,attemptedAt):{})};
   }
   private emit(phase: UpdateReport['phase'], error?: UpdateReport['error']) {
     this.status = { ...this.status, mode: this.settings.mode, phase, error };
@@ -173,7 +182,7 @@ export class AutomaticUpdate {
       this.deferForWork();
       throw Error('任务正在运行，请稍后更新。');
     }
-    this.save({ attempted: this.pending.metadata.releaseSeq, deferUntil: 0 });
+    this.save({ attempted: this.pending.metadata.releaseSeq, attemptedAt:this.ops.now(), deferUntil: 0 });
   }
   async tick() {
     if (this.ops.busy()) this.activity();
@@ -286,6 +295,12 @@ export function windowsUpdates(busy: Operations['busy'], report: Operations['rep
   }
   const updater = new AutomaticUpdate(installed.version, installed.releaseSeq, settings, {
     now: Date.now,
+    detail(seq,at){
+      try{
+        const path=join(root,'..','..','last-install-result.json');
+        return installerDetail(JSON.parse(readFileSync(path,'utf8')),seq,at,Date.now());
+      }catch{return {};}
+    },
     busy,
     report,
     offer: async () => {

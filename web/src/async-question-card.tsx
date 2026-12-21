@@ -9,9 +9,12 @@ export function AsyncQuestionCard({
   onReply,
   timelineId,
   forwarded = false,
+  closure, onDismiss,
 }: {
   timelineId?: string;
   forwarded?: boolean;
+  closure?:import('./question-state').QuestionClosure;
+  onDismiss?:()=>void;
   questions: AsyncQuestion[];
   answers: ReadonlyMap<string, string>;
   disabled: boolean;
@@ -61,7 +64,7 @@ export function AsyncQuestionCard({
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="m3 8 3 3 7-7" />
             </svg>
-            {questions.length > 1
+            {questions.some(q=>answers.get(q.id)==='') ? (questions.every(q=>answers.get(q.id)==='')?t('已跳过','Skipped'):t('已处理','Resolved')) : questions.length > 1
               ? t(`已回答 ${questions.length} 个问题`, `${questions.length} questions answered`)
               : t('已回答', 'Answered')}
           </span>
@@ -73,16 +76,17 @@ export function AsyncQuestionCard({
           {questions.map((question) => (
             <section key={question.id}>
               <p className="async-question-title">{question.title}</p>
-              <p className="async-question-answer">{answers.get(question.id)}</p>
+              <p className="async-question-answer">{answers.get(question.id)||t('已跳过','Skipped')}</p>
             </section>
           ))}
         </div>
       </details>
     );
 
-  return (
+  const form=(
     <form
-      data-timeline-id={timelineId}
+      data-waiting={closure?undefined:true}
+      data-timeline-id={closure?undefined:timelineId}
       className="async-question-card"
       onSubmit={(event) => {
         event.preventDefault();
@@ -98,7 +102,7 @@ export function AsyncQuestionCard({
           <fieldset key={question.id} disabled={disabled || submitting || answer !== undefined}>
             <legend>{question.title}</legend>
             {answer !== undefined ? (
-              <p className="async-question-answer">{answer}</p>
+              <p className="async-question-answer">{answer||t('已跳过','Skipped')}</p>
             ) : (
               <>
                 {question.options.length > 0 && (
@@ -163,6 +167,7 @@ export function AsyncQuestionCard({
             </span>
           )}
           {failed && <span role="alert">{t('回答未发送，请重试。', 'Answer was not sent. Please retry.')}</span>}
+          {!closure && onDismiss && <button type="button" disabled={submitting} onClick={onDismiss}>{t('收起','Dismiss')}</button>}
           <button type="submit" disabled={disabled || submitting || !ready || !onReply}>
             {submitting ? t('正在发送…', 'Sending…') : t('发送回答', 'Send answer')}
           </button>
@@ -170,4 +175,10 @@ export function AsyncQuestionCard({
       )}
     </form>
   );
+  if(!closure)return form;
+  return <details data-timeline-id={timelineId} className="async-question-card answered">
+    <summary><span>{closure==='continued'?t('已继续对话','Conversation continued'):closure==='ended'?t('本轮已结束','Turn ended'):t('问题已收起','Dismissed')}</span>
+      <span>{t('展开问题','View questions')}</span></summary>
+    {form}
+  </details>;
 }

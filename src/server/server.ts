@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { unpack, wire } from '../shared/bulk-link.js';
+import { NetworkSampler } from './network-sampler.js';
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
@@ -112,6 +113,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const activeClients = () => new Map([...clients].filter(([, socket]) => !owner || leases.has(socket) && owner.valid(leases.get(socket)!)));
   const activeConnectors = () => new Map([...connectors].filter(([, socket]) => !owner || leases.has(socket) && !leases.get(socket)!.legacy && owner.valid(leases.get(socket)!)));
   const notifyPeers=new WeakSet<AliveWebSocket>();
+  const sampler=new NetworkSampler<AliveWebSocket>();
   if(owner?.multiAccount){
     const connection=(d:import('./account-state.js').AccountDevice)=>{
       const socket=connectors.get(connectorKey(d.sub,d.routeId!));
@@ -124,6 +126,18 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       if(socket&&notifyPeers.has(socket))safeSend(socket,{type:'relay.notify.config',config});
     };
     owner.rollout.online=d=>Boolean(connection(d));
+    owner.rollout.collectNetwork=async()=>{
+      const results=await sampler.read([...activeClients().values()],(socket,challenge)=>{
+        safeSend(socket,{type:'relay.network.read',challenge});
+      });
+      const devices=owner.activeDevices();
+      return results.flatMap(row=>{
+        const lease=row && leases.get(row.client);
+        if(!row||!lease||!owner.valid(lease)||lease.device.role!=='client')return [];
+        const d=devices.find(d=>d.role==='connector'&&d.sub===lease.device.sub&&d.routeId===row.route);
+        return d&&connection(d)?[{device:d,sample:row.data}]:[];
+      });
+    };
     owner.rollout.deliver=(d,action)=>safeSend(connection(d),{type:'relay.update.command',action,policy:owner.rollout.policy(d)});
   }
   const sendPresence = () => {
@@ -243,6 +257,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           if(target.bufferedAmount>12*1024*1024){target.close(1013,'bulk congestion');return;}
           target.send(wire(meta.role==='client'?meta.id:meta.deviceId,body));
           return;
+        }
+        if(owner?.multiAccount&&meta.role==='client'&&message.type==='relay.network.sample'){
+          sampler.receive(socket,message);return;
         }
         if(owner?.multiAccount&&meta.role==='connector'&&['relay.notify.hello','relay.notify.event'].includes(message.type)){
           const d=leases.get(socket)!.device;

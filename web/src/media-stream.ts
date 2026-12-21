@@ -55,6 +55,8 @@ export function mediaReader(opened: OpenedDownload, request: BridgeRequest, sign
 
 async function workerReady() {
   if (!navigator.serviceWorker || !window.isSecureContext) return false;
+  // Re-registering for each preview can block on the mobile network.
+  if(navigator.serviceWorker.controller?.scriptURL===new URL('/media-worker.js',location.href).href)return true;
   await navigator.serviceWorker.register('/media-worker.js', { scope: '/', updateViaCache: 'none' });
   await navigator.serviceWorker.ready;
   for (let i = 0; i < 50; i++) {
@@ -122,11 +124,12 @@ export async function openStream(
       },
       { once: true },
     );
-    return { url, size, segmented, drained: () => drained };
+    return { url, size, segmented, drained: () => drained, hasRequest:()=>true };
   }
   const url = '/_local-media/' + crypto.randomUUID();
   let tail = Promise.resolve();
   // A single download lease has one reader. Serialize overlapping Safari range probes.
+  let requested=false;
   const receive = (event: MessageEvent) => {
     if (
       event.source !== navigator.serviceWorker.controller ||
@@ -135,6 +138,7 @@ export async function openStream(
       !event.ports[0]
     )
       return;
+    requested=true;
     const port = event.ports[0];
     port.onmessage = ({ data: offset }) => {
       tail = tail
@@ -159,5 +163,5 @@ export async function openStream(
     },
     { once: true },
   );
-  return { url, size, segmented, drained: () => drained };
+  return { url, size, segmented, drained: () => drained, hasRequest:()=>requested };
 }

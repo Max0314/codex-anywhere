@@ -10,20 +10,24 @@ const MAX_CACHE_ENTRIES = 12;
 type Index = {
   signature: string; identity: string; size: number; offset: number; tail: Buffer;
   replies: Map<string, QuestionReply>;
+  overflow: boolean;
 };
 const cache = new Map<string, Index>();
-const pending = new Map<string, Promise<QuestionReply[]>>();
+const pending = new Map<string, Promise<Index>>();
 
-// Read all history in bounded chunks, retaining only requested answer metadata.
-// Large tool/image rows are skipped without retaining or decoding their bodies.
-export function readRolloutQuestionReplies(filePath: string, ids?: ReadonlySet<string>): Promise<QuestionReply[]> {
+// Conversation and live reads often ask for overlapping sets. Share one
+// append-aware index per file, then project only the caller's requested IDs.
+export async function readRolloutQuestionReplies(filePath: string, ids?: ReadonlySet<string>): Promise<QuestionReply[]> {
   const wanted = ids ? new Set(ids) : undefined;
-  const key = JSON.stringify([filePath, wanted ? [...wanted].sort() : null]);
-  const active = pending.get(key);
-  if (active) return active;
-  const read = scan(filePath, key, wanted).finally(() => { pending.delete(key); });
-  pending.set(key, read);
-  return read;
+  let read = pending.get(filePath);
+  if (!read) {
+    read = scan(filePath).finally(() => pending.delete(filePath));
+    pending.set(filePath, read);
+  }
+  let index = await read;
+  if (index.overflow && wanted && [...wanted].some(id=>!index.replies.has(id)))
+    index = await scan(filePath, wanted);
+  return [...index.replies.values()].filter(r => !wanted || wanted.has(r.questionItemId));
 }
 
 async function tail(handle: FileHandle, size: number) {
@@ -32,20 +36,24 @@ async function tail(handle: FileHandle, size: number) {
   return bytes.subarray(0, bytesRead);
 }
 
-async function scan(filePath: string, key: string, wanted?: ReadonlySet<string>): Promise<QuestionReply[]> {
+async function scan(filePath: string, wanted?: ReadonlySet<string>): Promise<Index> {
+  const key = filePath;
   const handle = await open(filePath, 'r');
   try {
     const info = await handle.stat();
     const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
     const signature = `${identity}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-    const previous = cache.get(key);
+    const previous = wanted ? undefined : cache.get(key);
     if (previous?.signature === signature) {
       cache.delete(key); cache.set(key, previous);
-      return [...previous.replies.values()];
+      return previous;
     }
     const append = previous && previous.identity === identity && info.size > previous.size
       && previous.tail.equals(await tail(handle, previous.size));
     const replies = new Map(append ? previous.replies : []);
+    let overflow = append ? previous.overflow : false;
+    const weight = (r: QuestionReply) => r.questionItemId.length+r.question.length+r.answer.length;
+    let retained = [...replies.values()].reduce((n,r)=>n+weight(r),0);
     let position = append ? previous.offset : 0;
     let offset = position;
     let parts: Buffer[] = [];
@@ -63,22 +71,42 @@ async function scan(filePath: string, key: string, wanted?: ReadonlySet<string>)
         if (length > MAX_ROW_BYTES) { skipped = true; parts = []; }
         if (!skipped) parts.push(chunk.subarray(start, end));
         if (end === bytesRead) break;
-        if (!skipped) collect(Buffer.concat(parts, length).toString('utf8'), replies, wanted);
+        if (!skipped && length) {
+          const line = parts.length === 1 ? parts[0] : Buffer.concat(parts, length);
+          // Do not decode normal tool results and images into JS strings.
+          if (line.includes('send_user_message_question_reply')) {
+            for(const reply of collect(line.toString('utf8'))) {
+              if(wanted && !wanted.has(reply.questionItemId))continue;
+              const old = replies.get(reply.questionItemId);
+              if(old){retained-=weight(old);replies.delete(reply.questionItemId);}
+              replies.set(reply.questionItemId,reply);
+              retained+=weight(reply);
+              while (!wanted && (retained>1024*1024 || replies.size>1024)){
+                overflow=true;
+                const first = replies.values().next().value!;
+                replies.delete(first.questionItemId);
+                retained-=weight(first);
+              }
+            }
+          }
+        }
         offset = position + end + 1;
         parts = []; length = 0; skipped = false;
         start = end + 1;
       }
       position += bytesRead;
     }
-    cache.delete(key);
-    cache.set(key, { signature, identity, size: info.size, offset, replies, tail: await tail(handle, info.size) });
-    if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
-    return [...replies.values()];
+    const index = {signature, identity,size:info.size,offset,replies,overflow,tail:await tail(handle,info.size)};
+    if (!wanted) {
+      cache.delete(key);
+      cache.set(key,index);
+      if (cache.size>MAX_CACHE_ENTRIES)cache.delete(cache.keys().next().value!);
+    }
+    return index;
   } finally { await handle.close(); }
 }
 
-function collect(line: string, replies: Map<string, QuestionReply>, wanted?: ReadonlySet<string>) {
-  if (!line.includes('send_user_message_question_reply')) return;
+function collect(line: string): QuestionReply[] {
   try {
     const row = JSON.parse(line);
     const payload = row.payload || {};
@@ -86,8 +114,18 @@ function collect(line: string, replies: Map<string, QuestionReply>, wanted?: Rea
       ? (Array.isArray(payload.content) ? payload.content.map((part: { text?: string }) => part.text || '').join('\n') : '')
       : row.type === 'event_msg' && payload.type === 'user_message' ? String(payload.message || payload.text || '') : '';
     const message = input ? parseUserMessage(input) : toolOutputUserMessage(row);
-    for (const reply of message?.questionReplies || []) {
-      if (!wanted || wanted.has(reply.questionItemId)) replies.set(reply.questionItemId, reply);
-    }
-  } catch { /* Incomplete and malformed records are not answers. */ }
+    if(message?.questionReplies)return message.questionReplies;
+    // Explicit Desktop skips are read-only markers. Never accept empty answers in outbound requests.
+    const envelope=/^\s*<send_user_message_question_reply>([\s\S]{1,256000})<\/send_user_message_question_reply>\s*$/.exec(input);
+    if(!envelope)return [];
+    const parsed=JSON.parse(envelope[1]);
+    const rows=Array.isArray(parsed)?parsed:[parsed];
+    if(rows.length>32)return [];
+    return rows.flatMap(row=>{
+      if(row?.skipped!==true && row?.status!=='skipped')return [];
+      const id=row.questionItemId;
+      if(typeof id!=='string'||id.length>1024||!id)return [];
+      return [{questionItemId:id,question:'',answer:''}];
+    });
+  } catch { return []; }
 }

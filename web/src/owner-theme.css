@@ -811,6 +811,13 @@ html[data-theme] .brand-mark { background: var(--ui-text); color: var(--ui-bg); 
 .update-actions input{min-width:0;width:5em;font-size:16px}
 .update-actions .update-primary{background:#1666cd;color:white;border-color:transparent}
 .update-panel :disabled{opacity:.55}
+.network-panel .update-actions{justify-content:space-between}
+.owner-device-dialog .network-summary{font-size:14px;line-height:1.55;color:var(--ui-text);margin:12px 0 8px}
+.network-panel dl{display:grid;grid-template-columns:1fr 1fr;gap:12px 8px;margin-bottom:0}
+.network-panel dt,.network-panel small{font-size:12px;color:var(--ui-muted)}
+.network-panel dd{margin:2px 0;font-variant-numeric:tabular-nums}
+.network-panel .update-title span{white-space:normal;text-align:right}
+@media(max-width:360px){.owner-device-dialog .update-tabs{flex-wrap:wrap}.owner-device-dialog .update-tabs button{flex-basis:44%}}
 .update-notice{position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);left:50%;transform:translateX(-50%);z-index:85;width:max-content;max-width:92vw;background:var(--ui-raised);border:1px solid var(--ui-border);box-shadow:var(--ui-shadow);border-radius:14px;padding:2px}
 .update-notice button{border:0;background:transparent}
 @media(max-width:480px){.owner-device-dialog:has(.update-tabs){padding:16px;min-width:0}.update-actions button{padding:6px 8px}.update-tabs button{font-size:12px}}

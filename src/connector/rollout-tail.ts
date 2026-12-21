@@ -202,6 +202,9 @@ type CachedRollout = RolloutSnapshot & {
   fileIdentity: string; mtimeMs: number; ctimeMs: number; tail: Buffer;
 };
 const rolloutCache = new Map<string, CachedRollout>();
+// Only the latest conversation page. The live tail has its own append-aware cache.
+type ConversationPage = Awaited<ReturnType<typeof readHistoryPage>>;
+const headPages = new Map<string, { signature: string; page: ConversationPage }>();
 type CachedGeneratedImages = {
   signature: string; fileIdentity: string; fileSize: number; parsedOffset: number; floor: number;
   tail: Buffer; rows: RolloutRow[]; items: RolloutItem[];
@@ -313,7 +316,18 @@ export async function readRolloutTail(options: RolloutOptions) {
   try {
     const fileStat = await handle.stat();
     if (options.paged) {
-      return await readHistoryPage(handle, fileStat.size, threadId, options.cursor);
+      if (options.cursor) return await readHistoryPage(handle, fileStat.size, threadId, options.cursor);
+      const signature = JSON.stringify([threadId,fileStat.dev,fileStat.ino,fileStat.birthtimeMs,
+        fileStat.size,fileStat.mtimeMs,fileStat.ctimeMs]);
+      const cached = headPages.get(filePath);
+      if (cached?.signature === signature) return structuredClone(cached.page);
+      const page = await readHistoryPage(handle, fileStat.size, threadId);
+      headPages.delete(filePath);
+      if (JSON.stringify(page).length <= 512 * 1024) {
+        headPages.set(filePath,{signature,page:structuredClone(page)});
+        if (headPages.size > 6) headPages.delete(headPages.keys().next().value!);
+      }
+      return page;
     }
     const cached = rolloutCache.get(filePath);
     const fileIdentity = `${fileStat.dev}:${fileStat.ino}:${fileStat.birthtimeMs}`;
@@ -416,7 +430,7 @@ async function readHistoryPage(
     turnProgress: { plan: progress.plan, files: progress.files },
     contextUsage: encodedCursor
       ? undefined
-      : latestContextUsage(window.rows) || await findLatestContextUsageBefore(handle, window.firstCompleteOffset),
+      : latestContextUsage(window.rows) || await findLatestContextUsageBefore(handle, window.firstCompleteOffset, MAX_VISIBLE_HISTORY_SCAN_BYTES),
     lastCompactionAt: latestCompactionTime(window.rows),
   };
 }
@@ -435,7 +449,8 @@ async function progressForHistoryPage(
     ? await findLatestFileProgressBefore(handle, firstCompleteOffset)
     : { patchFiles: new Set<string>() });
   const progress = updateTurnProgress(priorProgress, rows, activity.status);
-  if (activity.status !== 'unknown' && !progress.plan && firstCompleteOffset > 0) {
+  if (activity.status !== 'unknown' && !progress.plan && firstCompleteOffset > 0 &&
+      !rows.some(row => row.payload?.type === 'task_started')) {
     progress.plan = await findLatestPlanBefore(handle, firstCompleteOffset);
   }
   return progress;
@@ -475,7 +490,8 @@ async function initializeSnapshot(handle: FileHandle, fileSize: number, options:
     ? await findLatestFileProgressBefore(handle, window.firstCompleteOffset)
     : { patchFiles: new Set<string>() };
   const progress = updateTurnProgress(priorProgress, window.rows, activity.status);
-  if (activity.status !== 'unknown' && !progress.plan && window.firstCompleteOffset > 0) {
+  if (activity.status !== 'unknown' && !progress.plan && window.firstCompleteOffset > 0 &&
+      !window.rows.some(row => row.payload?.type === 'task_started')) {
     progress.plan = await findLatestPlanBefore(handle, window.firstCompleteOffset);
   }
   let toolPurpose = updateToolPurpose('', window.rows, activity.status);
@@ -498,7 +514,7 @@ async function initializeSnapshot(handle: FileHandle, fileSize: number, options:
     mapping: mapped.state,
     lastCompactionAt: latestCompactionTime(window.rows),
     contextUsage: latestContextUsage(window.rows)
-      || await findLatestContextUsageBefore(handle, window.firstCompleteOffset),
+      || await findLatestContextUsageBefore(handle, window.firstCompleteOffset, MAX_VISIBLE_HISTORY_SCAN_BYTES),
   };
 }
 
@@ -563,7 +579,7 @@ async function readVisibleRows(handle: FileHandle, end: number, chunkBytes: numb
 }
 
 async function readCompleteRows(
-  handle: FileHandle, start: number, end: number, dropLeadingPartial: boolean,
+  handle: FileHandle, start: number, end: number, dropLeadingPartial: boolean, markers?: string[],
 ): Promise<CompleteRows> {
   const length = Math.max(0, end - start);
   if (!length) return { rows: [], parsedOffset: start, firstCompleteOffset: start };
@@ -572,6 +588,10 @@ async function readCompleteRows(
   const data = bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
   let begin = 0;
   const recoveredRows: RolloutRow[] = [];
+  if (markers && !markers.some(marker => data.includes(marker))) {
+    const newline = dropLeadingPartial ? data.indexOf(10) : -1;
+    return {rows:[], parsedOffset:end, firstCompleteOffset:dropLeadingPartial && newline<0 ? end : start+newline+1};
+  }
   if (dropLeadingPartial) {
     const firstNewline = data.indexOf(0x0a);
     if (firstNewline < 0) return { rows: [], parsedOffset: start, firstCompleteOffset: end };
@@ -737,7 +757,7 @@ async function findLatestModelSettingsBefore(
   while (cursor > earliestOffset) {
     const start = Math.max(earliestOffset, cursor - ACTIVITY_SCAN_CHUNK_BYTES);
     const readEnd = Math.min(endOffset, cursor + PLAN_SCAN_OVERLAP_BYTES);
-    const window = await readCompleteRows(handle, start, readEnd, start > 0);
+    const window = await readCompleteRows(handle, start, readEnd, start > 0, ['turn_context','thread_settings_applied']);
     for (let index = window.rows.length - 1; index >= 0; index -= 1) {
       const rowSettings = modelSettingsFromRow(window.rows[index]);
       if (!rowSettings) continue;
@@ -1044,7 +1064,7 @@ async function mappingStateBefore(
     tools: emptyToolSummary(),
   };
   const [settings, tools] = await Promise.all([
-    findLatestModelSettingsBefore(handle, endOffset),
+    findLatestModelSettingsBefore(handle, endOffset, Math.max(0, endOffset-MAX_VISIBLE_HISTORY_SCAN_BYTES)),
     findCurrentToolSummaryBefore(handle, endOffset),
   ]);
   return { currentTurnId, settings, tools };
@@ -1053,8 +1073,9 @@ async function mappingStateBefore(
 async function findCurrentToolSummaryBefore(handle: FileHandle, endOffset: number) {
   let cursor = endOffset;
   const summary = emptyToolSummary();
-  while (cursor > 0) {
-    const start = Math.max(0, cursor - ACTIVITY_SCAN_CHUNK_BYTES);
+  const floor = Math.max(0, endOffset-MAX_VISIBLE_HISTORY_SCAN_BYTES);
+  while (cursor > floor) {
+    const start = Math.max(floor, cursor - ACTIVITY_SCAN_CHUNK_BYTES);
     const window = await readCompleteRows(handle, start, cursor, start > 0);
     for (let index = window.rows.length - 1; index >= 0; index -= 1) {
       const row = window.rows[index];
@@ -1406,11 +1427,12 @@ function latestCompactionTime(rows: RolloutRow[]) {
   return 0;
 }
 
-async function findLatestContextUsageBefore(handle: FileHandle, endOffset: number) {
+async function findLatestContextUsageBefore(handle: FileHandle, endOffset: number, maxBytes = endOffset) {
   let cursor = endOffset;
-  while (cursor > 0) {
-    const start = Math.max(0, cursor - CONTEXT_USAGE_SCAN_CHUNK_BYTES);
-    const window = await readCompleteRows(handle, start, cursor, start > 0);
+  const floor = Math.max(0, endOffset-maxBytes);
+  while (cursor > floor) {
+    const start = Math.max(floor, cursor - CONTEXT_USAGE_SCAN_CHUNK_BYTES);
+    const window = await readCompleteRows(handle, start, cursor, start > 0, ['token_count']);
     const usage = latestContextUsage(window.rows);
     if (usage) return usage;
     if (start === 0) break;

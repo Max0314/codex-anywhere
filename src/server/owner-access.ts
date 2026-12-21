@@ -705,6 +705,10 @@ export class OwnerAccess {
       }
       if (this.multiAccount && /^\/api\/devices(?:\/|$)/.test(path)
         && request.headers["x-codex-account"] !== this.accountKey(session.sub)) fail(409, "account_changed");
+      if (this.multiAccount && path === "/api/devices/network" && request.method==="GET") {
+        json(200,await this.rollout.network(session.sub));
+        return true;
+      }
       if (this.multiAccount && path === "/api/devices/updates" && request.method==="GET") {
         json(200,this.rollout.list(session.sub,url.searchParams.get('admin')==='1'));
         return true;
