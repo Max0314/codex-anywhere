@@ -2,13 +2,15 @@ import type { BridgeRequest } from './bridge-request-manager';
 import type { OpenedDownload, DownloadFileChunk } from './app-types';
 import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
 import { mediaType } from './file-utils';
+import { runResumableDownloadRequest } from './download-resume';
 
 export const mediaLimit = 96 * 1024 * 1024;
 const block = 384 * 1024;
 
 // The first metadata probe and random seeks read only what was requested.
 // After two consecutive blocks, read ahead on negotiated windowed leases.
-export function mediaReader(opened: OpenedDownload, request: BridgeRequest, signal: AbortSignal) {
+export function mediaReader(opened: OpenedDownload, request: BridgeRequest, signal: AbortSignal,
+  bufferedSeconds: () => number = () => 0) {
   const { downloadId, downloadToken, size } = opened;
   const windowed = opened.window === 4 && opened.chunkBytes === block;
   const cache = new Map<number, Promise<Uint8Array>>();
@@ -18,11 +20,19 @@ export function mediaReader(opened: OpenedDownload, request: BridgeRequest, sign
   const read = (offset: number) => {
     const cached = cache.get(offset);
     if (cached) return cached;
-    const flight = request<DownloadFileChunk>(
-      'file.download.chunk',
-      { downloadId, downloadToken, offset, waitForSlot: true },
-      { signal, timeoutMs: 24000 },
-    )
+    // Seekable reads are idempotent. Stay inside the worker's 30s range deadline.
+    const deadline = performance.now() + 24000;
+    const requestId = globalThis.crypto?.randomUUID?.();
+    const flight = runResumableDownloadRequest({
+      signal,
+      isReady: () => true,
+      request: () => {
+        const timeoutMs = Math.ceil(deadline - performance.now());
+        if (timeoutMs <= 0) throw Error('media_timeout');
+        return request<DownloadFileChunk>('file.download.chunk',
+          { downloadId, downloadToken, offset, waitForSlot: true }, { signal, timeoutMs, requestId });
+      },
+    })
       .then((chunk) => decodeDownloadChunk(chunk, offset, size))
       .finally(() => {
         flights--;
@@ -43,7 +53,9 @@ export function mediaReader(opened: OpenedDownload, request: BridgeRequest, sign
     const start = windowed ? Math.floor(offset / block) * block : offset;
     const pending = read(start);
     if (windowed && start === previous + block && previous >= 0) {
-      for (let at = start + block; flights < 4 && at <= start + 3 * block && at < size; at += block) read(at);
+      const seconds = bufferedSeconds();
+      const ahead = seconds >= 10 ? 0 : seconds >= 5 ? 1 : 3;
+      for (let at = start + block; flights < 4 && at <= start + ahead * block && at < size; at += block) read(at);
     }
     previous = start;
     const part = await pending;
@@ -76,7 +88,9 @@ export async function openStream(
   signal: AbortSignal,
   player: () => HTMLMediaElement | null,
   compatibility = false,
+  channel?: Pick<import('./secure-channel-client').BrowserSecureChannel, 'preferTransfer'> | null,
 ) {
+  const began = performance.now();
   const segmented =
     compatibility ||
     !(await Promise.race([
@@ -91,13 +105,23 @@ export async function openStream(
   });
   validateDownloadCapability(opened);
   const { downloadId, downloadToken, size } = opened;
+  const wait = 150 - (performance.now() - began);
+  if (opened.seek && wait > 0) await channel?.preferTransfer(wait,signal);
   const close = () =>
     request('file.download.close', { downloadId, downloadToken }, { timeoutMs: 4000 }).catch(() => {});
   if (!opened.seek || signal.aborted || !size || mediaType(opened.name) !== type) {
     await close();
     return;
   }
-  const read = mediaReader(opened, request, signal);
+  const read = mediaReader(opened, request, signal, () => {
+    const video = player();
+    if (!video) return 0;
+    const { buffered, currentTime } = video;
+    for (let i = 0; i < buffered.length; i++) {
+      if (buffered.start(i) <= currentTime && buffered.end(i) > currentTime) return buffered.end(i) - currentTime;
+    }
+    return 0;
+  });
   if (segmented) {
     const source = new MediaSource();
     const url = URL.createObjectURL(source);

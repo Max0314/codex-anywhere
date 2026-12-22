@@ -237,6 +237,7 @@ export class ConnectorSecureChannels {
             }).finally(()=>{state.queued=(state.queued??1)-1;});
           },fail);
         if(request.direct===true)link.direct=createWorkerPath(link);
+        if(request.direct===true && request.trickle===1)link.signal({support:1,available:!!link.direct});
         return;
       }
       await this.dispatch(clientId,state,request);
@@ -267,6 +268,7 @@ export class ConnectorSecureChannels {
               ? FILE_REQUEST_RESULT_TTL_MS : DEFAULT_REQUEST_RESULT_TTL_MS,
             () => this.handleRequest({
               ...request, action, clientId,
+              directDownload: action === 'file.download.chunk' && !!state.bulk?.fastPath,
               clientDeviceId: state.acceptance.transcript.initiator.id,
             }));
         } catch (error) {
@@ -289,7 +291,7 @@ export class ConnectorSecureChannels {
       const { clientId: _clientId, ...payload } = response;
       if(state.bulk && payload.ok && payload.data){
         if(['file.download.open','file.upload.begin'].includes(action))payload.data={...payload.data,window:4,
-          ...(action==='file.download.open'?{chunkBytes:DOWNLOAD_CHUNK_BYTES}:{})};
+          ...(action==='file.download.open'?{chunkBytes:DOWNLOAD_CHUNK_BYTES,maxWindow:6}:{})};
         if(['file.download.chunk','attachment.read','engine.image.read'].includes(action) && state.bulk.send(payload))return;
       }
       this.send({ type: 'secure', clientId, envelope: state.codec.seal(payload) });

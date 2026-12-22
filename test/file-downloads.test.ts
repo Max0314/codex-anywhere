@@ -110,6 +110,26 @@ test('paced reads resume after the rate window and respect revocation while wait
   await pending;
 });
 
+test('only the trusted path flag speeds up continuous refill, relay keeps its former rate', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bridge-refill-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'clip.mp4');
+  await writeFile(path, Buffer.alloc(3 * DOWNLOAD_CHUNK_BYTES));
+  let now = 1000;
+  const downloads = new DownloadManager({ auditPath: null, clock: () => now, rateWindowMs: 1000,
+    maxChunksPerWindow: 1, allowAnyFileDownload: true });
+  t.after(() => downloads.closeAll());
+  const lease = await downloads.open({path,confirmed:true},'client');
+  const first = await downloads.read({...lease,offset:0},'client');
+  const next = {...lease, offset:first.nextOffset, direct:true};
+  now += 249;
+  await assert.rejects(downloads.read(next,'client'),/download_rate_limited/);
+  now += 188;
+  const second = await downloads.read(next,'client',true);
+  now += 250;
+  await assert.rejects(downloads.read({...lease,offset:second.nextOffset},'client'),/download_rate_limited/);
+});
+
 test('download capabilities expire and chunk requests are rate limited', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'bridge-download-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

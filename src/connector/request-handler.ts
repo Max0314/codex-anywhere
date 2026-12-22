@@ -19,6 +19,7 @@ type BridgeRequest = {
   requestId?: string;
   clientId?: string;
   clientDeviceId?: string;
+  directDownload?: boolean;
 };
 type CodexGateway = {
   readonly appServerState?: 'idle' | 'starting' | 'ready' | 'failed';
@@ -81,7 +82,7 @@ type Dependencies = {
   downloads: {
     browse?(payload: Payload, cwd: string): Promise<any>;
     open(payload: Payload, clientId?: string): Promise<any>;
-    read(payload: Payload, clientId?: string): Promise<any>;
+    read(payload: Payload, clientId?: string, direct?: boolean): Promise<any>;
     readMarkdown(payload: Payload): Promise<any>;
     readText(payload: Payload): Promise<any>;
     close(payload: Payload, clientId?: string): Promise<any>;
@@ -97,6 +98,7 @@ type DispatchContext = Dependencies & Required<Pick<BridgeRequest, 'action'>> & 
   requestId?: string;
   clientId?: string;
   clientDeviceId?: string;
+  directDownload?: boolean;
   getDesktopStatuses(): SessionStatusSnapshot | null;
   refreshDesktopThreads(callerThreadId: unknown): void;
 };
@@ -154,7 +156,7 @@ export function createRequestHandler({
       const run = () => {
         if (process.env.BRIDGE_OWNER_MODE === '1' && action === 'turn.start' && payload.intent === 'start' && payload.threadId && codex.getActiveTurn(payload.threadId)) throw new Error('turn_changed');
         return dispatchAction({
-        action, payload, requestId, clientId, clientDeviceId,
+        action, payload, requestId, clientId, clientDeviceId, directDownload: message.directDownload,
         codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser,
         networkAccess, allowFullAccess, getDesktopStatuses, refreshDesktopThreads,
         });
@@ -178,7 +180,7 @@ export function createRequestHandler({
 }
 
 async function dispatchAction({
-  action, payload, requestId, clientId, clientDeviceId,
+  action, payload, requestId, clientId, clientDeviceId, directDownload,
   codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser,
   networkAccess, allowFullAccess, getDesktopStatuses, refreshDesktopThreads,
 }: DispatchContext) {
@@ -420,7 +422,7 @@ async function dispatchAction({
     return downloads.browse(payload, await codex.projectDirectory(String(payload.threadId || '')));
   }
   if (action === 'file.download.open') return downloads.open(payload, downloadOwner);
-  if (action === 'file.download.chunk') return downloads.read(payload, downloadOwner);
+  if (action === 'file.download.chunk') return downloads.read(payload, downloadOwner, directDownload);
   if (action === 'file.download.close') return downloads.close(payload, downloadOwner);
   if (action === 'file.markdown.read') return downloads.readMarkdown(payload);
   if (action === 'file.text.read') return downloads.readText(payload);

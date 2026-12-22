@@ -32,11 +32,25 @@ export class BrowserSecureChannel {
   private bulk?: BulkLink;
   readonly meter=new NetworkMeter();
   warmTransfer(){this.bulk?.direct?.warm();}
+  preferTransfer(ms: number, signal: AbortSignal) {
+    return this.bulk?.direct?.prefer?.(ms, signal);
+  }
+  directReady() { return !!this.bulk?.direct?.ready?.(); }
   sample(){
     const data=this.meter.snapshot(this.bulk?.counts.fallback||0);
     return {route:this.routeDeviceId,data};
   }
-  private resetNetwork=()=>this.bulk?.direct?.close();
+  private preheat?: ReturnType<typeof setTimeout>;
+  private networkType?: string;
+  private resetNetwork = (event: Event) => {
+    if (document.visibilityState === 'hidden') return;
+    const type = (navigator as any).connection?.type;
+    const force = event.type === 'online' || (!!type && type !== this.networkType);
+    this.networkType = type;
+    // Chromium also fires change for fluctuating RTT/downlink estimates.
+    if (event.type === 'change' && !force) return;
+    this.bulk?.direct?.changed?.(force);
+  };
   binary(route:string,body:Uint8Array) {
     if (route===this.routeDeviceId) this.bulk?.receive(body);
   }
@@ -59,6 +73,7 @@ export class BrowserSecureChannel {
   }) {
     this.identity = identity;
     this.routeDeviceId = routeDeviceId;
+    this.meter.scope(identity.id, routeDeviceId);
     this.send = send;
     this.onFrame = frame=>{this.meter.response(frame);onFrame(frame);};
     this.onReady = onReady;
@@ -106,14 +121,25 @@ export class BrowserSecureChannel {
             data=>this.send({type:'secure',deviceId:this.routeDeviceId,envelope:codec.seal(data)}),
             body=>this.send(wire(this.routeDeviceId,body)),this.onFrame,()=>this.fail());
           if(frame.direct!==false && typeof RTCPeerConnection!=='undefined' && typeof globalThis.crypto?.randomUUID==='function')
-            link.direct=createBrowserPath(link,RTCPeerConnection,path=>this.meter.selected(path));
+            link.direct=createBrowserPath(link,RTCPeerConnection,path=>this.meter.selected(path),
+              (event,ms)=>this.meter.pathEvent(event, ms));
           link.onBody=(length,direct,retries,frame)=>this.meter.decoded(frame,length,direct,retries);
           link.onSent=(length,direct)=>this.meter.body(length,direct);
           if(link.direct){
+            this.networkType=(navigator as any).connection?.type;
             window.addEventListener('online',this.resetNetwork);
+            document.addEventListener('visibilitychange',this.resetNetwork);
             (navigator as any).connection?.addEventListener('change',this.resetNetwork);
-          }
-          if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct})) {this.fail();return true;}
+            const warmWhenIdle = () => {
+              if(this.bulk===link && document.visibilityState==='visible' && navigator.onLine !== false &&
+                  !(navigator as any).connection?.saveData) link.direct?.preheat?.();
+            };
+            this.preheat = setTimeout(() => {
+              if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(warmWhenIdle, {timeout: 1500});
+              else warmWhenIdle();
+            }, 900);
+          } else if (frame.direct !== false) this.meter.pathEvent('unsupported');
+          if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct,trickle:1})) {this.fail();return true;}
         }
         this.meter.ready();
         this.onReady();
@@ -146,13 +172,15 @@ export class BrowserSecureChannel {
     if (!this.ready || !this.codec || options?.signal.aborted) return false;
     try {
       if(frame.type==='request')this.meter.request(frame);
-      if(this.bulk && (bulkActions.has(frame.action)||frame.action==='file.download.open'||frame.action==='file.upload.begin')){
-        this.bulk.direct?.warm();
-        if(['file.upload.chunk','attachment.upload'].includes(frame.action)&&this.bulk.send(frame))return true;
-      }
-      return this.send({
+      if (this.bulk && ['file.upload.chunk','attachment.upload'].includes(frame.action) && this.bulk.send(frame)) return true;
+      const sent = this.send({
         type: 'secure', deviceId: this.routeDeviceId, envelope: this.codec.seal(frame),
       }, options);
+      // The first PeerConnection constructor may block on some platforms.
+      // Let file authorization start before cold ICE setup.
+      if (sent && this.bulk && (bulkActions.has(frame.action) || frame.action === 'file.download.open' || frame.action === 'file.upload.begin'))
+        this.bulk.direct?.warm();
+      return sent;
     } catch {
       this.fail();
       return false;
@@ -167,7 +195,9 @@ export class BrowserSecureChannel {
     clearTimeout(this.handshakeTimer);
     this.handshakeTimer = undefined;
     this.ready = false;
+    clearTimeout(this.preheat);
     if(this.bulk?.direct){
+      document.removeEventListener('visibilitychange',this.resetNetwork);
       window.removeEventListener('online',this.resetNetwork);
       (navigator as any).connection?.removeEventListener('change',this.resetNetwork);
     }

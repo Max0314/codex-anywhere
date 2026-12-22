@@ -151,7 +151,7 @@ export type TurnDiffDocument = {
   content: string;
   truncated: boolean;
 };
-export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number; window?:number; chunkBytes?:number };
+export type OpenedDownload = { downloadId: string; downloadToken: string; name: string; size: number; window?:number; maxWindow?:number; chunkBytes?:number };
 export type DownloadFileChunk = { offset: number; nextOffset: number; done: boolean; data: string | Uint8Array<ArrayBuffer> };
 export type FileDownloadState = {
   destination: 'download' | 'image' | 'viewer';

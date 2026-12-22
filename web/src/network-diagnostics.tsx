@@ -14,6 +14,19 @@ const paths = {
 };
 const bytes = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.ceil(n / 1024) + ' KiB');
 const time = (n: number) => (n ? (n >= 1000 ? (n / 1000).toFixed(2) + ' 秒' : n + ' ms') : '—');
+const events = {
+  starting: '尝试直连',
+  ready: '直连就绪',
+  timeout: '多次确认超时',
+  slow: '直连持续偏慢',
+  lost: '直连中断',
+  ice: '协商未完成',
+  busy: '连接器忙',
+  switch: '重新探测网络',
+  unsupported: '直连不可用',
+  download: '下载完成',
+  stall: '视频缓冲',
+};
 
 function Details({ row }: { row: Reading }) {
   const d = row.sample,
@@ -21,8 +34,10 @@ function Details({ row }: { row: Reading }) {
   const items = [
     ['直连 / 中转', bytes(d.direct) + ' / ' + bytes(d.relay + d.legacy)],
     ['直连流量占比', total ? Math.round((100 * d.direct) / total) + '%' : '—'],
+    ['直连尝试 / 建立耗时', (d.attempts ?? 0) + ' / ' + time(d.directMs)],
+    ['当前传输速度', d.recentBps ? bytes(d.recentBps) + '/s' : '—'],
     ['最近下载均速', d.downloadMs ? bytes((d.downloadBytes * 1000) / d.downloadMs) + '/s' : '—'],
-    ['回退次数', d.retries],
+    ['线路切换 / 补发', (d.switches ?? 0) + ' / ' + d.retries],
     ['视频首帧', time(d.firstFrameMs)],
     ['缓冲 / 播放失败', d.stalls + ' / ' + d.videoErrors],
     ['会话列表', time(d.listMs)],
@@ -49,6 +64,27 @@ function Details({ row }: { row: Reading }) {
           </div>
         ))}
       </dl>
+      {!!d.recent?.length && (
+        <details>
+          <summary>近期记录 · {d.recent.length}</summary>
+          <dl>
+            {[...d.recent].reverse().map((entry, i) => (
+              <div key={i}>
+                <dt>
+                  {new Date(entry.at).toLocaleTimeString('zh-CN', { hour12: false })} {events[entry.event]}
+                </dt>
+                <dd>
+                  {entry.event === 'download' && entry.ms
+                    ? paths[entry.path] + ' · ' + bytes((entry.bytes * 1000) / entry.ms) + '/s'
+                    : entry.event === 'ready'
+                      ? paths[entry.path] + ' · ' + time(entry.ms)
+                      : paths[entry.path]}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
     </article>
   );
 }
@@ -125,7 +161,7 @@ export function NetworkDiagnostics({ account }: { account: string }) {
           {Math.round((100 * totals.direct) / (totals.direct + totals.relay))}%
         </p>
       )}
-      <p>仅统计当前连接，最长 30 分钟。线路和耗时取最近一次，流量按附件字节累计。未回传的页面不计入。</p>
+      <p>流量统计当前连接，最长 30 分钟。近期记录由在线页面提供，最多显示 24 小时内的 12 条。服务器不保存。</p>
       {rows?.map((row, i) => (
         <Details key={i} row={row} />
       ))}

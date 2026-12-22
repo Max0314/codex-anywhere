@@ -1,3 +1,16 @@
+// The budget includes the file-open round trip. Thumbnails never wait.
+export function transferWait(bytes: number, download: boolean) {
+  if (bytes < 256 * 1024) return 0;
+  if (!download || bytes < 10 * 1024 * 1024) return 200;
+  return bytes < 100 * 1024 * 1024 ? 500 : 800;
+}
+
+export function transferWindow(current: number, gap: number, direct: boolean) {
+  if (gap > 750) return 2;
+  if (gap > 250) return Math.max(2, current - 1);
+  return Math.min(direct && gap < 100 ? 6 : 4, current + 1);
+}
+
 export type DownloadReadiness = {
   visible: boolean;
   online: boolean;

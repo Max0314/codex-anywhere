@@ -160,7 +160,8 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     const second=(await right.take('relay.network.read')).challenge;
     assert.notEqual(second,challenge);
     const send=(ticket:string,direct:number)=>right.send({type:'relay.network.sample',route:'shared-name',challenge:ticket,
-      data:{path:'ipv6',direct,address:'sensitive-ip',title:'sensitive-name'}});
+      data:{path:'ipv6',direct,address:'sensitive-ip',title:'sensitive-name',attempts:2,
+        recent:[{at:Date.now(),path:'ipv6',event:'ready',bytes:0,ms:208,file:'sensitive-file'}]}});
     send(challenge,900);send(second,500);
     left.send({type:'relay.network.sample',route:'shared-name',challenge,data:{path:'relay',relay:100}});
     const networkResponse=await sampling;
@@ -168,6 +169,7 @@ test('account mode scopes inventory, PC operations and both WebSocket directions
     const readings=await networkResponse.json() as any[];
     assert.equal(readings.length,2);
     assert.equal(readings.find(x=>x.account!=='管理员').sample.direct,500);
+    assert.equal(readings.find(x=>x.account!=='管理员').sample.recent[0].ms,208);
     assert.doesNotMatch(JSON.stringify(readings),/sensitive|Private B|shared-name|challenge/);
     assert.equal((await fetch(network,{headers:leftHeaders})).status,429);
     const self=await fetch(updateURL,{headers:rightHeaders}).then(r=>r.text());

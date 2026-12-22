@@ -1,4 +1,10 @@
-import { transferSample, type DataPath } from '../../src/shared/transfer-sample';
+import {
+  transferSample,
+  recentTransfers,
+  type PathEvent,
+  type TransferEvent,
+  type DataPath,
+} from '../../src/shared/transfer-sample';
 
 type Frame = Record<string, any>;
 type Metric = 'listMs' | 'openMs' | 'liveMs' | 'olderMs' | 'chunk' | 'upload';
@@ -18,11 +24,45 @@ export class NetworkMeter {
   private transfer = 0;
   private saving = false;
   private connect = 0;
+  private key?: string;
+  private history: TransferEvent[] = [];
+  private rateStart = 0;
+  private rateBytes = 0;
+  private lastByte = 0;
+  private lastDirect?: boolean;
+  scope(browser: string, route: string) {
+    this.key = 'ca:transfers:' + JSON.stringify([browser, route]);
+    try {
+      this.history = recentTransfers(JSON.parse(sessionStorage.getItem(this.key) || '[]'));
+      if (!this.history.length) sessionStorage.removeItem(this.key);
+    } catch {
+      /* Private browsing may not provide storage. */
+    }
+  }
+  pathEvent(event: PathEvent, ms = 0, bytes = 0) {
+    if (event === 'starting') {
+      this.data.attempts++;
+      return;
+    }
+    if (event === 'ready') this.data.directMs = ms;
+    const at = Date.now();
+    const last = this.history.at(-1);
+    if (last?.event === event && at - last.at < 3000 && event !== 'download') return;
+    const path = event === 'ready' ? this.route : this.data.path;
+    this.history = recentTransfers([...this.history, { at, event, path, bytes, ms }], at);
+    if (this.key) {
+      try {
+        sessionStorage.setItem(this.key, JSON.stringify(this.history));
+      } catch {
+        /* In-memory only. */
+      }
+    }
+  }
   private get data() {
     if (now() - this.start > 30 * 60_000) {
       this.stats = transferSample({ path: 'unknown' })!;
       this.start = now();
-      this.saving = false;
+      this.lastDirect = undefined;
     }
     return this.stats;
   }
@@ -38,10 +78,15 @@ export class NetworkMeter {
   video(kind: 'frame' | 'error' | 'stall', ms: number) {
     if (kind === 'frame') this.data.firstFrameMs = Math.max(1, Math.round(ms));
     else if (kind === 'error') this.data.videoErrors++;
-    else this.data.stalls++;
+    else {
+      this.data.stalls++;
+      this.pathEvent('stall');
+    }
   }
   selected(path: DataPath) {
     this.route = path;
+    const last = this.history.at(-1);
+    if (last?.event === 'ready' && last.path === 'p2p') last.path = path;
     if (this.data.path === 'p2p' && path !== 'p2p') this.data.path = path;
   }
   request(frame: Frame) {
@@ -105,12 +150,27 @@ export class NetworkMeter {
       ) {
         this.data.downloadBytes = chunk.nextOffset;
         this.data.downloadMs = Math.max(1, Math.round(now() - this.transfer));
+        this.pathEvent('download', this.data.downloadMs, this.data.downloadBytes);
         if (chunk.done) this.saving = false;
       }
     } else if (item.kind !== 'upload') this.data[item.kind] = Math.max(1, Math.round(now() - item.at));
   }
   body(n: number, direct: boolean, retries = 0) {
     const d = this.data;
+    const t = now();
+    if (this.lastDirect !== undefined && direct !== this.lastDirect) d.switches++;
+    this.lastDirect = direct;
+    if (!this.lastByte || t - this.lastByte > 3000) {
+      this.rateStart = t;
+      this.rateBytes = 0;
+      d.recentBps = 0;
+    } else this.rateBytes += n;
+    this.lastByte = t;
+    if (t - this.rateStart >= 1000) {
+      d.recentBps = Math.round((this.rateBytes * 1000) / (t - this.rateStart));
+      this.rateStart = t;
+      this.rateBytes = 0;
+    }
     d[direct ? 'direct' : 'relay'] += n;
     d.path = direct ? this.route : 'relay';
     if (Number.isSafeInteger(retries) && retries > this.remoteRetries) {
@@ -122,6 +182,10 @@ export class NetworkMeter {
     const data = this.data;
     if (retries > this.localRetries) data.retries += retries - this.localRetries;
     this.localRetries = retries;
-    return { ...data };
+    return {
+      ...data,
+      recentBps: now() - this.lastByte < 3000 ? data.recentBps : 0,
+      recent: recentTransfers(this.history),
+    };
   }
 }

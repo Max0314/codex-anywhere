@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { localFileName, safeDownloadName } from './file-utils';
-import { downloadCanContinue, runResumableDownloadRequest, waitForDownloadReady } from './download-resume';
+import { downloadCanContinue, runResumableDownloadRequest, waitForDownloadReady, transferWait, transferWindow } from './download-resume';
 import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
 import { DEFAULT_BRIDGE_REQUEST_TIMEOUT_MS, type BridgeRequest } from './bridge-request-manager';
 import { environmentShortName } from './execution-environments';
@@ -19,7 +19,8 @@ type FileTransferOptions = {
   environmentIdRef: RefObject<string>;
   selectedRequestRef: RefObject<number>;
   connectorOnlineRef: RefObject<boolean>;
-  secureChannelRef: RefObject<{ isReady(): boolean } | null>;
+  secureChannelRef: RefObject<Pick<import('./secure-channel-client').BrowserSecureChannel,
+    'isReady' | 'preferTransfer' | 'directReady'> | null>;
 };
 
 type ReadOptions = {
@@ -164,6 +165,7 @@ export function useFileTransfer({
           }),
         })
       );
+      const openedAt = performance.now();
       opened = await resilientRequest<OpenedDownload>(
         'file.download.open',
         { path, confirmed: true },
@@ -184,7 +186,13 @@ export function useFileTransfer({
       }));
       const parts: BlobPart[] = [];
       let offset = 0;
-      const width=opened.window===4 && opened.chunkBytes===384*1024 ? 4:1;
+      const windowed=opened.window===4 && opened.chunkBytes===384*1024;
+      const budget=transferWait(opened.size, destination==='download');
+      const remaining = budget - (performance.now() - openedAt);
+      if(windowed && remaining > 0 && isReady())
+        await secureChannelRef.current?.preferTransfer(remaining,abortController.signal);
+      let width=windowed ? 4:1;
+      let previous=performance.now();
       const pending=new Map<number,Promise<DownloadFileChunk>>();
       while (true) {
         if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
@@ -193,7 +201,7 @@ export function useFileTransfer({
           if(pending.has(at)||(i && at>=opened.size))continue;
           const part=resilientRequest<DownloadFileChunk>('file.download.chunk', {
             downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,waitForSlot:true,
-          },width>1?crypto.randomUUID():undefined);
+          },windowed?crypto.randomUUID():undefined);
           void part.catch(()=>{});
           pending.set(at,part);
         }
@@ -201,6 +209,11 @@ export function useFileTransfer({
         pending.delete(offset);
         if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
         const bytes = decodeDownloadChunk(chunk, offset, opened.size);
+        const at = performance.now();
+        if (windowed && opened.maxWindow === 6) {
+          width = transferWindow(width, at - previous, !!secureChannelRef.current?.directReady());
+        }
+        previous = at;
         // Keep completed chunks outside the JS heap during large mobile transfers.
         parts.push(new Blob([bytes]));
         offset = chunk.nextOffset;

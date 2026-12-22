@@ -6,7 +6,7 @@ import { mp4Index, rangeReader, seekSample } from '../web/src/mp4-stream.js';
 
 const block = 384 * 1024;
 const lease = { name: 'test.mp4', size: 10 * block + 13, downloadId: 'id', downloadToken: 'token' };
-function reader(windowed: boolean) {
+function reader(windowed: boolean, buffered?: () => number) {
   const calls: number[] = [];
   const controller = new AbortController();
   const request = (async (action: string, payload: Record<string, unknown>) => {
@@ -26,6 +26,7 @@ function reader(windowed: boolean) {
     windowed ? { ...lease, window: 4, chunkBytes: block } : lease,
     request,
     controller.signal,
+    buffered,
   );
   return { read, calls, controller };
 }
@@ -42,6 +43,30 @@ test('media reads ahead only on sequential negotiated reads and reuses overlappi
   assert.equal(calls.length, 6);
   controller.abort();
   await assert.rejects(read(block));
+});
+
+test('playback uses smaller windows with ample buffered media and no speculation on a seek', async () => {
+  let seconds = 11;
+  const { read, calls } = reader(true, () => seconds);
+  await read(0);
+  await read(block);
+  assert.deepEqual(calls, [0, block]);
+  seconds = 6;
+  await read(2*block);
+  await read(8*block);
+  assert.deepEqual(calls, [0, block, 2*block, 3*block, 8*block]);
+});
+
+test('a transient network interruption replays the same range request once the channel returns', async () => {
+  const ids: (string | undefined)[] = [];
+  const read = mediaReader(lease, (async (_action, _payload, options) => {
+    ids.push(options?.requestId);
+    if (ids.length === 1) throw Error('secure_channel_not_ready');
+    return { offset:0, nextOffset:block, done:false, data:new Uint8Array(block) };
+  }) as BridgeRequest, new AbortController().signal);
+  assert.equal((await read(0)).length,block);
+  assert.ok(ids[0]);
+  assert.deepEqual(ids,[ids[0],ids[0]]);
 });
 
 test('legacy media reads are serial, reuse the previous block and support exact byte ranges', async () => {

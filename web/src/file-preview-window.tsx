@@ -136,7 +136,7 @@ export function FilePreviewWindow({
           if (intent === 'preview' && mode!=='buffer' && mime && !gif && source.request) {
             source.channel?.warmTransfer();
             if (mode!=='segments'||!started.current) started.current=performance.now();
-            const opened = await openStream(path, mime, source.request, controller.signal, ()=>player.current,mode==='segments');
+            const opened = await openStream(path, mime, source.request, controller.signal, ()=>player.current,mode==='segments',source.channel);
             if (controller.signal.aborted) return;
             if (opened) {
               streaming.current = controller;

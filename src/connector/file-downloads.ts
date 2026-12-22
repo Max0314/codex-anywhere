@@ -50,7 +50,7 @@ type DownloadSession = {
   completed: boolean;
   lastChunk: DownloadChunk | null;
 };
-type ClientRate = { windowStartedAt: number; chunks: number };
+type ClientRate = { updatedAt: number; credits: number };
 
 export class DownloadManager {
   clock: () => number;
@@ -162,7 +162,7 @@ export class DownloadManager {
     };
   }
 
-  async read(payload: DownloadPayload, clientId: unknown) {
+  async read(payload: DownloadPayload, clientId: unknown, direct = false) {
     await this.#pruneExpired();
     const session = this.#authorize(payload, clientId);
     if (!this.allowAnyFileDownload && !await pathAllowedByRoots(session.path, this.allowedRoots)) {
@@ -173,17 +173,21 @@ export class DownloadManager {
     if (session.busy) throw new Error('download_in_progress');
     session.busy = true;
     try {
-      // A fast direct connection can fill a whole rate window. Keep at most
-      // one waiter on this lease, then recheck both the capability and budget.
-      const rate = this.clientRates.get(session.clientId);
-      if (payload.waitForSlot === true && rate && rate.chunks >= this.maxChunksPerWindow) {
-        const remaining = rate.windowStartedAt + this.rateWindowMs - this.clock();
-        if (remaining > 0 && remaining <= DEFAULT_RATE_WINDOW_MS) {
-          await new Promise<void>(resolve => setTimeout(resolve, remaining + 1));
-          await this.#pruneExpired();
-          if (this.closed || this.#authorize(payload, clientId) !== session) throw Error('download_capability_invalid');
-        }
+      // Refill continuously. Only a recent direct receipt on this channel
+      // earns the faster pacing. Never take this flag from the file payload.
+      const interval = this.rateWindowMs / (this.maxChunksPerWindow * (direct ? 4 : 1));
+      const paced = payload.waitForSlot === true;
+      let rate = this.#budget(session.clientId, interval, paced);
+      if (rate.credits < 1) {
+        const delay = Math.ceil((1 - rate.credits) * interval);
+        if (payload.waitForSlot !== true || delay > DEFAULT_RATE_WINDOW_MS) throw Error('download_rate_limited');
+        await new Promise<void>(resolve => setTimeout(resolve, delay + 1));
+        await this.#pruneExpired();
+        if (this.closed || this.#authorize(payload, clientId) !== session) throw Error('download_capability_invalid');
+        rate = this.#budget(session.clientId, interval, paced);
       }
+      if (rate.credits < 1) throw Error('download_rate_limited');
+      rate.credits--;
       return await this.#readSession(session, payload);
     } finally {
       session.busy = false;
@@ -249,7 +253,6 @@ export class DownloadManager {
     if (!Number.isSafeInteger(offset) || offset < 0) {
       throw new Error('download_offset_invalid');
     }
-    this.#consumeRateLimit(session);
     if (session.lastChunk?.offset === offset) return session.lastChunk;
     if (session.completed || offset > session.snapshot.size || (!session.seek && offset !== session.nextOffset) || !session.handle) {
       throw new Error('download_offset_invalid');
@@ -317,15 +320,14 @@ export class DownloadManager {
     return session;
   }
 
-  #consumeRateLimit(session: DownloadSession) {
+  #budget(clientId: string, interval: number, paced: boolean) {
     const now = this.clock();
-    let rate = this.clientRates.get(session.clientId);
-    if (!rate || now - rate.windowStartedAt >= this.rateWindowMs) {
-      rate = { windowStartedAt: now, chunks: 0 };
-      this.clientRates.set(session.clientId, rate);
-    }
-    rate.chunks += 1;
-    if (rate.chunks > this.maxChunksPerWindow) throw new Error('download_rate_limited');
+    const burst = paced ? Math.min(this.maxChunksPerWindow, 16) : this.maxChunksPerWindow;
+    const rate = this.clientRates.get(clientId) || { updatedAt: now, credits: burst };
+    rate.credits = Math.min(burst,rate.credits + Math.max(0,now - rate.updatedAt) / interval);
+    rate.updatedAt = now;
+    this.clientRates.set(clientId,rate);
+    return rate;
   }
 
   async #pruneExpired() {
@@ -333,7 +335,7 @@ export class DownloadManager {
     const expired = [...this.sessions.values()].filter((session) => !session.busy && session.expiresAt <= now);
     await Promise.all(expired.map((session) => this.#finish(session, 'expired')));
     for (const [clientId, rate] of this.clientRates) {
-      if (now - rate.windowStartedAt >= this.rateWindowMs) this.clientRates.delete(clientId);
+      if (now - rate.updatedAt >= this.rateWindowMs) this.clientRates.delete(clientId);
     }
   }
 

@@ -3,6 +3,7 @@ import { randomBytes } from '@noble/ciphers/utils.js';
 import { base64, base64urlnopad } from '@scure/base';
 
 type Frame = Record<string, any>;
+export type PathFailure = 'timeout' | 'slow' | 'lost' | 'ice' | 'busy' | 'switch' | 'unsupported';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const MAX = 4 * 1024 * 1024 + 16;
@@ -25,11 +26,15 @@ export function unpack(packet: Uint8Array) {
   return { route, body: packet.subarray(n + 1) };
 }
 export type Direct = {
+  preheat?: () => void;
   send: (body: Uint8Array) => boolean;
   warm: () => void;
   signal: (data: Frame) => void;
   close: () => void;
-  slow: () => void;
+  slow: (reason?: PathFailure) => void;
+  prefer?: (ms: number, signal: AbortSignal) => Promise<void>;
+  changed?: (force: boolean) => void;
+  ready?: () => boolean;
 };
 type Meta = { id: string; key: string; nonce: string; size: number; retries?: number };
 type Waiting = {
@@ -57,6 +62,29 @@ export class BulkLink {
   private probes = new Map<string, { at: number; size: number }>();
   private relaySpeed = 0;
   private slowSamples = 0;
+  private lastSlow = 0;
+  private ackMs = 0;
+  private lastDirectAck = 0;
+  private misses = 0;
+  private lastMiss = 0;
+  get fastPath() {
+    return !!this.direct?.ready?.() && this.lastDirectAck > 0 && Date.now() - this.lastDirectAck < 5000;
+  }
+  // A peer was retired. Reuse each unacknowledged ciphertext once, never
+  // reissue the application request or disturb the authenticated sequence.
+  directLost() {
+    this.lastDirectAck = this.ackMs = this.slowSamples = this.misses = this.lastMiss = this.lastSlow = 0;
+    this.relaySpeed = 0;
+    this.probes.clear();
+    for (const id of this.outgoing.keys()) this.retry(id);
+  }
+  private retry(id: string) {
+    const item = this.outgoing.get(id);
+    if (!item) return;
+    this.release(id);
+    this.counts.fallback++;
+    this.sendRelay(item.packet);
+  }
   private received = new Set<string>();
   private uploads: Frame[] = [];
   private enqueue(frame: Frame) {
@@ -117,16 +145,18 @@ export class BulkLink {
     if (this.sending + packet.length <= limit && this.direct?.send(packet)) {
       const timer = setTimeout(
         () => {
-          const item = this.outgoing.get(id);
-          if (!item) return;
-          this.release(id);
-          this.counts.fallback++;
-          this.direct?.slow();
-          this.sendRelay(item.packet);
+          if (!this.outgoing.has(id)) return;
+          this.retry(id);
+          // A window of simultaneous misses is one outage, not four.
+          const now = Date.now();
+          if (!this.misses || now - this.lastMiss >= 750) {
+            this.lastMiss = now;
+            if (++this.misses >= 2) this.direct?.slow('timeout');
+          }
         },
         // A slow relay should not cause us to duplicate the full window
         // whenever a mobile ACK takes a little longer than two seconds.
-        Math.min(6500, 1500 + packet.length / Math.min(850,this.relaySpeed || 850)),
+        Math.min(6500, Math.max(3 * this.ackMs, 1500 + packet.length / Math.min(850,this.relaySpeed || 850))),
       );
       this.sending += packet.length;
       this.outgoing.set(id, { timer, packet, at: Date.now() });
@@ -164,15 +194,22 @@ export class BulkLink {
       const item = this.outgoing.get(frame.id);
       const probe = this.probes.get(frame.id);
       if (item) {
+        this.release(frame.id);
+        this.misses = 0;
+        this.lastDirectAck = Date.now();
         this.counts.direct += item.packet.length;
         this.onSent?.(item.packet.length-38,true);
-        const elapsed = Math.max(1, Date.now() - item.at);
+        const elapsed = Math.max(1, this.lastDirectAck - item.at);
         if (item.packet.length >= 65536) {
+          this.ackMs = this.ackMs ? this.ackMs * 0.8 + elapsed * 0.2 : elapsed;
           // Includes acknowledgement time on both paths. Ignore brief jitter.
           if (elapsed > 250 && this.relaySpeed > (2 * item.packet.length) / elapsed) {
-            if (++this.slowSamples >= 3) {
-              this.direct?.slow();
-              this.slowSamples = 0;
+            if (!this.slowSamples || this.lastDirectAck - this.lastSlow >= 800) {
+              this.lastSlow = this.lastDirectAck;
+              if (++this.slowSamples >= 3) {
+                this.slowSamples = 0;
+                this.direct?.slow('slow');
+              }
             }
           } else this.slowSamples = 0;
         }
@@ -181,7 +218,6 @@ export class BulkLink {
         this.relaySpeed = this.relaySpeed ? this.relaySpeed * 0.7 + speed * 0.3 : speed;
         this.probes.delete(frame.id);
       }
-      this.release(frame.id);
       return;
     }
     if (frame.type !== 'bulk.body') {
