@@ -1,3 +1,4 @@
+import type { VideoReading } from './network-meter';
 import {
   createContext,
   lazy,
@@ -14,7 +15,9 @@ import type { FileDownloadState } from './app-types';
 import { friendlyError } from './app-utils';
 import { formatBytes } from './image-utils';
 import { t } from './i18n';
-import { mediaLimit, openStream, playbackRoutes, type PlaybackRoute } from './media-stream';
+import { mediaLimit, openStream, playbackRoutes, preferInlineVideo, type PlaybackRoute, type MediaDownload } from './media-stream';
+import { InlineVideoControls, toggleVideo } from './inline-video-controls';
+import { DownloadIndicator, downloadRate } from './ui-components';
 import { mediaType, wordFileType } from './file-utils';
 import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
@@ -27,13 +30,14 @@ type FileInfo = { name: string; size: number };
 type Intent = 'preview' | 'details' | 'download';
 
 export const AttachmentAccess = createContext<{
+  saveMedia?: (media: MediaDownload) => Promise<File | undefined>;
   channel?:import('./secure-channel-client').BrowserSecureChannel|null;
   localAssets?: boolean;
   cite?: (path: string) => void;
   request?: BridgeRequest;
   scope: string;
   progress: FileDownloadState | null;
-  readFile: (path: string, signal: AbortSignal, limit?: number) => Promise<File | undefined>;
+  readFile: (path: string, signal: AbortSignal, limit?: number, video?: VideoReading) => Promise<File | undefined>;
   readDetails: (path: string, signal: AbortSignal) => Promise<FileInfo | undefined>;
   cancel: () => void;
 } | null>(null);
@@ -92,8 +96,11 @@ export function FilePreviewWindow({
   const [buffering, setBuffering] = useState(false);
   const [segmented, setSegmented] = useState(false);
   const streaming = useRef<AbortController | null>(null);
+  const shared = useRef<MediaDownload | undefined>(undefined);
+  const download = access?.progress?.media && access.progress.path === path ? access.progress : null;
   const hasRequest = useRef<()=>boolean>(()=>false);
   const started = useRef(0);
+  const reading = useRef<VideoReading | undefined>(undefined);
   const lastWait = useRef(0);
   const releaseStream = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
   const resume = useRef<{ time: number; playing: boolean } | null>(null);
@@ -102,11 +109,24 @@ export function FilePreviewWindow({
   const [rate, setRate] = useState(1);
   const player = useRef<HTMLMediaElement | null>(null);
   const active = scope.current === access?.scope;
+  useEffect(() => {
+    if (active && reading.current) access?.channel?.meter.resumeVideo(reading.current);
+  }, [active, access?.channel]);
 
   const read = useCallback(
     async (intent: Intent, advance = false) => {
       const source = accessRef.current;
       if (!source || transfer.current || source.scope !== scope.current) return;
+      const saving = source.progress;
+      if (saving?.destination === 'download' && !saving.failed) {
+        if (saving.path === path && saving.ready) {
+          setFile(saving.ready);
+          setInfo({ name: saving.name, size: saving.size });
+        } else if (!saving.ready && saving.path !== path) {
+          setFailure({ intent, canRetry: true, message: t('另一文件正在下载，请稍后重试。', 'Another download is active. Try again later.') });
+        }
+        if (!saving.ready || saving.path === path) return;
+      }
       const controller = new AbortController();
       transfer.current = controller;
       setBusy(intent);
@@ -121,8 +141,15 @@ export function FilePreviewWindow({
       }
       streaming.current?.abort();
       streaming.current = null;
+      shared.current = undefined;
       setStream('');
       setDecodeFailed(false);
+      if (!advance && intent === 'preview' && mime?.startsWith('video/')) {
+        reading.current?.end();
+        reading.current = source.channel?.meter.beginVideo();
+        started.current = performance.now();
+        lastWait.current = 0;
+      }
       try {
         // One download per device. Drain the current range reader before
         // asking the Connector for a new capability.
@@ -141,11 +168,14 @@ export function FilePreviewWindow({
             if (!advance || !started.current) started.current = performance.now();
             while (routes.current.length) {
               const route = routes.current.shift()!;
-              const opened = await openStream(path, mime, source.request, controller.signal, () => player.current, route, source.channel);
+              reading.current?.route(route);
+              const opened = await openStream(path, mime, source.request, controller.signal, () => player.current,
+                route, source.channel, reading.current);
               if (controller.signal.aborted) return;
               if (!opened) continue;
               recentData.current = opened.recentData;
               streaming.current = controller;
+              shared.current = opened.download;
               releaseStream.current = opened.drained;
               hasRequest.current = opened.hasRequest;
               setInfo({ name, size: opened.size });
@@ -154,11 +184,16 @@ export function FilePreviewWindow({
               return;
             }
           }
-          if (intent === 'preview' && mime && !gif) setBuffering(true);
+          if (intent === 'preview' && mime && !gif) {
+            if (mime.startsWith('video/')) source.channel?.meter.pathEvent('video-buffer');
+            reading.current?.route('buffer');
+            setBuffering(true);
+          }
           const original = await source.readFile(
             path,
             controller.signal,
             intent === 'preview' ? (word ? WORD_LIMIT : mime ? (gif ? 24 * 1024 * 1024 : mediaLimit) : PDF_PREVIEW_BYTES) : undefined,
+            intent === 'preview' ? reading.current : undefined,
           );
           if (controller.signal.aborted) return;
           if (!original) throw Error(t('读取已中断，请重试。', 'The read was interrupted. Retry.'));
@@ -175,6 +210,7 @@ export function FilePreviewWindow({
       } catch (error) {
         if (controller.signal.aborted) return;
         const exceedsPreviewLimit = error instanceof Error && error.message === 'file_preview_too_large';
+        if (intent === 'preview') reading.current?.issue(exceedsPreviewLimit ? 'limit' : 'transfer', true);
         setFailure({
           intent,
           canRetry: !exceedsPreviewLimit,
@@ -211,6 +247,8 @@ export function FilePreviewWindow({
     });
     return () => {
       closed = true;
+      reading.current?.end();
+      reading.current = undefined;
       streaming.current?.abort();
       transfer.current?.abort();
       transfer.current = null;
@@ -225,7 +263,15 @@ export function FilePreviewWindow({
 
   const canAdvance = !!stream && (routes.current.length > 0 || (!!info && info.size <= mediaLimit));
   const isVideo = !!mime?.startsWith('video/');
+  const inline = isVideo && !!stream && preferInlineVideo(navigator.userAgent);
   const focusVideo = isVideo && immersive && !decodeFailed && !busy && !!(stream || (file && fileUrl));
+  useEffect(() => {
+    if (!active || !download?.ready || file === download.ready || (stream && !decodeFailed)) return;
+    setFile(download.ready);
+    setInfo({name: download.name, size: download.size});
+    setStream('');
+    setDecodeFailed(false);
+  }, [active, stream, decodeFailed, download?.ready, file]);
 
   // Some system players take over the element without raising an error.
   // Do not discard a real stream while bytes are still arriving.
@@ -236,14 +282,14 @@ export function FilePreviewWindow({
       clearTimeout(timer);
       const video = player.current;
       if (document.visibilityState === 'hidden' || !video || video.readyState >= 2) return;
-      const probe = !segmented && !hasRequest.current() && routes.current.length > 0;
+      const probe = !hasRequest.current() && routes.current.length > 0;
       timer = setTimeout(() => {
         if (document.visibilityState === 'hidden' || player.current !== video || video.readyState >= 2 ||
             streaming.current?.signal.aborted || transfer.current) return;
         if (recentData.current() || (probe && hasRequest.current())) return check();
         // A native player may defer loading until the first tap.
-        if (video.paused && video.networkState === 1) return;
-        video.dispatchEvent(new Event('error'));
+        if (video.paused && video.networkState === 1 && !(inline && probe)) return;
+        video.dispatchEvent(new CustomEvent('error', { detail: hasRequest.current() ? 'timeout' : 'unread' }));
       }, probe ? 4000 : 12000);
     };
     const node = player.current;
@@ -257,7 +303,7 @@ export function FilePreviewWindow({
       node?.removeEventListener('waiting', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [active, stream, segmented, decodeFailed]);
+  }, [active, stream, inline, decodeFailed]);
 
   function cancel() {
     if (transfer.current) {
@@ -282,12 +328,13 @@ export function FilePreviewWindow({
   // when its size is above the automatic buffering threshold.
   const src = stream || (file ? fileUrl : '');
   const mediaProps = {
-    controls: true,
-    disableRemotePlayback: !!stream && segmented,
-    preload: stream && segmented ? 'auto' : 'metadata',
+    controls: !inline,
+    disableRemotePlayback: inline || (!!stream && segmented),
+    preload: stream && (inline || segmented) ? 'auto' : 'metadata',
     src,
     onLoadedData: () => {
       if (started.current && mime?.startsWith('video/')) {
+        reading.current?.frame(performance.now()-started.current);
         access?.channel?.meter.video('frame',performance.now()-started.current);
         started.current=0;
       }
@@ -297,15 +344,33 @@ export function FilePreviewWindow({
       if(mime?.startsWith('video/') && node && !node.paused && !node.seeking && node.currentTime>0 &&
          performance.now()-lastWait.current>1000){
         lastWait.current=performance.now();
+        reading.current?.stall();
         access?.channel?.meter.video('stall',0);
       }
     },
-    onError: (event: { currentTarget: HTMLMediaElement }) => {
+    onError: (event: { currentTarget: HTMLMediaElement; nativeEvent: Event }) => {
       if (player.current !== event.currentTarget || transfer.current) return;
-      if (canAdvance && streaming.current && !streaming.current.signal.aborted) {
+      const reason = event.nativeEvent instanceof CustomEvent ? event.nativeEvent.detail :
+        stream && !hasRequest.current() ? 'unread' : event.currentTarget.error?.code === 2 ? 'transfer' : 'decode';
+      reading.current?.issue(reason, !(stream && (canAdvance || (download && !download.failed))));
+      if (stream && isVideo) access?.channel?.meter.pathEvent(segmented ? 'mse-failed' : hasRequest.current() ? 'range-failed' : 'range-unread');
+      if (download && !download.failed && stream) {
+        const node = event.currentTarget;
+        if (Number.isFinite(node.currentTime) && node.currentTime > 0)
+          resume.current = { time: node.currentTime, playing: !node.paused };
+        reading.current?.route('buffer');
+        started.current ||= performance.now();
+        streaming.current?.abort();
+        shared.current = undefined;
+        setStream('');
+        setImmersive(false);
+      } else if (canAdvance && streaming.current && !streaming.current.signal.aborted) {
         void read('preview', true);
       } else {
-        if(mime?.startsWith('video/'))access?.channel?.meter.video('error',0);
+        if (isVideo) {
+          access?.channel?.meter.pathEvent('video-error');
+          access?.channel?.meter.video('error',0);
+        }
         streaming.current?.abort();
         setImmersive(false);
         setDecodeFailed(true);
@@ -318,7 +383,7 @@ export function FilePreviewWindow({
       const saved = resume.current;
       if (saved) {
         resume.current = null;
-        if (Number.isFinite(node.duration)) node.currentTime = Math.min(saved.time, node.duration);
+        if (Number.isFinite(node.duration)) node.currentTime = Math.max(0, Math.min(saved.time, node.duration));
         if (saved.playing)
           void node.play().catch(() => {
             /* user gesture required */
@@ -387,8 +452,13 @@ export function FilePreviewWindow({
               type="button"
               aria-label={t('下载原文件', 'Download original')}
               className="save-media"
-              disabled={Boolean(busy || progress || (!access && !onDownload))}
-              onClick={() => (access ? void read('download') : onDownload?.())}
+              disabled={Boolean(busy || progress || (download && !download.failed) || (!access && !onDownload))}
+              onClick={() => {
+                if (shared.current && stream && !decodeFailed && access?.saveMedia) {
+                  void access.saveMedia(shared.current);
+                } else if (access) void read('download');
+                else onDownload?.();
+              }}
             >
               <DownloadFileIcon />
               <span>{t('下载原文件', 'Download original')}</span>
@@ -426,7 +496,7 @@ export function FilePreviewWindow({
               <div className="media-loading" role="status">
                 <MediaIcon kind={gif ? 'image' : mime.startsWith('video') ? 'video' : 'audio'} />
                 {busy === 'download'
-                  ? t('正在准备原文件，保留播放位置…', 'Preparing original. Playback position saved…')
+                  ? t('正在下载原文件…', 'Downloading the original…')
                   : buffering ? t('正在缓冲原文件，完成后即可播放。','Buffering the original for playback.')
                   : t('正在载入…', 'Loading…')}
               </div>
@@ -445,6 +515,7 @@ export function FilePreviewWindow({
                 <video
                   key={src}
                   playsInline
+                  onClick={inline ? event => toggleVideo(event.currentTarget) : undefined}
                   ref={(node) => {
                     player.current = node;
                   }}
@@ -467,7 +538,9 @@ export function FilePreviewWindow({
                 )}
               </p>
             )}
-            {!busy && (!failure || failure.intent === 'download') && (!src || decodeFailed) && (
+            {!src && download && !download.ready && !download.failed &&
+              <p>{t('下载完成后可直接播放。','Playback will be available after download.')}</p>}
+            {!busy && (!download || download.failed) && (!failure || failure.intent === 'download') && (!src || decodeFailed) && (
               <button
                 type="button"
                 onClick={() => {
@@ -481,6 +554,7 @@ export function FilePreviewWindow({
             )}
           </section>
         )}
+        {inline && !decodeFailed && <InlineVideoControls key={src} player={player} />}
         {src && mime && !decodeFailed && !gif && (
           <div className="media-controls">
             {!focusVideo && <label className="media-rate">
@@ -527,8 +601,9 @@ export function FilePreviewWindow({
           {immersive ? t('退出沉浸', 'Exit') : t('沉浸', 'Focus')}
         </button>
       )}
-      {(busy || progress || failure || notice) && (
+      {(busy || progress || failure || notice || (download && !focusVideo)) && (
         <footer className="attachment-viewer-status">
+          {download && <DownloadIndicator download={download} onCancel={() => access?.cancel()} />}
           {(busy || progress) && (
             <div className="attachment-transfer-status" role="status">
               <span>
@@ -537,8 +612,9 @@ export function FilePreviewWindow({
                   : busy === 'details'
                     ? t('正在读取文件信息…', 'Reading file information…')
                     : (busy === 'download'
-                        ? t('正在准备原文件', 'Preparing the original')
+                        ? t('正在下载原文件', 'Downloading the original')
                         : t('正在读取文件', 'Reading file')) + (percent === null ? '…' : ' ' + percent + '%')}
+                {progress && downloadRate(progress) && ' · ' + downloadRate(progress)}
               </span>
               <button type="button" onClick={cancel}>
                 {t('取消', 'Cancel')}

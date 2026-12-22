@@ -14,6 +14,10 @@ const paths = {
 };
 const bytes = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.ceil(n / 1024) + ' KiB');
 const time = (n: number) => (n ? (n >= 1000 ? (n / 1000).toFixed(2) + ' 秒' : n + ' ms') : '—');
+const modes = { ranges: '按需读取', segments: '连续分段', buffer: '整文件缓冲' };
+const stages = { opening: '加载中', frame: '已出画', failed: '失败', closed: '已关闭' };
+const faults = { none: '无', unread: '播放器未请求数据', timeout: '等待超时', codec: '不支持该编码',
+  index: '无法读取索引', decode: '播放或解码异常', transfer: '读取失败', limit: '超出缓冲上限' };
 const events = {
   starting: '尝试直连',
   ready: '直连就绪',
@@ -26,6 +30,12 @@ const events = {
   unsupported: '直连不可用',
   download: '下载完成',
   stall: '视频缓冲',
+  'range-unread': '播放器未请求视频数据',
+  'range-failed': '按需播放中断',
+  'mse-codec': '网页分段不支持该编码',
+  'mse-failed': '网页分段未能播放',
+  'video-buffer': '转入整文件缓冲',
+  'video-error': '视频未能播放',
 };
 
 function Details({ row }: { row: Reading }) {
@@ -64,6 +74,22 @@ function Details({ row }: { row: Reading }) {
           </div>
         ))}
       </dl>
+      {!!d.videos?.length && (
+        <details>
+          <summary>视频预览 · {d.videos.length}</summary>
+          {[...d.videos].reverse().map((v, i) => (
+            <dl key={i}>
+              <div><dt>{new Date(v.at).toLocaleTimeString('zh-CN', { hour12: false })}</dt>
+                <dd>{modes[v.mode]} · {stages[v.stage]}</dd></div>
+              <div><dt>最近线路 / 切换</dt><dd>{paths[v.path]} / {v.switches}</dd></div>
+              <div><dt>直连 / 中转</dt><dd>{bytes(v.direct)} / {bytes(v.relay)}</dd></div>
+              <div><dt>传输均速</dt><dd>{v.ms ? bytes((v.direct + v.relay) * 1000 / v.ms) + '/s' : '—'}</dd></div>
+              <div><dt>首帧 / 卡顿</dt><dd>{time(v.firstFrameMs)} / {v.stalls}</dd></div>
+              {v.fault !== 'none' && <div><dt>最近异常</dt><dd>{faults[v.fault]}</dd></div>}
+            </dl>
+          ))}
+        </details>
+      )}
       {!!d.recent?.length && (
         <details>
           <summary>近期记录 · {d.recent.length}</summary>
@@ -161,7 +187,7 @@ export function NetworkDiagnostics({ account }: { account: string }) {
           {Math.round((100 * totals.direct) / (totals.direct + totals.relay))}%
         </p>
       )}
-      <p>流量统计当前连接，最长 30 分钟。近期记录由在线页面提供，最多显示 24 小时内的 12 条。服务器不保存。</p>
+      <p>当前连接最多统计 30 分钟。在线页面保留 24 小时内最近 6 次视频预览和 12 条事件，服务器不保存。视频流量包含同时下载的原文件。</p>
       {rows?.map((row, i) => (
         <Details key={i} row={row} />
       ))}

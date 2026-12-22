@@ -58,5 +58,6 @@ export function useAttachmentDraft(key = '') {
   }, [setDraft]);
   const remove = useCallback((id: string) => setItems(items => items.filter(item => item.id !== id)), [setItems]);
   const setError = useCallback((error: string) => setDraft(current => ({ ...current, error })), [setDraft]);
-  return { ...draft, setItems, setItemsFor, add, cite, remove, setError };
+  return { ...draft, setItems, setItemsFor, add, cite, remove, setError,
+    hasDraft: () => Object.values(drafts).some(draft => draft.items.length > 0) };
 }

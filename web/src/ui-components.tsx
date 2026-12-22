@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { t } from './i18n';
 import type { FileDownloadState } from './app-types';
 import { isHoverPointer } from './pointer-interaction';
+import { formatBytes } from './image-utils';
 
 type SidebarIconName = 'plus' | 'search' | 'edit' | 'panel-open' | 'panel-close';
 
@@ -275,6 +276,24 @@ export function SidebarIcon({ name }: { name: SidebarIconName }) {
   return <svg className="sidebar-tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>;
 }
 
+export function downloadRate(download: FileDownloadState) {
+  if (download.paused || !download.speed || download.received >= download.size) return '';
+  const seconds = Math.ceil((download.size - download.received) / download.speed);
+  const eta = seconds < 60 ? t(`约 ${seconds} 秒`, `~${seconds}s`) :
+    t(`约 ${Math.ceil(seconds / 60)} 分钟`, `~${Math.ceil(seconds / 60)} min`);
+  return `${formatBytes(download.speed)}/s · ${eta}`;
+}
+
+function SavedMedia({ file }: { file: File }) {
+  const [link, setLink] = useState<{ file: File; url: string }>();
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setLink({ file, url });
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return link?.file === file ? <a href={link.url} download={file.name}>{t('保存文件', 'Save file')}</a> : null;
+}
+
 export function DownloadIndicator({
   download,
   onCancel,
@@ -283,11 +302,33 @@ export function DownloadIndicator({
   onCancel: () => void;
 }) {
   if (!download) return null;
-  const progress = download.size > 0 ? Math.min(100, Math.round(download.received / download.size * 100)) : 0;
+  const progress = download.size > 0 ? Math.min(100, Math.floor(download.received / download.size * 100)) : 0;
+  if (download.media) {
+    const ended = !!(download.ready || download.failed);
+    const label = download.failed || (download.ready ? t('原文件已就绪', 'Original ready')
+      : download.paused ? t('下载已暂停，恢复后继续', 'Download paused. Will resume.')
+      : t('正在下载原文件', 'Downloading original'));
+    return <div className="media-download">
+      <div>
+        <span role="status">{label}</span>
+        {!ended && download.size > 0 && <strong>{progress}%</strong>}
+        {download.ready && <SavedMedia file={download.ready} />}
+        <button type="button" onClick={onCancel}>{ended ? t('关闭','Dismiss') : t('取消下载', 'Cancel download')}</button>
+      </div>
+      {!ended && <>
+        <progress aria-label={label} max={download.size || 1} value={download.size ? download.received : undefined} />
+        <div className="media-download-detail">
+          <span>{download.received ? formatBytes(download.received) : '0 KB'}{download.size ? ' / ' + formatBytes(download.size) : ''}</span>
+          <span>{downloadRate(download)}</span>
+        </div>
+      </>}
+    </div>;
+  }
   return (
     <div className={`download-status${download.paused ? ' paused' : ''}${download.protection === 'foreground-only' ? ' foreground-only' : ''}`} role="status" aria-live="polite">
       <span className="download-name">{t(`正在下载 ${download.name}`, `Downloading ${download.name}`)}</span>
       <strong>{download.size > 0 ? `${progress}%` : t('准备中', 'Preparing')}</strong>
+      {downloadRate(download) && <small>{downloadRate(download)}</small>}
       <small>
         {download.paused
           ? download.pauseReason === 'background'

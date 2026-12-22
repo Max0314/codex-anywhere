@@ -1,6 +1,8 @@
 import {
   transferSample,
   recentTransfers,
+  recentVideos,
+  type VideoSample,
   type PathEvent,
   type TransferEvent,
   type DataPath,
@@ -10,13 +12,76 @@ type Frame = Record<string, any>;
 type Metric = 'listMs' | 'openMs' | 'liveMs' | 'olderMs' | 'chunk' | 'upload';
 const now = () => performance.now();
 
+// The lease ID stays on this page. Only the numeric summary and enums can
+// cross the diagnostic boundary. Count overlapping transfers just once.
+export class VideoReading {
+  private lastByte = 0;
+  private active = true;
+  private downloadId?: string;
+  constructor(readonly row: VideoSample, readonly scope: string | undefined, private persist: () => void) {}
+  reconnect(persist: () => void) { this.persist = persist; }
+  bind(id: string) { this.downloadId = id; }
+  matches(id: unknown) { return this.active && !!id && this.downloadId === id; }
+  route(mode: VideoSample['mode']) {
+    this.row.mode = mode;
+    this.row.stage = 'opening';
+    this.persist();
+  }
+  issue(fault: VideoSample['fault'], terminal = false) {
+    this.row.fault = fault;
+    if (terminal) this.row.stage = 'failed';
+    this.persist();
+  }
+  frame(ms: number) {
+    this.row.stage = 'frame';
+    this.row.firstFrameMs ||= Math.max(1, Math.round(ms));
+    this.persist();
+  }
+  stall() { this.row.stalls++; this.persist(); }
+  end() {
+    this.active = false;
+    this.downloadId = undefined;
+    if (this.row.stage !== 'failed') this.row.stage = 'closed';
+    this.persist();
+  }
+  received(bytes: number, path: DataPath, started: number) {
+    if (!this.active) return;
+    const t = now();
+    if (this.row.path !== 'unknown' && this.row.path !== path) this.row.switches++;
+    this.row.path = path;
+    this.row[path === 'relay' || path === 'legacy' ? 'relay' : 'direct'] += bytes;
+    this.row.ms += Math.max(0, Math.round(t - Math.max(started, this.lastByte)));
+    this.lastByte = t;
+  }
+}
+
 // One in-memory window per secure connection. The browser only returns
 // counters when the authenticated administrator requests a sample.
 export class NetworkMeter {
   private stats = transferSample({ path: 'unknown' })!;
   private start = now();
   binaryEnabled = false;
-  private reads = new Map<string, { at: number; kind: Metric; binary: boolean; transfer: number }>();
+  private reads = new Map<string, { at: number; kind: Metric; binary: boolean; transfer: number; video?: VideoReading }>();
+  private videos: VideoSample[] = [];
+  private preview?: VideoReading;
+  beginVideo() {
+    const row: VideoSample = { at: Date.now(), mode: 'ranges', stage: 'opening', fault: 'none',
+      path: 'unknown', direct: 0, relay: 0, ms: 0, firstFrameMs: 0, stalls: 0, switches: 0 };
+    this.videos = [...this.videos.slice(-5), row];
+    this.preview = new VideoReading(row, this.key, () => this.saveVideos());
+    return this.preview;
+  }
+  private saveVideos() {
+    if (!this.key) return;
+    try { sessionStorage.setItem(this.key + ':videos', JSON.stringify(recentVideos(this.videos))); }
+    catch { /* The in-memory sample still works in private tabs. */ }
+  }
+  resumeVideo(reading: VideoReading) {
+    if (!this.key || this.key !== reading.scope || this.preview === reading) return;
+    this.videos = [...this.videos.filter(v => v.at !== reading.row.at).slice(-5), reading.row];
+    this.preview = reading;
+    reading.reconnect(() => this.saveVideos());
+  }
   private route: DataPath = 'p2p';
   private remoteRetries = 0;
   private localRetries = 0;
@@ -32,9 +97,13 @@ export class NetworkMeter {
   private lastDirect?: boolean;
   scope(browser: string, route: string) {
     this.key = 'ca:transfers:' + JSON.stringify([browser, route]);
+    this.videos = [];
+    this.preview = undefined;
     try {
       this.history = recentTransfers(JSON.parse(sessionStorage.getItem(this.key) || '[]'));
       if (!this.history.length) sessionStorage.removeItem(this.key);
+      this.videos = recentVideos(JSON.parse(sessionStorage.getItem(this.key + ':videos') || '[]'));
+      if (!this.videos.length) sessionStorage.removeItem(this.key + ':videos');
     } catch {
       /* Private browsing may not provide storage. */
     }
@@ -75,6 +144,11 @@ export class NetworkMeter {
   render(ms: number) {
     this.data.renderMs = Math.max(1, Math.round(ms));
   }
+  saved(bytes: number, ms: number) {
+    this.data.downloadBytes = bytes;
+    this.data.downloadMs = Math.max(1, Math.round(ms));
+    this.pathEvent('download', this.data.downloadMs, bytes);
+  }
   video(kind: 'frame' | 'error' | 'stall', ms: number) {
     if (kind === 'frame') this.data.firstFrameMs = Math.max(1, Math.round(ms));
     else if (kind === 'error') this.data.videoErrors++;
@@ -112,11 +186,14 @@ export class NetworkMeter {
               ? 'upload'
               : undefined;
     if (kind)
-      this.reads.set(id, { kind, at: now(), binary: action === 'file.download.chunk', transfer: this.transfer });
+      this.reads.set(id, { kind, at: now(), binary: action === 'file.download.chunk', transfer: this.transfer,
+        video: action === 'file.download.chunk' && this.preview?.matches(p?.downloadId) ? this.preview : undefined });
     if (this.reads.size > 128) this.reads.delete(this.reads.keys().next().value!);
   }
   decoded(frame: Frame, n: number, direct: boolean, retries: number) {
     this.body(n, direct, retries);
+    const read = this.reads.get(frame.requestId);
+    if (frame.ok && read?.video) read.video.received(n, direct ? this.route : 'relay', read.at);
     this.seen.add(frame);
     return (
       frame.type === 'response' &&
@@ -135,9 +212,11 @@ export class NetworkMeter {
       const chunk = frame.data;
       if (!this.seen.has(frame) && typeof chunk?.data === 'string' && chunk.data) {
         const path = this.binaryEnabled ? 'relay' : 'legacy';
-        this.data[path] +=
+        const bytes =
           Math.floor((chunk.data.length * 3) / 4) -
           (chunk.data.endsWith('==') ? 2 : chunk.data.endsWith('=') ? 1 : 0);
+        this.data[path] += bytes;
+        item.video?.received(bytes, path, item.at);
         if (!this.binaryEnabled || this.data.path === 'unknown') this.data.path = path;
       }
       if (
@@ -148,9 +227,7 @@ export class NetworkMeter {
         Number.isSafeInteger(chunk.nextOffset) &&
         chunk.nextOffset > 0
       ) {
-        this.data.downloadBytes = chunk.nextOffset;
-        this.data.downloadMs = Math.max(1, Math.round(now() - this.transfer));
-        this.pathEvent('download', this.data.downloadMs, this.data.downloadBytes);
+        this.saved(chunk.nextOffset, now() - this.transfer);
         if (chunk.done) this.saving = false;
       }
     } else if (item.kind !== 'upload') this.data[item.kind] = Math.max(1, Math.round(now() - item.at));
@@ -186,6 +263,7 @@ export class NetworkMeter {
       ...data,
       recentBps: now() - this.lastByte < 3000 ? data.recentBps : 0,
       recent: recentTransfers(this.history),
+      videos: recentVideos(this.videos),
     };
   }
 }

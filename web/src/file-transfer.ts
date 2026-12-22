@@ -7,6 +7,7 @@ import { environmentShortName } from './execution-environments';
 import { t } from './i18n';
 import type { FileDownloadState, OpenedDownload, DownloadFileChunk } from './app-types';
 import { imageFileFromDownload } from './image-save';
+import type { MediaDownload } from './media-stream';
 
 type ScreenWakeLockSentinel = { released: boolean; release(): Promise<void> };
 type WakeLockNavigator = Navigator & {
@@ -20,10 +21,12 @@ type FileTransferOptions = {
   selectedRequestRef: RefObject<number>;
   connectorOnlineRef: RefObject<boolean>;
   secureChannelRef: RefObject<Pick<import('./secure-channel-client').BrowserSecureChannel,
-    'isReady' | 'preferTransfer' | 'directReady'> | null>;
+    'isReady' | 'preferTransfer' | 'directReady' | 'warmTransfer' | 'meter'> | null>;
 };
 
 type ReadOptions = {
+  video?: import('./network-meter').VideoReading;
+  media?: MediaDownload;
   signal?: AbortSignal;
   byteLimit?: number;
   onDetails?: (info: { name: string; size: number }) => void;
@@ -99,7 +102,7 @@ export function useFileTransfer({
   }, [acquireDownloadWakeLock]);
 
   const transferLocalFile = useCallback(async (path: string, destination: FileDownloadState['destination'], {
-    signal, byteLimit, onDetails,
+    signal, byteLimit, onDetails, media, video,
   }: ReadOptions = {}) => {
     if (signal?.aborted) return;
     if (fileDownloadRef.current) {
@@ -109,7 +112,7 @@ export function useFileTransfer({
     const sourceEnvironmentId = environmentIdRef.current;
     const selectionVersion = selectedRequestRef.current;
     const sourceName = environmentShortName(environmentIdRef.current);
-    if (destination === 'download' && !window.confirm(t(
+    if (destination === 'download' && !media && !window.confirm(t(
       `从${sourceName}下载 ${localFileName(path)}？`, `Download ${localFileName(path)} from ${sourceName}?`,
     ))) return;
     fileDownloadRef.current = true;
@@ -124,7 +127,7 @@ export function useFileTransfer({
       channelReady: Boolean(secureChannelRef.current?.isReady()),
     });
     setFileDownload({
-      path, destination,
+      path, destination, media: !!media,
       name: localFileName(path),
       size: 0,
       received: 0,
@@ -136,6 +139,9 @@ export function useFileTransfer({
     });
     if (!onDetails) void acquireDownloadWakeLock();
     let opened: OpenedDownload | null = null;
+    let shared: ReturnType<MediaDownload['begin']> | undefined;
+    let ready: File | undefined;
+    let failed = false;
     try {
       const isReady = () => downloadCanContinue({
         visible: document.visibilityState === 'visible',
@@ -166,18 +172,22 @@ export function useFileTransfer({
         })
       );
       const openedAt = performance.now();
-      opened = await resilientRequest<OpenedDownload>(
+      const saving = destination === 'download' || (destination === 'viewer' && byteLimit === undefined);
+      if (saving) secureChannelRef.current?.warmTransfer();
+      if (media) shared = media.begin();
+      opened = media?.opened ?? await resilientRequest<OpenedDownload>(
         'file.download.open',
         { path, confirmed: true },
       );
       validateDownloadCapability(opened);
+      video?.bind(opened.downloadId);
       if (onDetails) {
         onDetails({ name: opened.name, size: opened.size });
         return;
       }
       if (byteLimit !== undefined && opened.size > byteLimit) throw Error('file_preview_too_large');
       setFileDownload((current) => ({
-        path, destination,
+        path, destination, media: !!media,
         name: opened!.name,
         size: opened!.size,
         received: 0,
@@ -187,48 +197,70 @@ export function useFileTransfer({
       const parts: BlobPart[] = [];
       let offset = 0;
       const windowed=opened.window===4 && opened.chunkBytes===384*1024;
-      const budget=transferWait(opened.size, destination==='download');
+      const reused = shared?.available() ?? 0;
+      const budget=transferWait(opened.size - reused, saving);
       const remaining = budget - (performance.now() - openedAt);
       if(windowed && remaining > 0 && isReady())
         await secureChannelRef.current?.preferTransfer(remaining,abortController.signal);
       let width=windowed ? 4:1;
       let previous=performance.now();
-      const pending=new Map<number,Promise<DownloadFileChunk>>();
+      let sampleAt = previous, sampleBytes = reused, speed = 0, painted = 0;
+      const size = opened.size;
+      const pending=new Map<number,Promise<Blob>>();
       while (true) {
-        if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
-        for(let i=0;i<width;i++){
+        if (fileDownloadCancelRef.current || abortController.signal.aborted) throw new Error('download_cancelled');
+        if (shared && !isReady()) {
+          await waitForDownloadReady({ signal: abortController.signal, isReady, onPause: pauseDownload });
+          resumeDownload();
+          sampleAt = performance.now();
+          sampleBytes = Math.max(offset, shared.available());
+          speed = 0;
+        }
+        // Reserve room for seeks while playback and saving share a reader.
+        const limit = shared?.playing() ? Math.min(width, 3) : width;
+        for(let i=0;i<limit;i++){
           const at=offset+i*384*1024;
           if(pending.has(at)||(i && at>=opened.size))continue;
-          const part=resilientRequest<DownloadFileChunk>('file.download.chunk', {
+          const part=shared ? shared.chunk(at) : resilientRequest<DownloadFileChunk>('file.download.chunk', {
             downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,waitForSlot:true,
-          },windowed?crypto.randomUUID():undefined);
+          },windowed?crypto.randomUUID():undefined).then(chunk => new Blob([decodeDownloadChunk(chunk,at,size)]));
           void part.catch(()=>{});
           pending.set(at,part);
         }
-        const chunk=await pending.get(offset)!;
+        const next = pending.get(offset)!;
+        const part = shared ? await waitForSharedChunk(next, abortController.signal) : await next;
         pending.delete(offset);
-        if (fileDownloadCancelRef.current) throw new Error('download_cancelled');
-        const bytes = decodeDownloadChunk(chunk, offset, opened.size);
+        if (fileDownloadCancelRef.current || abortController.signal.aborted) throw new Error('download_cancelled');
         const at = performance.now();
         if (windowed && opened.maxWindow === 6) {
           width = transferWindow(width, at - previous, !!secureChannelRef.current?.directReady());
         }
         previous = at;
         // Keep completed chunks outside the JS heap during large mobile transfers.
-        parts.push(new Blob([bytes]));
-        offset = chunk.nextOffset;
+        parts.push(part);
+        offset += part.size;
+        const received = Math.max(offset, shared?.available() ?? 0);
+        if (at - sampleAt >= 600) {
+          const currentSpeed = (received - sampleBytes) * 1000 / (at - sampleAt);
+          speed = Math.round(speed ? speed * 0.6 + currentSpeed * 0.4 : currentSpeed);
+          sampleBytes = received;
+          sampleAt = at;
+        }
+        if (offset !== size && at - painted < 200) continue;
+        painted = at;
         const transferPaused = !isReady();
         setFileDownload((current) => (current ? {
           ...current,
           name: opened!.name,
           size: opened!.size,
-          received: offset,
+          received,
+          speed,
           paused: transferPaused,
           pauseReason: transferPaused
             ? (document.visibilityState === 'visible' ? 'connection' : 'background')
             : undefined,
         } : current));
-        if (chunk.done) break;
+        if (offset === size) break;
       }
       await waitForDownloadReady({
         signal: abortController.signal,
@@ -244,6 +276,11 @@ export function useFileTransfer({
       }
       resumeDownload();
       const original = new Blob(parts, { type: 'application/octet-stream' });
+      if (media) {
+        ready = new File([original], safeDownloadName(opened.name), { type: original.type });
+        if (opened.size > reused) secureChannelRef.current?.meter.saved(opened.size - reused, performance.now() - openedAt);
+        return ready;
+      }
       if (destination === 'image') {
         let image: File;
         try {
@@ -267,15 +304,21 @@ export function useFileTransfer({
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
+      if (media && !abortController.signal.aborted) {
+        failed = true;
+        return;
+      }
       if (!(error instanceof Error && error.message === 'download_cancelled')) {
         if (!abortController.signal.aborted && environmentIdRef.current === sourceEnvironmentId
           && selectedRequestRef.current === selectionVersion) throw error;
       }
     } finally {
+      const cancelled = abortController.signal.aborted || fileDownloadCancelRef.current;
       abortController.abort();
       signal?.removeEventListener('abort', abortTransfer);
       const ownsDownload = fileDownloadAbortRef.current === abortController;
-      if (opened && environmentIdRef.current === sourceEnvironmentId) {
+      shared?.finish(ready);
+      if (!media && opened && environmentIdRef.current === sourceEnvironmentId) {
         void request('file.download.close', {
           downloadId: opened.downloadId,
           downloadToken: opened.downloadToken,
@@ -285,7 +328,10 @@ export function useFileTransfer({
         fileDownloadRef.current = false;
         fileDownloadCancelRef.current = false;
         fileDownloadAbortRef.current = null;
-        setFileDownload(null);
+        const keep = (ready || failed) && environmentIdRef.current === sourceEnvironmentId &&
+          selectedRequestRef.current === selectionVersion && !cancelled;
+        setFileDownload(current => keep && current ? { ...current, ready, paused: false,
+          failed: failed ? t('下载中断，请重试。','Download interrupted. Try again.') : undefined } : null);
         await releaseDownloadWakeLock();
       }
     }
@@ -294,10 +340,12 @@ export function useFileTransfer({
   const downloadLocalFile = useCallback(async (path: string) => {
     await transferLocalFile(path, 'download');
   }, [transferLocalFile]);
+  const saveMedia = useCallback((media: MediaDownload) =>
+    transferLocalFile(media.path, 'download', { media }), [transferLocalFile]);
   const readImageOriginal = useCallback((path: string, signal: AbortSignal) =>
     transferLocalFile(path, 'image', { signal }), [transferLocalFile]);
-  const readViewerFile = useCallback((path: string, signal: AbortSignal, byteLimit?: number) =>
-    transferLocalFile(path, 'viewer', { signal, byteLimit }), [transferLocalFile]);
+  const readViewerFile = useCallback((path: string, signal: AbortSignal, byteLimit?: number, video?: ReadOptions['video']) =>
+    transferLocalFile(path, 'viewer', { signal, byteLimit, video }), [transferLocalFile]);
   const readFileDetails = useCallback(async (path: string, signal: AbortSignal) => {
     let details: { name: string; size: number } | undefined;
     await transferLocalFile(path, 'viewer', { signal, onDetails: value => { details = value; } });
@@ -307,6 +355,7 @@ export function useFileTransfer({
   const cancelFileDownload = useCallback(() => {
     fileDownloadCancelRef.current = true;
     fileDownloadAbortRef.current?.abort();
+    setFileDownload(null);
   }, []);
 
   useEffect(() => () => {
@@ -314,5 +363,15 @@ export function useFileTransfer({
     fileDownloadAbortRef.current?.abort();
     void releaseDownloadWakeLock();
   }, [releaseDownloadWakeLock]);
-  return { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails };
+  return { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails, saveMedia };
+}
+
+// Only stop the save consumer. The player may be waiting for the same bytes.
+function waitForSharedChunk(chunk: Promise<Blob>, signal: AbortSignal) {
+  return new Promise<Blob>((resolve, reject) => {
+    const cancel = () => reject(Error('download_cancelled'));
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    void chunk.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+  });
 }

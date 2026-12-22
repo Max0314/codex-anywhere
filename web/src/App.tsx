@@ -44,6 +44,7 @@ import { AsyncQuestionCard } from './async-question-card';
 import { asReference } from './conversation-files';
 import { useComposerLayout } from './composer-layout';
 import { useFileTransfer } from './file-transfer';
+import { useWebUpdate } from './web-update';
 import { ImageViewer, type ImageViewerEntry, type OpenMessageImages } from './image-save-dialog';
 import { useFilePreviews } from './file-preview-client';
 import { AttachmentAccess } from './file-preview-window';
@@ -303,7 +304,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [prompt, setPrompt] = useState('');
   const [picker,setPicker] = useState<'current'|'new'>();
   const { items: attachments, add: addAttachments, cite, remove: removeAttachment, setItems: setAttachments, setItemsFor: setAttachmentsFor,
-    error: attachmentError, setError: setAttachmentError } = useAttachmentDraft(draftKey(environmentId, threadId));
+    error: attachmentError, setError: setAttachmentError, hasDraft: hasAttachments } = useAttachmentDraft(draftKey(environmentId, threadId));
   const [uploadedAttachments] = useState(() => new WeakMap<DraftAttachment, SentAttachment>());
   const [uploadCheckpoints] = useState(() => new WeakMap<DraftAttachment, UploadCheckpoint>());
   const uploadAbortRef = useRef<AbortController | null>(null);
@@ -360,7 +361,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const newInput = useRef<HTMLTextAreaElement>(null);
   const [newSessionPermissionMode, setNewSessionPermissionMode] = useState<PermissionMode>('ask');
   const { items: newAttachments, add: addNewAttachments, cite: citeNew, remove: removeNewAttachment,
-    setItems: setNewAttachments, error: newAttachmentError } = useAttachmentDraft(environmentId);
+    setItems: setNewAttachments, error: newAttachmentError, hasDraft: hasNewAttachments } = useAttachmentDraft(environmentId);
   const closeNewSessionDialog = useCallback(() => {
     setPicker(undefined);
     setNewEditor(false);
@@ -627,7 +628,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
   };
 
-  const { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails } = useFileTransfer({
+  const { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails, saveMedia } = useFileTransfer({
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
@@ -2584,6 +2585,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     running, ownedTurnThreadId, threadId || (creatingNewSession ? NEW_TURN_KEY : null),
   ) || Boolean(desktopState?.canStop);
   const executionActive = executionState === 'running' || executionState === 'waiting';
+  useWebUpdate(!!account && authenticated, connectionEpoch, () => {
+    if (prompt || newSessionPrompt || hasAttachments() || hasNewAttachments() || fileDownload || uploading ||
+        sendingRef.current.size || messageDelivery?.status === 'sending' || creatingNewSession || editTarget ||
+        editingMessage || picker || imageGallery || approval || answeringApproval || newSessionDialogOpen ||
+        renameDialogOpen || archiveTarget || executionActive || drawerOpen || (threadId && !viewport.following))
+      return true;
+    const activeDraft = draftKey(environmentId, threadId);
+    return [...textDrafts.current.keys()].some(key => key !== activeDraft);
+  });
   useNoticeTarget(account?.key,authenticated,environmentId,online,selectEnvironment,selectSession);
   const deliveryReceipt = useDeliveryNotice(
     visibleDelivery(messageDelivery, environmentId, threadId, selectedRequestRef.current),
@@ -3018,7 +3028,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, cite: citePreview, request,
           channel:secureChannelRef.current,
           localAssets: connectorStatus?.capabilities.mobileControls,
-          readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
+          readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload, saveMedia }}>
         <ThreadReferenceContext.Provider value={{ childIds, sessions: referenceSessions, open: openReferencedThread }}><ConversationTimeline
           onEditMessage={connectorStatus?.mode === 'desktop' && connectorStatus.capabilities.desktopNativeState === false ? undefined : openMessageEditor}
           editDisabled={!online || executionActive || uploading || editingMessage}
@@ -3126,7 +3136,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         {picker && online && (picker==='new' ? newSessionDialogOpen : !uploading && !running) &&
           <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, request,
             channel:secureChannelRef.current,
-            readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload }}>
+            readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload, saveMedia }}>
           <AttachmentPicker key={imageScope} session={threadId} sessions={sessions} timeline={timeline} images={timelineAttachments}
             urls={attachmentUrls} request={request} items={picker==='new'?newAttachments:attachments}
             add={picker==='new'?addNewAttachments:addAttachments} cite={picker==='new'?citeNew:cite}

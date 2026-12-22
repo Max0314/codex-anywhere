@@ -108,6 +108,44 @@ test('playback uses smaller windows with ample buffered media and no speculation
   assert.deepEqual(calls, [0, block, 2*block, 3*block, 8*block]);
 });
 
+test('saving reuses aligned blocks and in-flight playback even when a worker detaches its copy', async () => {
+  const { read, calls, controller } = reader(true);
+  const bytes = await read(12);
+  structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+  const save = read.begin();
+  assert.equal(save.available(), block);
+  const [first, middle, playing] = await Promise.all([save.chunk(0), save.chunk(block), read(block + 5)]);
+  assert.equal(save.available(), 2 * block);
+  assert.equal(playing[0], 1);
+  assert.equal(first.size, block);
+  assert.equal(middle.size, block);
+  assert.deepEqual(calls, [0, block]);
+  save.finish();
+  assert.equal((await read(8 * block))[0], 8);
+  const again = read.begin();
+  controller.abort();
+  assert.equal(again.playing(), false);
+  assert.equal((await again.chunk(10 * block)).size, 13);
+  assert.equal(read.drained(), undefined);
+  again.finish();
+  assert.ok(read.drained());
+  assert.throws(() => read.begin());
+});
+
+test('playback can seek through the complete local file and releases the connector once', async () => {
+  const controller = new AbortController();
+  let released = 0;
+  const read = mediaReader(lease, (async () => assert.fail('unexpected network read')) as BridgeRequest,
+    controller.signal, undefined, undefined, async () => { released++; });
+  const save = read.begin();
+  save.finish(new Blob([new Uint8Array(lease.size).fill(12)]));
+  assert.equal((await read(lease.size - 1))[0], 12);
+  controller.abort();
+  await read.drained();
+  save.finish();
+  assert.equal(released, 1);
+});
+
 test('a transient network interruption replays the same range request once the channel returns', async () => {
   const ids: (string | undefined)[] = [];
   const read = mediaReader(lease, (async (_action, _payload, options) => {
@@ -131,6 +169,22 @@ test('legacy media reads are serial, reuse the previous block and support exact 
   await assert.rejects(range(0, mediaLimit + 1));
   controller.abort();
   await assert.rejects(range(block, 1));
+});
+
+test('a legacy connector receives at most one simultaneous request while saving and seeking', async () => {
+  const controller = new AbortController();
+  let busy = false;
+  const read = mediaReader(lease, (async (_action, { offset }) => {
+    assert.equal(busy, false);
+    busy = true;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    busy = false;
+    return { offset, nextOffset: Number(offset) + block, done: false, data: new Uint8Array(block) };
+  }) as BridgeRequest, controller.signal);
+  const save = read.begin();
+  await Promise.all([save.chunk(0), read(4 * block), save.chunk(block)]);
+  save.finish();
+  controller.abort();
 });
 
 test('MP4 index jumps over large mdat and refuses oversized metadata and compact sample counts', async () => {
