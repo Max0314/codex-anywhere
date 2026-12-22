@@ -155,7 +155,7 @@ html[data-theme] .new-editor #new-session-prompt {
 .editor-heading button,
 .expand-composer,
 .reader-actions button,
-.media-stage :is(select, button),
+.media-stage button,
 .mode-buttons button,
 .clear-choice,
 .question-jump {
@@ -209,7 +209,6 @@ html[data-theme] .new-editor #new-session-prompt {
   gap: 6px;
 }
 .picker-source :is(input, select),
-.media-stage select,
 html[data-theme] .async-question-card textarea {
   font-size: 16px;
 }
@@ -367,20 +366,11 @@ html[data-theme] .composer-expanded .composer textarea {
   margin: 8px 0;
 }
 .media-stage {
-  display: flex;
   flex-direction: column;
-  gap: 16px;
-  align-items: center;
-  justify-content: center;
-  min-height: 100%;
   text-align: center;
 }
-.media-stage :is(video, img) {
-  max-width: 100%;
-  max-height: calc(100dvh - 165px);
-  object-fit: contain;
-}
-.media-stage :is(audio, video) {
+.media-stage img { max-width: 100%; }
+.media-stage audio {
   width: min(100%, 1080px);
 }
 .attachment-viewer .focus-toggle {

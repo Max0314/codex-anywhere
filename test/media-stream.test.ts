@@ -1,10 +1,61 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
-import { mediaReader, mediaLimit } from '../web/src/media-stream.js';
-import { mp4Index, rangeReader, seekSample } from '../web/src/mp4-stream.js';
+import { mediaReader, mediaLimit, playbackRoutes } from '../web/src/media-stream.js';
+import { createFile } from 'mp4box';
+import { fragmentPoints, mp4Index, rangeReader, seekSample } from '../web/src/mp4-stream.js';
 
 const block = 384 * 1024;
+test('MP4 tries the in-page stream first on Mi Browser, other players retain range playback', () => {
+  const mi = 'Mozilla/5.0 (Linux; Android) Mobile Safari/537.36 XiaoMi/MiuiBrowser/18.2.0';
+  assert.deepEqual(playbackRoutes('video/mp4', mi, true), ['segments', 'ranges']);
+  assert.deepEqual(playbackRoutes('video/mp4', mi, false), ['ranges']);
+  assert.deepEqual(playbackRoutes('video/webm', mi, true), ['ranges']);
+  assert.deepEqual(playbackRoutes('audio/mpeg', mi, true), ['ranges']);
+  assert.deepEqual(playbackRoutes('video/mp4', 'Android Chrome/148.0', true), ['ranges', 'segments']);
+  assert.deepEqual(playbackRoutes('video/mp4', 'iPhone Safari', true), ['ranges', 'segments']);
+});
+
+test('fragmented MP4 accepts an init segment with empty sample tables and unknown duration', async () => {
+  const file = createFile();
+  file.init();
+  file.addTrack({type:'avc1',width:640,height:360});
+  const init = new Uint8Array(file.getBuffer().buffer);
+  const range = rangeReader(async n => init.subarray(n), init.length, new AbortController().signal);
+  const index = await mp4Index(range, init.length);
+  assert.equal(index.fragmented, true);
+  assert.deepEqual(index.codecs, ['avc1']);
+});
+
+test('fragment seeks use only the trailing index and skip missing or inconsistent tables', async () => {
+  const tail = Buffer.alloc(8 + 24 + 2 * 19 + 16);
+  tail.writeUInt32BE(tail.length);
+  tail.write('mfra', 4);
+  tail.writeUInt32BE(24 + 2 * 19, 8);
+  tail.write('tfra', 12);
+  tail[16] = 1;
+  tail.writeUInt32BE(7, 20);
+  tail.writeUInt32BE(2, 28);
+  tail.writeBigUInt64BE(1300n, 40);
+  tail.writeBigUInt64BE(48000n, 51);
+  tail.writeBigUInt64BE(4500000000n, 59);
+  tail.writeUInt32BE(16, tail.length - 16);
+  tail.write('mfro', tail.length - 12);
+  tail.writeUInt32BE(tail.length, tail.length - 4);
+  const size = 5_000_000_000;
+  const video = { id: 7, timescale: 1000 };
+  const read = (id = video.id) => fragmentPoints(rangeReader(async offset => {
+    assert.ok(offset >= size - tail.length);
+    return tail.subarray(offset - size + tail.length);
+  }, size, new AbortController().signal), size, { ...video, id });
+  assert.deepEqual(await read(), [{ time: 0, offset: 1300 }, { time: 48, offset: 4_500_000_000 }]);
+  assert.deepEqual(await read(8), []);
+  tail.writeUInt32BE(0xffffffff, 28);
+  assert.deepEqual(await read(), []);
+  tail.fill(0);
+  assert.deepEqual(await read(), []);
+});
+
 const lease = { name: 'test.mp4', size: 10 * block + 13, downloadId: 'id', downloadToken: 'token' };
 function reader(windowed: boolean, buffered?: () => number) {
   const calls: number[] = [];

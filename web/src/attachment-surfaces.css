@@ -44,6 +44,15 @@
 .file-picker > small {display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:0 4px}
 .attachment-tray .image-preview {background:var(--ui-panel);border-color:var(--ui-border);border-radius:14px}
 .attachment-tray .image-preview button {width:36px;height:36px;border-radius:50%;background:transparent}
+.attachment-tray .image-preview .draft-image-open {
+  display:flex;align-items:center;gap:7px;flex:1;min-width:0;width:auto;
+  padding:4px 5px;margin:-4px -5px;height:44px;border:0;border-radius:12px;
+  color:inherit;text-align:left;cursor:pointer;touch-action:manipulation
+}
+.attachment-tray .draft-image-open:active {background:var(--ui-hover)}
+.attachment-tray .draft-image-open:focus-visible {outline:2px solid var(--ui-link);outline-offset:-2px}
+.attachment-tray .draft-image-open ~ button {flex:none;width:40px;height:40px;margin:-2px -2px -2px 0}
+.attachment-tray .attachment-file-icon svg {width:18px;height:18px}
 .attachment-tray .attachment-file-icon {background:#308bee16;color:#288ae8}
 
 dialog.image-viewer,dialog.attachment-viewer.media-viewer {
@@ -85,18 +94,60 @@ dialog.attachment-viewer .markdown-lightbox-actions svg {width:19px;height:19px}
 .image-viewer .image-viewer-note {color:var(--ui-muted);margin-bottom:10px}
 .image-viewer .image-viewer-footer {overflow:auto;max-height:50dvh}
 .image-viewer button.image-viewer-arrow,.image-viewer button.image-viewer-zoom {background:color-mix(in srgb,var(--ui-bg) 88%,transparent);box-shadow:0 0 0 1px var(--ui-border) inset}
-dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe-area-inset-bottom)) env(safe-area-inset-left);display:flex;flex-direction:column;overscroll-behavior:contain}
-.media-viewer .media-stage {flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;justify-items:center;gap:12px}
-.media-viewer .media-stage:has(audio) {display:flex;min-height:min-content;padding:0 16px}
-.media-viewer .media-stage:not(:has(video,img,audio)){display:flex;padding:0 20px;color:var(--ui-secondary)}
-.media-viewer .media-stage :is(img,video){max-height:100%;min-height:0;object-fit:contain}
-.media-viewer .media-stage video {height:100%;width:min(100%,1200px);background:#080808}
-.media-viewer .media-rate {display:flex;align-items:center;gap:10px;border-radius:30px;background:var(--viewer-tint);color:var(--ui-secondary);font-size:13px;padding:0 12px 0 18px}
-.media-viewer .media-rate select {border:0;background:none;color:var(--ui-text);min-height:44px;padding:0 4px}
-.media-rate option {background:var(--ui-raised)}
-.media-viewer .media-controls {display:flex;align-items:center;justify-content:center;gap:10px;flex:none;max-width:100%;flex-wrap:wrap}
-.media-viewer .media-controls .media-buffer {border:0;color:var(--ui-text);background:var(--viewer-tint);min-height:44px;border-radius:28px;padding:0 16px;font-size:14px}
-.media-viewer .media-controls .media-buffer:active {background:var(--ui-hover)}
+/* Native video layers get their own clipped rectangle. The tools never share it. */
+dialog.media-viewer>main {
+  padding:0 env(safe-area-inset-right) calc(10px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  display:flex;flex-direction:column;overscroll-behavior:contain
+}
+.media-viewer .media-stage {
+  flex:1 1 0;min-height:0;min-width:0;display:flex;align-items:center;
+  justify-content:center;gap:16px;padding:0 18px;color:var(--ui-secondary)
+}
+.media-viewer .media-stage.has-audio {min-height:min-content}
+.media-viewer .media-stage.has-image img {max-height:100%;min-height:0;object-fit:contain}
+.media-viewer .media-stage.has-video {
+  position:relative;overflow:hidden;contain:paint;isolation:isolate;background:#080808;padding:0
+}
+.media-viewer .media-stage video {
+  display:block;position:absolute;inset:0;width:100%;height:100%;max-height:100%;min-height:0;
+  object-fit:contain;background:#080808
+}
+.media-viewer .media-controls {
+  flex:none;display:flex;align-items:center;justify-content:center;
+  position:relative;gap:10px;flex-wrap:wrap;padding:12px 8px 0
+}
+.media-viewer .media-rate,.media-viewer .media-focus {
+  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  min-height:44px;gap:8px;padding:0 17px;border-radius:24px;cursor:pointer;
+  border:0;font:inherit;font-size:14px;font-weight:500;color:var(--ui-text);
+  background:var(--viewer-tint,rgba(128,128,128,.14));touch-action:manipulation
+}
+.media-viewer .media-rate span {color:var(--ui-secondary)}
+.media-viewer .media-rate strong {font-variant-numeric:tabular-nums;font-weight:600}
+.media-viewer .media-controls svg {width:18px;height:18px;flex:none}
+.media-viewer .media-rate svg {width:14px;height:14px}
+.media-viewer .media-rate select {
+  position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;
+  cursor:pointer;opacity:0;font-size:16px
+}
+.media-viewer .media-rate:focus-within,.media-viewer .media-focus:focus-visible {
+  outline:2px solid var(--ui-link);outline-offset:2px
+}
+.media-viewer .media-controls :is(button,label):active {background:var(--ui-hover)}
+dialog.video-viewer.immersive,dialog.video-viewer.immersive>main {background:#080808}
+dialog.video-viewer.immersive>header {display:none}
+dialog.video-viewer.immersive>main {
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)
+}
+.video-viewer.immersive .media-controls {
+  position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+  z-index:1;padding:0
+}
+.video-viewer.immersive .media-focus {background:rgba(24,24,24,.78);color:white}
+@media (forced-colors:active) {
+  .media-viewer .media-rate select {position:static;opacity:1;width:auto}
+  .media-viewer .media-rate :is(strong,svg) {display:none}
+}
 .media-viewer .attachment-viewer-status {background:var(--ui-panel);color:var(--ui-text);flex:none}
 .media-loading,.media-audio-title {display:grid;justify-items:center;gap:16px;max-width:100%;font-size:14px;overflow-wrap:anywhere}
 .media-loading svg,.media-audio-title svg {width:56px;height:56px;color:var(--ui-muted)}
@@ -104,7 +155,7 @@ dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe
  .file-picker[open]{padding-inline:12px;gap:9px}
  .image-viewer .image-viewer-thumbs {justify-content:safe center}
  dialog.media-viewer .markdown-lightbox-actions {gap:5px}
- dialog.media-viewer>header {padding-inline:10px;gap:6px}
+ dialog.media-viewer>header {padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right));gap:6px}
  dialog.attachment-viewer .markdown-lightbox-actions .save-media.ready svg {display:none}
  dialog.media-viewer .markdown-lightbox-actions .cite-media {padding-inline:11px}
 }
@@ -119,9 +170,11 @@ dialog.media-viewer>main {padding:0 env(safe-area-inset-right) max(12px,env(safe
  .file-picker .upload-sources label{flex-direction:row;min-height:44px}
  .image-viewer .image-viewer-note:empty,.image-viewer .image-viewer-thumbs {display:none}
  .image-viewer .image-viewer-layout.multi{grid-template:"image" minmax(0,1fr) "actions" auto / minmax(0,1fr)}
- .media-viewer .media-stage:has(video){display:flex;position:relative;gap:0}
- .media-viewer .media-stage video{max-height:100%}
- .media-viewer .media-rate:has(select){flex:none}
+ dialog.video-viewer>header {padding-block:max(4px,env(safe-area-inset-top)) 4px}
+ dialog.video-viewer>header small {display:none}
+ dialog.video-viewer>main {padding-bottom:calc(4px + env(safe-area-inset-bottom))}
+ .media-viewer .media-controls {padding-top:5px}
+ .video-viewer.immersive .media-focus {font-size:0;gap:0;width:44px;padding:0}
 }
 
 .file-picker .picker-project {display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;background:var(--wash);color:var(--ui-text);border:0;border-radius:14px;font-size:14px}

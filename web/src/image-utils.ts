@@ -14,12 +14,12 @@ export function isUploadImage(file: File) {
   return ACCEPTED_IMAGE_TYPES.has(file.type) || isHeicFile(file);
 }
 
-function isHeicFile(file: File) {
+export function isHeicFile(file: File) {
   return /^image\/(heic|heif)(-sequence)?$/i.test(file.type)
     || (!ACCEPTED_IMAGE_TYPES.has(file.type) && /\.hei[cf]$/i.test(file.name));
 }
 
-async function convertHeic(file: File) {
+export async function convertHeic(file: File) {
   const jpegName = (file.name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg';
   if (file.size > 40 * 1024 * 1024) throw new Error('heic_too_large');
   if (typeof createImageBitmap === 'function') {

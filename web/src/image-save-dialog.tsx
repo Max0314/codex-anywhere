@@ -11,7 +11,8 @@ export type ImageViewerEntry = {
   key: string;
   name: string;
   preview?: string;
-  readPreview?: (signal: AbortSignal) => Promise<string>;
+  readPreview?: (signal: AbortSignal) => Promise<string | Blob>;
+  draft?: boolean;
   readOriginal?: (signal: AbortSignal, onProgress: (received: number, size: number) => void) => Promise<File | undefined>;
   downloadFile?: () => void;
 };
@@ -56,6 +57,7 @@ function ImageCanvas({ src, name, previous, next, onError }: {
   const stage = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(fitted);
   const positionRef = useRef(fitted);
+  const pointer = useRef('');
   const tap = useRef<{time:number;x:number;y:number} | null>(null);
   const gesture = useRef<{ x: number; y: number; span: number; origin: Position; pinched: boolean } | null>(null);
 
@@ -118,6 +120,13 @@ function ImageCanvas({ src, name, previous, next, onError }: {
 
   return <>
     <div className="image-viewer-canvas" ref={stage}
+      onPointerDown={event => { pointer.current = event.pointerType; }}
+      onDoubleClick={event => {
+        if (pointer.current === 'mouse') {
+          event.preventDefault();
+          place(0, 0, positionRef.current.zoom === 1 ? 2 : 1);
+        }
+      }}
       onTouchStart={event => start(event)} onTouchMove={move} onTouchEnd={end}
       onTouchCancel={() => { gesture.current = null; }}>
       <img src={src} alt={name} draggable={false} onError={onError}
@@ -151,9 +160,15 @@ function ImageViewerContent({ image, progress, previous, next }: {
   useEffect(() => {
     if (!image.readPreview || (image.preview && !attempt)) return;
     const controller = new AbortController();
-    void image.readPreview(controller.signal).then(url => { if (!controller.signal.aborted) setPreview(url); })
+    let objectUrl: string | undefined;
+    void image.readPreview(controller.signal).then(value => {
+      if (!controller.signal.aborted) setPreview(typeof value === 'string' ? value : (objectUrl = URL.createObjectURL(value)));
+    })
       .catch(error => { if (!controller.signal.aborted) setPreviewError(previewFailure(error)); });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
   }, [attempt, image]);
 
   useEffect(() => {
@@ -238,7 +253,8 @@ function ImageViewerContent({ image, progress, previous, next }: {
             setOriginalError(t('浏览器无法显示原图，可以下载原文件。', 'This browser cannot display the original. You can download the file.'));
           } else {
             setPreview('');
-            setPreviewError(previewFailure(undefined));
+            if (image.draft && image.preview && image.readPreview && !attempt) retryPreview(1);
+            else setPreviewError(previewFailure(undefined));
           }
         }} />
         : <div className="image-viewer-empty" role="status">
@@ -265,7 +281,7 @@ function ImageViewerContent({ image, progress, previous, next }: {
         {!original && <button type="button" onClick={() => void prepare(saveOpen ? 'save' : 'view')}>{t('重试读取', 'Retry original')}</button>}
       </div>}
       {notice && <p className="image-viewer-note" role="status">{notice}</p>}
-      {!preparing && !notice && !originalError && <p className="image-viewer-note">{showOriginal && originalUrl
+      {!image.draft && !preparing && !notice && !originalError && <p className="image-viewer-note">{showOriginal && originalUrl
         ? [t('原图', 'Original'), formatBytes(original!.size), !supportsShare ? t('可长按保存', 'Touch and hold to save') : ''].filter(Boolean).join(' · ')
         : source ? t('压缩预览', 'Compressed preview') : ''}</p>}
       <div className="image-viewer-actions">
@@ -301,10 +317,10 @@ function GalleryThumbnail({ image, index, active, select }: { image: ImageViewer
     if (active) button.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active]);
   useEffect(() => {
-    if (image.preview || !image.readPreview || typeof IntersectionObserver === 'undefined') return;
+    if (image.draft || image.preview || !image.readPreview || typeof IntersectionObserver === 'undefined') return;
     const controller = new AbortController();
     const load = () => void image.readPreview?.(controller.signal).then(url => {
-      if (!controller.signal.aborted) setPreview(url);
+      if (!controller.signal.aborted && typeof url === 'string') setPreview(url);
     }).catch(() => {});
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -338,6 +354,13 @@ export function ImageViewer({ images, initialIndex = 0, progress, onClose, onCit
     }
     else dialog.current?.setAttribute('open', '');
   }, []);
+
+  useEffect(() => {
+    // Switching images can unmount the focused zoom or save button.
+    if (dialog.current && !dialog.current.contains(document.activeElement)) {
+      dialog.current.focus({ preventScroll: true });
+    }
+  }, [index]);
 
   return image && createPortal(
     <dialog ref={dialog} role="dialog" className="image-viewer" aria-label={t('图片预览', 'Image preview')}

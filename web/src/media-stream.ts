@@ -10,7 +10,7 @@ const block = 384 * 1024;
 // The first metadata probe and random seeks read only what was requested.
 // After two consecutive blocks, read ahead on negotiated windowed leases.
 export function mediaReader(opened: OpenedDownload, request: BridgeRequest, signal: AbortSignal,
-  bufferedSeconds: () => number = () => 0) {
+  bufferedSeconds: () => number = () => 0, onData?: () => void) {
   const { downloadId, downloadToken, size } = opened;
   const windowed = opened.window === 4 && opened.chunkBytes === block;
   const cache = new Map<number, Promise<Uint8Array>>();
@@ -33,7 +33,11 @@ export function mediaReader(opened: OpenedDownload, request: BridgeRequest, sign
           { downloadId, downloadToken, offset, waitForSlot: true }, { signal, timeoutMs, requestId });
       },
     })
-      .then((chunk) => decodeDownloadChunk(chunk, offset, size))
+      .then((chunk) => {
+        const bytes = decodeDownloadChunk(chunk, offset, size);
+        onData?.();
+        return bytes;
+      })
       .finally(() => {
         flights--;
       });
@@ -66,7 +70,7 @@ export function mediaReader(opened: OpenedDownload, request: BridgeRequest, sign
 }
 
 async function workerReady() {
-  if (!navigator.serviceWorker || !window.isSecureContext) return false;
+  if (!navigator.serviceWorker || !window.isSecureContext || !crypto.randomUUID) return false;
   // Re-registering for each preview can block on the mobile network.
   if(navigator.serviceWorker.controller?.scriptURL===new URL('/media-worker.js',location.href).href)return true;
   await navigator.serviceWorker.register('/media-worker.js', { scope: '/', updateViaCache: 'none' });
@@ -78,8 +82,20 @@ async function workerReady() {
   return false;
 }
 
-export const supportsSegments = (type: string | undefined) =>
-  type === 'video/mp4' && typeof MediaSource !== 'undefined' && typeof MediaSource.isTypeSupported === 'function';
+export type PlaybackRoute = 'ranges' | 'segments';
+
+function segmentSource() {
+  const managed = (globalThis as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+  if (typeof globalThis.MediaSource?.isTypeSupported === 'function') return globalThis.MediaSource;
+  if (typeof managed?.isTypeSupported === 'function') return managed;
+}
+
+// Mi Browser may pass a tab-local URL to an external player which cannot see
+// the tab's service worker. A local MediaSource avoids that hand-off.
+export function playbackRoutes(type: string, agent: string, segments = !!segmentSource()): PlaybackRoute[] {
+  if (type !== 'video/mp4' || !segments) return ['ranges'];
+  return /\b(?:MiuiBrowser|MiBrowser)\b/i.test(agent) ? ['segments', 'ranges'] : ['ranges', 'segments'];
+}
 
 export async function openStream(
   path: string,
@@ -87,17 +103,17 @@ export async function openStream(
   request: BridgeRequest,
   signal: AbortSignal,
   player: () => HTMLMediaElement | null,
-  compatibility = false,
+  route: PlaybackRoute,
   channel?: Pick<import('./secure-channel-client').BrowserSecureChannel, 'preferTransfer'> | null,
 ) {
   const began = performance.now();
-  const segmented =
-    compatibility ||
-    !(await Promise.race([
+  const Source = route === 'segments' ? segmentSource() : undefined;
+  if (route === 'segments' && !Source) return;
+  if (!Source && !(await Promise.race([
       workerReady().catch(() => false),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
-    ]));
-  if (signal.aborted || (segmented && !supportsSegments(type))) return;
+    ]))) return;
+  if (signal.aborted) return;
   const opened = await request<OpenedDownload & { seek?: boolean }>('file.download.open', {
     path,
     confirmed: true,
@@ -113,6 +129,8 @@ export async function openStream(
     await close();
     return;
   }
+  let lastData = 0;
+  const recentData = () => lastData > 0 && performance.now() - lastData < 8000;
   const read = mediaReader(opened, request, signal, () => {
     const video = player();
     if (!video) return 0;
@@ -121,10 +139,17 @@ export async function openStream(
       if (buffered.start(i) <= currentTime && buffered.end(i) > currentTime) return buffered.end(i) - currentTime;
     }
     return 0;
-  });
-  if (segmented) {
-    const source = new MediaSource();
-    const url = URL.createObjectURL(source);
+  }, () => { lastData = performance.now(); });
+  if (Source) {
+    let source: MediaSource;
+    let url: string;
+    try {
+      source = new Source();
+      url = URL.createObjectURL(source);
+    } catch {
+      await close();
+      return;
+    }
     let drained: Promise<unknown> | undefined;
     source.addEventListener(
       'sourceopen',
@@ -133,7 +158,7 @@ export async function openStream(
         if (!video || signal.aborted) return;
         try {
           const { playMp4 } = await import('./mp4-stream');
-          if (!signal.aborted) await playMp4(source, video, read, size, signal);
+          if (!signal.aborted) await playMp4(source, video, read, size, signal, Source);
         } catch {
           if (!signal.aborted && player() === video) video.dispatchEvent(new Event('error'));
         }
@@ -148,7 +173,7 @@ export async function openStream(
       },
       { once: true },
     );
-    return { url, size, segmented, drained: () => drained, hasRequest:()=>true };
+    return { url, size, segmented: true, drained: () => drained, hasRequest:()=>true, recentData };
   }
   const url = '/_local-media/' + crypto.randomUUID();
   let tail = Promise.resolve();
@@ -187,5 +212,5 @@ export async function openStream(
     },
     { once: true },
   );
-  return { url, size, segmented, drained: () => drained, hasRequest:()=>requested };
+  return { url, size, segmented: false, drained: () => drained, hasRequest:()=>requested, recentData };
 }

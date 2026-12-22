@@ -11,6 +11,9 @@ const icons = {
   close: 'm6 6 12 12M18 6 6 18',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
   up: 'M12 20V4m-7 7 7-7 7 7',
+  chevron: 'm6 9 6 6 6-6',
+  expand: 'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
+  shrink: 'M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6',
 };
 export function MediaIcon({ kind }: { kind: keyof typeof icons }) {
   return (

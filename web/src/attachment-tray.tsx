@@ -1,39 +1,83 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { MAX_ATTACHMENTS, type DraftAttachment } from './attachment-draft';
 import type { AttachmentProgress } from './file-upload';
 import { ImageUploadProgress } from './image-upload-progress';
 import { formatBytes, isUploadImage } from './image-utils';
 import { t } from './i18n';
 import { MediaIcon } from './media-icon';
+import { ImageViewer, type ImageViewerEntry } from './image-save-dialog';
+import { draftGallery, isDraftImage, type DraftImageAccess } from './draft-image';
 
-function AttachmentIcon({ file }: { file: File }) {
+function AttachmentIcon({ item, local, cached }: {
+  item: DraftAttachment; local: Map<string, string>; cached?: string;
+}) {
+  const file = !item.reference && isDraftImage(item) ? item.file : null;
   const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState<string>();
   useEffect(() => {
-    if (!isUploadImage(file)) return;
+    if (!file) return;
     const preview = URL.createObjectURL(file);
+    local.set(item.id, preview);
     setUrl(preview);
-    return () => URL.revokeObjectURL(preview);
-  }, [file]);
-  return url ? <img src={url} alt="" /> : <span className="attachment-file-icon" aria-hidden="true">▤</span>;
+    return () => {
+      local.delete(item.id);
+      URL.revokeObjectURL(preview);
+    };
+  }, [file, item.id, local]);
+  const src = item.reference ? cached : url;
+  return src && src !== failed ? <img src={src} alt="" onError={() => {
+    if (file) local.delete(item.id);
+    setFailed(src);
+  }} /> :
+    <span className="attachment-file-icon" aria-hidden="true">
+      <MediaIcon kind={isDraftImage(item) ? 'image' : item.reference ? 'cite' : 'file'} />
+    </span>;
 }
 
-export function AttachmentTray({ items, error, remove, disabled, progress, onPause, urls }: {
-  urls?:Record<string,string>;
+export function AttachmentTray({ items, error, remove, disabled, progress, onPause, urls, access, editor }: {
+  access: DraftImageAccess;
+  editor: RefObject<HTMLTextAreaElement | null>;
+  urls?: Record<string,string>;
   items: DraftAttachment[]; error: string; remove: (id: string) => void;
   disabled?: boolean; progress?: AttachmentProgress | null; onPause?: () => void;
 }) {
+  const local = useRef(new Map<string,string>());
+  const [gallery,setGallery] = useState<{
+    images: ImageViewerEntry[]; index: number; start: number; end: number;
+  }>();
+  useEffect(() => setGallery(undefined), [items]);
+  function open(id: string) {
+    const input = editor.current;
+    const images = draftGallery(items,local.current,urls,access);
+    const index = images.findIndex(entry => entry.key === id);
+    if (index < 0) return;
+    setGallery({ images, index, start: input?.selectionStart ?? 0, end: input?.selectionEnd ?? 0 });
+  }
   if (!items.length && !error) return null;
   const active = progress && items[progress.index];
   return <div className="attachment-tray">
     {items.length > 0 && <>
       <small>{t('附件', 'Attachments')} {items.length}/{MAX_ATTACHMENTS}</small>
-      <ul>{items.map(({ id, file, reference }) => <li key={id} className="image-preview">
-        {reference ? urls?.[file.path] ? <img alt="" src={urls[file.path]}/> :
-          <span className="attachment-file-icon" aria-hidden="true"><MediaIcon kind="cite"/></span> : <AttachmentIcon file={file} />}
-        <div className="image-preview-details"><strong title={reference ? file.path : file.name}>{file.name}</strong><small>{reference ? t('电脑原文件', 'Reference') : formatBytes(file.size)}</small></div>
-        <button type="button" disabled={disabled} onClick={() => remove(id)}
-          aria-label={t(`移除 ${file.name}`, `Remove ${file.name}`)}>×</button>
-      </li>)}</ul>
+      <ul>{items.map(item => {
+        const { id, file, reference } = item;
+        const content = <>
+          <AttachmentIcon item={item} local={local.current} cached={reference ? urls?.[file.path] : undefined} />
+          <span className="image-preview-details"><strong title={file.name}>{file.name}</strong>
+            <small>{reference ? t('电脑原文件', 'Reference') : formatBytes(file.size)}</small>
+          </span>
+        </>;
+        return <li key={id} className="image-preview">
+          {isDraftImage(item) ? <button type="button" className="draft-image-open"
+            aria-label={t(`预览 ${file.name}`,`Preview ${file.name}`)} onClick={() => open(id)}>{content}</button> : content}
+          <button type="button" disabled={disabled} onClick={() => remove(id)}
+            aria-label={t(`移除 ${file.name}`, `Remove ${file.name}`)}>×</button>
+        </li>;
+      })}</ul>
+      {gallery && <ImageViewer images={gallery.images} initialIndex={gallery.index}
+        onClose={() => {
+          setGallery(undefined);
+          editor.current?.setSelectionRange(gallery.start, gallery.end);
+        }} />}
     </>}
     {active && !active.reference && progress && <div className="attachment-transfer">
       <small>{progress.index + 1}/{items.length} · {active.file.name}</small>

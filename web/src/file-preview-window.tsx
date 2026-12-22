@@ -14,7 +14,7 @@ import type { FileDownloadState } from './app-types';
 import { friendlyError } from './app-utils';
 import { formatBytes } from './image-utils';
 import { t } from './i18n';
-import { mediaLimit, openStream, supportsSegments } from './media-stream';
+import { mediaLimit, openStream, playbackRoutes, type PlaybackRoute } from './media-stream';
 import { mediaType, wordFileType } from './file-utils';
 import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
@@ -87,6 +87,8 @@ export function FilePreviewWindow({
   const wordPreview = word && word !== 'application/msword';
   const gif = mime === 'image/gif';
   const [stream, setStream] = useState('');
+  const routes = useRef<PlaybackRoute[]>([]);
+  const recentData = useRef<() => boolean>(() => false);
   const [buffering, setBuffering] = useState(false);
   const [segmented, setSegmented] = useState(false);
   const streaming = useRef<AbortController | null>(null);
@@ -102,17 +104,18 @@ export function FilePreviewWindow({
   const active = scope.current === access?.scope;
 
   const read = useCallback(
-    async (intent: Intent, mode: 'normal'|'segments'|'buffer' = 'normal') => {
+    async (intent: Intent, advance = false) => {
       const source = accessRef.current;
       if (!source || transfer.current || source.scope !== scope.current) return;
       const controller = new AbortController();
       transfer.current = controller;
       setBusy(intent);
-      setBuffering(mode==='buffer');
+      setBuffering(false);
+      if (!advance) routes.current = mime && !gif ? playbackRoutes(mime, navigator.userAgent) : [];
       setFailure(undefined);
       setNotice('');
       const current = player.current;
-      if (current && current.readyState && !current.ended) {
+      if (current && current.readyState && !current.ended && Number.isFinite(current.currentTime)) {
         resume.current = { time: current.currentTime, playing: !current.paused };
         current.pause();
       }
@@ -133,12 +136,15 @@ export function FilePreviewWindow({
           if (!details) return;
           if (!controller.signal.aborted) setInfo(details);
         } else {
-          if (intent === 'preview' && mode!=='buffer' && mime && !gif && source.request) {
+          if (intent === 'preview' && mime && !gif && source.request) {
             source.channel?.warmTransfer();
-            if (mode!=='segments'||!started.current) started.current=performance.now();
-            const opened = await openStream(path, mime, source.request, controller.signal, ()=>player.current,mode==='segments',source.channel);
-            if (controller.signal.aborted) return;
-            if (opened) {
+            if (!advance || !started.current) started.current = performance.now();
+            while (routes.current.length) {
+              const route = routes.current.shift()!;
+              const opened = await openStream(path, mime, source.request, controller.signal, () => player.current, route, source.channel);
+              if (controller.signal.aborted) return;
+              if (!opened) continue;
+              recentData.current = opened.recentData;
               streaming.current = controller;
               releaseStream.current = opened.drained;
               hasRequest.current = opened.hasRequest;
@@ -148,6 +154,7 @@ export function FilePreviewWindow({
               return;
             }
           }
+          if (intent === 'preview' && mime && !gif) setBuffering(true);
           const original = await source.readFile(
             path,
             controller.signal,
@@ -216,31 +223,41 @@ export function FilePreviewWindow({
     return () => URL.revokeObjectURL(url);
   }, [file, mime]);
 
-  const alternative = stream && !segmented && supportsSegments(mime)
-    ? 'segments' : stream && info && info.size <= mediaLimit ? 'buffer' : undefined;
+  const canAdvance = !!stream && (routes.current.length > 0 || (!!info && info.size <= mediaLimit));
+  const isVideo = !!mime?.startsWith('video/');
+  const focusVideo = isVideo && immersive && !decodeFailed && !busy && !!(stream || (file && fileUrl));
 
-  // Some mobile browsers take over the video element and never report an
-  // error when their native player cannot read a tab-local service worker URL.
-  useEffect(()=>{
-    if (!active || !stream || !alternative || segmented || decodeFailed) return;
+  // Some system players take over the element without raising an error.
+  // Do not discard a real stream while bytes are still arriving.
+  useEffect(() => {
+    if (!active || !stream || decodeFailed) return;
     let timer: ReturnType<typeof setTimeout>;
-    const check=()=>{
+    const check = () => {
       clearTimeout(timer);
-      if(document.visibilityState==='hidden')return;
-      const retry=()=>{
-        if(document.visibilityState==='visible' && player.current?.readyState===0 && streaming.current &&
-          !streaming.current.signal.aborted && !transfer.current)void read('preview',alternative);
-      };
-      timer=setTimeout(()=>{
-        // Some system players take over playback without ever reaching the service worker.
-        if(alternative==='segments' && !hasRequest.current() && player.current?.networkState===2) retry();
-        else timer=setTimeout(retry,8000);
-      },4000);
+      const video = player.current;
+      if (document.visibilityState === 'hidden' || !video || video.readyState >= 2) return;
+      const probe = !segmented && !hasRequest.current() && routes.current.length > 0;
+      timer = setTimeout(() => {
+        if (document.visibilityState === 'hidden' || player.current !== video || video.readyState >= 2 ||
+            streaming.current?.signal.aborted || transfer.current) return;
+        if (recentData.current() || (probe && hasRequest.current())) return check();
+        // A native player may defer loading until the first tap.
+        if (video.paused && video.networkState === 1) return;
+        video.dispatchEvent(new Event('error'));
+      }, probe ? 4000 : 12000);
     };
+    const node = player.current;
     check();
-    document.addEventListener('visibilitychange',check);
-    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',check);};
-  },[active,stream,alternative,segmented,decodeFailed,read]);
+    node?.addEventListener('play', check);
+    node?.addEventListener('waiting', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      node?.removeEventListener('play', check);
+      node?.removeEventListener('waiting', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [active, stream, segmented, decodeFailed]);
 
   function cancel() {
     if (transfer.current) {
@@ -266,8 +283,9 @@ export function FilePreviewWindow({
   const src = stream || (file ? fileUrl : '');
   const mediaProps = {
     controls: true,
+    disableRemotePlayback: !!stream && segmented,
+    preload: stream && segmented ? 'auto' : 'metadata',
     src,
-    preload: 'metadata',
     onLoadedData: () => {
       if (started.current && mime?.startsWith('video/')) {
         access?.channel?.meter.video('frame',performance.now()-started.current);
@@ -282,12 +300,14 @@ export function FilePreviewWindow({
         access?.channel?.meter.video('stall',0);
       }
     },
-    onError: () => {
-      if (alternative && streaming.current && !streaming.current.signal.aborted) {
-        void read('preview', alternative);
+    onError: (event: { currentTarget: HTMLMediaElement }) => {
+      if (player.current !== event.currentTarget || transfer.current) return;
+      if (canAdvance && streaming.current && !streaming.current.signal.aborted) {
+        void read('preview', true);
       } else {
         if(mime?.startsWith('video/'))access?.channel?.meter.video('error',0);
         streaming.current?.abort();
+        setImmersive(false);
         setDecodeFailed(true);
       }
     },
@@ -309,13 +329,14 @@ export function FilePreviewWindow({
   const size = info ? (info.size < 1024 ? info.size + ' B' : formatBytes(info.size)) : '';
   return createPortal(
     <dialog
-      className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${immersive ? ' immersive' : ''}`}
+      className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${isVideo ? ' video-viewer' : ''}${(html && immersive) || focusVideo ? ' immersive' : ''}`}
       ref={dialog}
       role="dialog"
       aria-label={t('文件预览', 'File preview')}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (focusVideo) setImmersive(false);
+        else onClose();
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') event.stopPropagation();
@@ -400,7 +421,7 @@ export function FilePreviewWindow({
           </div>
         )}
         {mime && (
-          <section className="media-stage">
+          <section className={`media-stage${src && !decodeFailed ? isVideo ? ' has-video' : gif ? ' has-image' : ' has-audio' : ''}`}>
             {busy && !src && (
               <div className="media-loading" role="status">
                 <MediaIcon kind={gif ? 'image' : mime.startsWith('video') ? 'video' : 'audio'} />
@@ -438,31 +459,6 @@ export function FilePreviewWindow({
                   {...mediaProps}
                 />
               ))}
-            {src && !decodeFailed && !gif && (
-              <div className="media-controls">
-              <label className="media-rate">
-                {t('播放速度', 'Speed')}{' '}
-                <select
-                  value={rate}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setRate(next);
-                    if (player.current) player.current.playbackRate = next;
-                  }}
-                >
-                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
-                    <option key={r} value={r}>
-                      {r}×
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {alternative && !segmented &&
-                <button className="media-buffer" type="button" onClick={()=>void read('preview',alternative)}>
-                  {t('兼容播放','Compatibility')}
-                </button>}
-              </div>
-            )}
             {decodeFailed && (
               <p>
                 {t(
@@ -480,10 +476,31 @@ export function FilePreviewWindow({
                   void read('preview');
                 }}
               >
-                {t('重新预览', 'Retry preview')}
+                {isVideo ? t('重试播放', 'Retry playback') : t('重新预览', 'Retry preview')}
               </button>
             )}
           </section>
+        )}
+        {src && mime && !decodeFailed && !gif && (
+          <div className="media-controls">
+            {!focusVideo && <label className="media-rate">
+              <span>{t('倍速', 'Speed')}</span>
+              <strong>{rate}×</strong>
+              <MediaIcon kind="chevron" />
+              <select aria-label={t('播放速度','Playback speed')} value={rate} onChange={event => {
+                const next = Number(event.target.value);
+                setRate(next);
+                if (player.current) player.current.playbackRate = next;
+              }}>
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map(r => <option key={r} value={r}>{r}×</option>)}
+              </select>
+            </label>}
+            {isVideo && <button type="button" className="media-focus"
+              aria-pressed={focusVideo} onClick={() => setImmersive(value => !value)}>
+              <MediaIcon kind={focusVideo ? 'shrink' : 'expand'} />
+              {focusVideo ? t('退出沉浸', 'Exit focus') : t('沉浸','Focus')}
+            </button>}
+          </div>
         )}
         {wordPreview && file && file.size <= WORD_LIMIT && (
           <Suspense fallback={<div className="markdown-preview-state">{t('正在打开文档…','Opening document…')}</div>}>
