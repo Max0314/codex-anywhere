@@ -632,6 +632,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
+  const fileAccess = { scope: imageScope, progress: fileDownload, readFile: readViewerFile,
+    readDetails: readFileDetails, cancel: cancelFileDownload };
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId, imageScope);
   const { expanded, setExpanded, multiline } = useComposerLayout(composerInput,prompt,imageScope);
   useEffect(()=>setPicker(undefined),[imageScope,online]);
@@ -2852,7 +2854,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   onChange={async (mode) => { setNewSessionPermissionMode(mode); setNewSessionError(''); }}
                 />
               </div>
-              <AttachmentTray key={imageScope} items={newAttachments} urls={attachmentUrls}
+              <AttachmentTray key={imageScope} preview={fileAccess} items={newAttachments} urls={attachmentUrls}
                 editor={newInput} access={{ readPreviewImage, readViewerFile, readImageOriginal }}
                 remove={removeNewAttachment} error={newAttachmentError} />
               <button className="new-session-attach" type="button" disabled={newAttachments.length >= MAX_ATTACHMENTS} onClick={() => setPicker('new')}>
@@ -3025,10 +3027,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         {editTarget && editTarget.environment === environmentId && editTarget.threadId === threadId
           && editTarget.selection === selectedRequestRef.current && <MessageEditDialog
           originalText={editTarget.item.text} onPrepare={prepareMessageEdit} onSubmit={submitMessageEdit} onClose={closeMessageEditor} />}
-        <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, cite: citePreview, request,
+        <AttachmentAccess.Provider value={{ ...fileAccess, cite: citePreview, request,
           channel:secureChannelRef.current,
           localAssets: connectorStatus?.capabilities.mobileControls,
-          readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload, saveMedia }}>
+          saveMedia }}>
         <ThreadReferenceContext.Provider value={{ childIds, sessions: referenceSessions, open: openReferencedThread }}><ConversationTimeline
           onEditMessage={connectorStatus?.mode === 'desktop' && connectorStatus.capabilities.desktopNativeState === false ? undefined : openMessageEditor}
           editDisabled={!online || executionActive || uploading || editingMessage}
@@ -3134,9 +3136,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         )}
 
         {picker && online && (picker==='new' ? newSessionDialogOpen : !uploading && !running) &&
-          <AttachmentAccess.Provider value={{ scope: imageScope, progress: fileDownload, request,
+          <AttachmentAccess.Provider value={{ ...fileAccess, request,
             channel:secureChannelRef.current,
-            readFile: readViewerFile, readDetails: readFileDetails, cancel: cancelFileDownload, saveMedia }}>
+            saveMedia }}>
           <AttachmentPicker key={imageScope} session={threadId} sessions={sessions} timeline={timeline} images={timelineAttachments}
             urls={attachmentUrls} request={request} items={picker==='new'?newAttachments:attachments}
             add={picker==='new'?addNewAttachments:addAttachments} cite={picker==='new'?citeNew:cite}
@@ -3146,7 +3148,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           {expanded && <div className="editor-heading"><button type="button" onClick={()=>setExpanded(false)}>{t('收起','Collapse')}</button>
             <span>{prompt.length.toLocaleString()} {t('字','characters')}</span>
             <button type="button" onClick={()=>setExpanded(false)}>{t('完成','Done')}</button></div>}
-          <AttachmentTray key={imageScope} items={attachments} urls={attachmentUrls} remove={discardAttachment} error={attachmentError}
+          <AttachmentTray key={imageScope} preview={fileAccess} items={attachments} urls={attachmentUrls} remove={discardAttachment} error={attachmentError}
             editor={composerInput} access={{ readPreviewImage, readViewerFile, readImageOriginal }}
             disabled={uploading || running} progress={uploading && uploadProgress
               ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}

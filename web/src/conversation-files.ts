@@ -1,4 +1,4 @@
-import { localFileName, localFilePathFromHref, wordFileType } from './file-utils';
+import { localFileName, localFilePathFromHref, presentationFileType, wordFileType } from './file-utils';
 import type { ConversationFile } from './attachment-draft';
 import type { Nodes, Root } from 'mdast';
 import type { TimelineItem } from './history-utils';
@@ -16,18 +16,18 @@ export function asReference(path: string): ConversationFile | undefined {
 
 // Desktop sometimes prints an absolute output path as inline code, without a link.
 // Do not guess a directory from a filename, or convert paths inside commands or links.
-export function wordOutputPath(value: string) {
-  if (value.length > 4096 || !wordFileType(value) || /[\r\n<>|"?*\uD800-\uDFFF]/u.test(value)) return;
+export function officeOutputPath(value: string) {
+  if (value.length > 4096 || !(wordFileType(value) || presentationFileType(value)) || /[\r\n<>|"?*\uD800-\uDFFF]/u.test(value)) return;
   return asReference(value)?.path;
 }
 
-export function remarkWordOutputs() {
+export function remarkOfficeOutputs() {
   return (tree: Root) => {
     function visit(node: Nodes) {
       if (!('children' in node) || node.type === 'link' || node.type === 'linkReference') return;
       node.children = node.children.map(child => {
         if (child.type === 'inlineCode' || child.type === 'text') {
-          const path = wordOutputPath(child.value);
+          const path = officeOutputPath(child.value);
           if (path) return { type:'link', url:encodeURI(path.replace(/\\/g,'/')).replace(/#/g,'%23'),
             children:[{type:'text', value:localFileName(path)}] };
         }
@@ -50,8 +50,8 @@ export function conversationFiles(items: TimelineItem[]) {
     add(item.attachment?.path);
     add(item.visualization?.path);
     if (item.kind === 'assistant') {
-      add(wordOutputPath(item.text));
-      for (const match of item.text.matchAll(/\x60([^\x60\r\n]+)\x60/g)) add(wordOutputPath(match[1]));
+      add(officeOutputPath(item.text));
+      for (const match of item.text.matchAll(/\x60([^\x60\r\n]+)\x60/g)) add(officeOutputPath(match[1]));
     }
     // Only collect explicit local links. Never open or fetch a candidate on discovery.
     for (const match of item.text.matchAll(

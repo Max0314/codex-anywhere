@@ -67,12 +67,27 @@ export function wordFileType(path: string) {
   if (/\.doc$/i.test(path)) return 'application/msword';
 }
 
+const presentationTypes = {
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  pptm: 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+  ppsx: 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+  ppsm: 'application/vnd.ms-powerpoint.slideshow.macroEnabled.12',
+  ppt: 'application/vnd.ms-powerpoint',
+  pps: 'application/vnd.ms-powerpoint',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+};
+export function presentationFileType(path: string) {
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
+  return ext && Object.hasOwn(presentationTypes, ext) ? presentationTypes[ext as keyof typeof presentationTypes] : undefined;
+}
+export const PRESENTATION_LIMIT = 48 * 1024 * 1024;
+
 export function attachmentFileType(path: string) {
   const extension = /\.([a-z0-9]+)$/i.exec(localFileName(path))?.[1].toLowerCase();
   if (extension && mediaType(path)) return {kind:'file',label:extension.toUpperCase()} as const;
   if (extension === 'pdf') return { kind: 'pdf', label: 'PDF' } as const;
   if (extension && /^(?:docx?|docm|odt|rtf)$/.test(extension)) return { kind: 'file', label: 'Word · ' + extension.toUpperCase() } as const;
-  if (extension && /^(?:pptx?|pptm|odp|ppsx?)$/.test(extension)) return { kind: 'file', label: 'PowerPoint · ' + extension.toUpperCase() } as const;
+  if (extension && presentationFileType(path)) return { kind: 'file', label: extension === 'odp' ? 'OpenDocument · ODP' : 'PowerPoint · ' + extension.toUpperCase() } as const;
   if (extension && /^(?:zip|rar|7z|tar|gz|bz2|xz)$/.test(extension)) return { kind: 'file', label: extension.toUpperCase() } as const;
   return null;
 }

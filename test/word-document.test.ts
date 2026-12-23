@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MessageMarkdown } from '../web/src/message-markdown.js';
 import { zipSync, strToU8 } from 'fflate';
-import { conversationFiles, wordOutputPath } from '../web/src/conversation-files.js';
+import { conversationFiles, officeOutputPath } from '../web/src/conversation-files.js';
 import { wordXml } from '../web/src/word-document.js';
 import { wordFileType, localFilePathFromHref } from '../web/src/file-utils.js';
 
@@ -28,14 +28,14 @@ test('Word preview only extracts the bounded main story, ignoring macros and ext
 
 test('explicit Word output paths are available without guessing files or executing commands', () => {
   const path = 'D:\\项目\\交付 #1.docx';
-  assert.equal(wordOutputPath(path),path);
+  assert.equal(officeOutputPath(path),path);
   const markup = renderToStaticMarkup(createElement(MessageMarkdown, {
     text:'结果 `'+path+'`', threadReferences:true, onDownloadFile:()=>assert.fail('unexpected eager download'),
   }));
   assert.match(markup, /class="message-attachment"/);
   assert.equal(localFilePathFromHref(markup.match(/href="([^"]+)"/)?.[1]),path);
-  assert.equal(wordOutputPath('run ' + path),undefined);
-  assert.equal(wordOutputPath('relative.docx'),undefined);
-  assert.equal(wordOutputPath('https://example.org/test.docx'),undefined);
+  assert.equal(officeOutputPath('run ' + path),undefined);
+  assert.equal(officeOutputPath('relative.docx'),undefined);
+  assert.equal(officeOutputPath('https://example.org/test.docx'),undefined);
   assert.deepEqual(conversationFiles([{id:'1',kind:'assistant',text:'结果 `'+path+'`'}]),[{path,name:'交付 #1.docx'}]);
 });

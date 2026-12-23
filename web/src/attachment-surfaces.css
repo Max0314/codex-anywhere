@@ -158,6 +158,14 @@ dialog.video-viewer.immersive>main {
   .media-viewer .media-rate :is(strong,svg) {display:none}
 }
 .media-viewer .attachment-viewer-status {background:var(--ui-panel);color:var(--ui-text);flex:none}
+dialog.attachment-viewer[data-presentation] {
+  padding:env(safe-area-inset-top) 0 0;color:var(--ui-text);background:var(--ui-bg)
+}
+dialog.attachment-viewer[data-presentation]>header {background:var(--ui-panel);color:var(--ui-text)}
+@media(max-width:460px) {
+  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready svg {display:block}
+  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready span {display:none}
+}
 .media-download {
   width:100%;min-width:0;color:var(--ui-text);font-size:13px;font-variant-numeric:tabular-nums;
   display:grid;gap:6px;padding:0 4px

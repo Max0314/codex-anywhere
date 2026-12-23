@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ContextType, type RefObject } from 'react';
+import { AttachmentAccess, FilePreviewWindow } from './file-preview-window';
+import { attachmentFileType, presentationFileType } from './file-utils';
 import { MAX_ATTACHMENTS, type DraftAttachment } from './attachment-draft';
 import type { AttachmentProgress } from './file-upload';
 import { ImageUploadProgress } from './image-upload-progress';
@@ -34,7 +36,8 @@ function AttachmentIcon({ item, local, cached }: {
     </span>;
 }
 
-export function AttachmentTray({ items, error, remove, disabled, progress, onPause, urls, access, editor }: {
+export function AttachmentTray({ items, error, remove, disabled, progress, onPause, urls, access, editor, preview }: {
+  preview: NonNullable<ContextType<typeof AttachmentAccess>>;
   access: DraftImageAccess;
   editor: RefObject<HTMLTextAreaElement | null>;
   urls?: Record<string,string>;
@@ -42,6 +45,8 @@ export function AttachmentTray({ items, error, remove, disabled, progress, onPau
   disabled?: boolean; progress?: AttachmentProgress | null; onPause?: () => void;
 }) {
   const local = useRef(new Map<string,string>());
+  const [deckId, setDeckId] = useState<string>();
+  const deck = items.find(item => item.id === deckId);
   const [gallery,setGallery] = useState<{
     images: ImageViewerEntry[]; index: number; start: number; end: number;
   }>();
@@ -67,12 +72,23 @@ export function AttachmentTray({ items, error, remove, disabled, progress, onPau
           </span>
         </>;
         return <li key={id} className="image-preview">
-          {isDraftImage(item) ? <button type="button" className="draft-image-open"
-            aria-label={t(`预览 ${file.name}`,`Preview ${file.name}`)} onClick={() => open(id)}>{content}</button> : content}
+          {isDraftImage(item) || presentationFileType(file.name) ? <button type="button" className="draft-image-open"
+            aria-label={t(`预览 ${file.name}`,`Preview ${file.name}`)}
+            onClick={() => presentationFileType(file.name) ? setDeckId(id) : open(id)}>{content}</button> : content}
           <button type="button" disabled={disabled} onClick={() => remove(id)}
             aria-label={t(`移除 ${file.name}`, `Remove ${file.name}`)}>×</button>
         </li>;
       })}</ul>
+      {deck && <AttachmentAccess.Provider value={deck.reference ? preview : {
+        ...preview, progress:null, readFile: async (_path, _signal, limit) => {
+          if (limit !== undefined && deck.file.size > limit) throw Error('file_preview_too_large');
+          return deck.file;
+        },
+      }}>
+        <FilePreviewWindow key={deck.id} path={deck.reference ? deck.file.path : deck.file.name}
+          name={deck.file.name} fileType={attachmentFileType(deck.file.name)?.label} kind="file"
+          onClose={() => setDeckId(undefined)} />
+      </AttachmentAccess.Provider>}
       {gallery && <ImageViewer images={gallery.images} initialIndex={gallery.index}
         onClose={() => {
           setGallery(undefined);

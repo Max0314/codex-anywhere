@@ -18,12 +18,13 @@ import { t } from './i18n';
 import { mediaLimit, openStream, playbackRoutes, preferInlineVideo, type PlaybackRoute, type MediaDownload } from './media-stream';
 import { InlineVideoControls, toggleVideo } from './inline-video-controls';
 import { DownloadIndicator, downloadRate } from './ui-components';
-import { mediaType, wordFileType } from './file-utils';
+import { mediaType, wordFileType, presentationFileType, PRESENTATION_LIMIT } from './file-utils';
 import { MediaIcon } from './media-icon';
 import type { BridgeRequest } from './bridge-request-manager';
 
 const WordPreview = lazy(() => import('./word-preview').then(module => ({ default: module.WordPreview })));
 const WORD_LIMIT = 12 * 1024 * 1024;
+const PresentationPreview = lazy(() => import('./presentation-preview'));
 const PdfPreview = lazy(() => import('./pdf-preview').then((module) => ({ default: module.PdfPreview })));
 const PDF_PREVIEW_BYTES = 24 * 1024 * 1024;
 type FileInfo = { name: string; size: number };
@@ -89,6 +90,8 @@ export function FilePreviewWindow({
   const mime = mediaType(path);
   const word = kind === 'file' ? wordFileType(path) : undefined;
   const wordPreview = word && word !== 'application/msword';
+  const presentation = kind === 'file' ? presentationFileType(path) : undefined;
+  const showSlides = presentation && file && file.size <= PRESENTATION_LIMIT && presentationFileType(file.name) === presentation;
   const gif = mime === 'image/gif';
   const [stream, setStream] = useState('');
   const routes = useRef<PlaybackRoute[]>([]);
@@ -192,14 +195,16 @@ export function FilePreviewWindow({
           const original = await source.readFile(
             path,
             controller.signal,
-            intent === 'preview' ? (word ? WORD_LIMIT : mime ? (gif ? 24 * 1024 * 1024 : mediaLimit) : PDF_PREVIEW_BYTES) : undefined,
+            intent === 'preview' ? (presentation ? PRESENTATION_LIMIT : word ? WORD_LIMIT :
+              mime ? (gif ? 24 * 1024 * 1024 : mediaLimit) : PDF_PREVIEW_BYTES) : undefined,
             intent === 'preview' ? reading.current : undefined,
           );
           if (controller.signal.aborted) return;
           if (!original) throw Error(t('读取已中断，请重试。', 'The read was interrupted. Retry.'));
-          // Keep the original bytes and name. iOS needs the document type for Files and Word.
-          setFile(word && wordFileType(original.name) === word
-            ? new File([original], original.name, {type: word}) : original);
+          // Give the system share sheet the matching document type without changing the bytes.
+          const office = word || presentation;
+          setFile(office && (wordFileType(original.name) || presentationFileType(original.name)) === office
+            ? new File([original], original.name, {type: office}) : original);
           setInfo({ name: original.name, size: original.size });
           if (intent === 'preview' && kind === 'pdf') setShowPdf(true);
           if (intent === 'download')
@@ -215,7 +220,8 @@ export function FilePreviewWindow({
           intent,
           canRetry: !exceedsPreviewLimit,
           message: exceedsPreviewLimit
-            ? word ? t('文档超过 12 MiB，请下载原文件。','Document exceeds 12 MiB. Download the original.')
+            ? presentation ? t('演示文稿超过 48 MiB，请下载原文件。','Presentation exceeds 48 MiB. Download the original.')
+              : word ? t('文档超过 12 MiB，请下载原文件。','Document exceeds 12 MiB. Download the original.')
               : mime
               ? t(
                   '此浏览器无法分段播放，请换浏览器或下载原文件。',
@@ -231,7 +237,7 @@ export function FilePreviewWindow({
         }
       }
     },
-    [path, mime, gif, name, word, kind],
+    [path, mime, gif, name, word, presentation, kind],
   );
   useEffect(() => {
     if (!active) return;
@@ -242,7 +248,7 @@ export function FilePreviewWindow({
     let closed = false;
     queueMicrotask(() => {
       if (closed) return;
-      if (kind === 'pdf' || mime || word) void read('preview');
+      if (kind === 'pdf' || mime || word || presentation) void read('preview');
       else if (kind === 'file') void read('details');
     });
     return () => {
@@ -253,7 +259,7 @@ export function FilePreviewWindow({
       transfer.current?.abort();
       transfer.current = null;
     };
-  }, [active, kind, read, mime, word]);
+  }, [active, kind, read, mime, word, presentation]);
   useEffect(() => {
     if (!file) return;
     const url = URL.createObjectURL(mime ? file.slice(0, file.size, mime) : file);
@@ -321,7 +327,7 @@ export function FilePreviewWindow({
     access?.progress?.path === path && access.progress.destination === 'viewer' ? access.progress : null;
   const percent = progress?.size ? Math.min(100, Math.floor((progress.received / progress.size) * 100)) : null;
   let shareable = false;
-  try { shareable = Boolean(word && file && typeof navigator.share === 'function' && navigator.canShare?.({files:[file]})); }
+  try { shareable = Boolean((word || presentation) && file && typeof navigator.share === 'function' && navigator.canShare?.({files:[file]})); }
   catch { /* Direct download remains available. */ }
   const title = info?.name || name;
   // A user-requested download is already local. Play that exact file even
@@ -395,6 +401,7 @@ export function FilePreviewWindow({
   return createPortal(
     <dialog
       className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${isVideo ? ' video-viewer' : ''}${(html && immersive) || focusVideo ? ' immersive' : ''}`}
+      data-presentation={presentation ? true : undefined}
       ref={dialog}
       role="dialog"
       aria-label={t('文件预览', 'File preview')}
@@ -476,7 +483,7 @@ export function FilePreviewWindow({
           </button>
         </div>
       </header>
-      <main className={html ? 'html-preview-container' : undefined} aria-busy={Boolean(loading || busy)}>
+      <main className={html ? 'html-preview-container' : showSlides ? 'deck-preview-container' : undefined} aria-busy={Boolean(loading || busy)}>
         {kind === 'content' && children}
         {kind === 'pdf' && showPdf && file && (
           <Suspense fallback={<div className="markdown-preview-state">{t('正在打开 PDF…', 'Opening PDF…')}</div>}>
@@ -581,12 +588,20 @@ export function FilePreviewWindow({
             <WordPreview file={file} />
           </Suspense>
         )}
-        {kind === 'file' && !mime && !(wordPreview && file && file.size <= WORD_LIMIT) && !busy && (
+        {showSlides && file && (
+          <Suspense fallback={<div className="markdown-preview-state">{t('正在打开演示文稿…','Opening presentation…')}</div>}>
+            <PresentationPreview file={file} />
+          </Suspense>
+        )}
+        {kind === 'file' && !mime && !showSlides && !(wordPreview && file && file.size <= WORD_LIMIT) && !busy && (
           <div className="attachment-file-card">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 3h8l4 4v14H6zm8 0v5h5M9 13h6m-6 4h6" />
             </svg>
             <h2>{title}</h2>
+            {presentation && !file && !failure && <button type="button" onClick={() => void read('preview')}>
+              {t('预览演示文稿','Preview presentation')}
+            </button>}
             <p>
               {word && shareable ? t('点「分享」选择 Word 或存储到“文件”。','Share to Word or Save to Files.') : t(
                 '下载后可在手机或电脑上选择应用打开。',
