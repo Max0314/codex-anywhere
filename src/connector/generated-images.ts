@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { basename, join, resolve, win32 } from 'node:path';
-import { readRasterImagePreview } from './image-previews.js';
+import { imageFilePath, readRasterImagePreview } from './image-previews.js';
 
 export type GeneratedImageAttachment = {
   path: string;
@@ -28,7 +28,7 @@ export function extractGeneratedImageAttachment(value: Record<string, any>): Gen
     value.result?.saved_path,
     value.result?.savedPath,
     value.result?.path,
-  ].map((candidate) => String(candidate || '').trim()).find(Boolean) || '';
+  ].map((candidate) => imageFilePath(String(candidate || '').trim())).find(Boolean) || '';
   if (!path || !/\.(?:jpe?g|png|webp)$/i.test(path)) return undefined;
   return { path, name: imageFileName(path), source: 'generated' };
 }

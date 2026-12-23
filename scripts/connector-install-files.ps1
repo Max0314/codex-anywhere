@@ -1,10 +1,12 @@
 ﻿# A scanner can hold the staged files or pointer briefly. Retry only Windows
-# sharing/lock violations, never validation failures or the installer itself.
-function Invoke-ConnectorFileOperation([scriptblock]$Operation) {
+# lock errors. Directory.Move can report IOException/5 for an open child.
+function Invoke-ConnectorFileOperation([scriptblock]$Operation, [switch]$DirectoryMove) {
     for($attempt=0; ;$attempt++) {
         try { & $Operation; return } catch {
-            $code = $_.Exception.GetBaseException().HResult -band 0xffff
-            if($code -notin @(32,33) -or $attempt -ge 4){ throw }
+            $failure = $_.Exception.GetBaseException()
+            $code = $failure.HResult -band 0xffff
+            $heldChild = $DirectoryMove -and $failure -is [IO.IOException] -and $code -eq 5
+            if(($code -notin @(32,33) -and -not $heldChild) -or $attempt -ge 4){ throw }
             Start-Sleep -Milliseconds (150 * [Math]::Pow(2,$attempt))
         }
     }
@@ -42,11 +44,11 @@ function Install-ConnectorFiles([string]$Payload, [string]$InstallBase) {
     $backup = ''
     if(Test-Path -LiteralPath $destination) {
         $backup = Assert-ConnectorChildPath ($destination+'.previous-'+[Guid]::NewGuid().ToString('N')) $versions
-        Invoke-ConnectorFileOperation { [IO.Directory]::Move($destination, $backup) }
+        Invoke-ConnectorFileOperation { [IO.Directory]::Move($destination, $backup) } -DirectoryMove
         if($previous -eq $destination){ $previous = $backup }
     }
     try {
-        Invoke-ConnectorFileOperation { [IO.Directory]::Move($Payload, $destination) }
+        Invoke-ConnectorFileOperation { [IO.Directory]::Move($Payload, $destination) } -DirectoryMove
         Write-ConnectorPointer $pointerPath @{current=$destination;previous=$previous;pending=$true}
         return @{root=$destination;pointer=$pointerPath;old=$old;backup=$backup;version=$metadata.version}
     } catch {

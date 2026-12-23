@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { canShareImage, shareImage } from './image-save';
 import { formatBytes } from './image-utils';
+import { previewFailure } from './image-preview-error';
 import { friendlyError } from './app-utils';
 import { t } from './i18n';
 import type { FileDownloadState } from './app-types';
@@ -34,19 +35,7 @@ function ViewerIcon({ icon }: { icon: Icon }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[icon]} /></svg>;
 }
 
-function previewFailure(error: unknown) {
-  const code = error instanceof Error ? error.message : '';
-  if (/^(?:local|generated)_image_path_not_allowed$/.test(code)) {
-    return t('这台电脑无法访问此图片。', 'This computer cannot access the image.');
-  }
-  if (/^(?:local|generated)_image_not_found$/.test(code)) {
-    return t('图片不存在或无法读取，可能已被移动或删除。', 'The image may have been moved or deleted.');
-  }
-  if (/^(?:connector_offline|secure_channel_not_ready|连接未建立|连接已断开|Connection is not established|Connection closed)$/i.test(code)) {
-    return t('电脑暂未连接，恢复后可重试。', 'The computer is offline. Retry when it reconnects.');
-  }
-  return t('暂时无法预览图片。', 'The image preview is temporarily unavailable.');
-}
+
 
 type Position = { x: number; y: number; zoom: number };
 const fitted: Position = { x: 0, y: 0, zoom: 1 };

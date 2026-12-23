@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import sharp from 'sharp';
 import { cleanupAttachments, readImageAttachment, saveImageAttachment, resolveNativeImageAttachment } from '../src/connector/attachments.js';
@@ -147,7 +148,7 @@ test('generated image read returns a lightweight preview only from the Codex ima
   const directory = await mkdtemp(join(tmpdir(), 'bridge-generated-image-test-'));
   const threadDirectory = join(directory, 'thread-1');
   await mkdir(threadDirectory);
-  const generated = join(threadDirectory, 'result.png');
+  const generated = join(threadDirectory, '测试 result.png');
   const outside = join(tmpdir(), `outside-${Date.now()}.png`);
   await writeFile(generated, ONE_PIXEL_PNG);
   await writeFile(outside, ONE_PIXEL_PNG);
@@ -162,6 +163,16 @@ test('generated image read returns a lightweight preview only from the Codex ima
   assert.equal(result.mimeType, 'image/webp');
   assert.ok(result.size > 0);
   assert.ok(result.data.length > 0);
+  if (process.platform === 'win32') {
+    for (const path of [pathToFileURL(generated).href, '/' + generated.replaceAll('\\','/')]) {
+      const preview = await readImageAttachment({path, source: 'generated'}, {generatedDirectory: directory});
+      assert.equal(preview.data, result.data);
+      assert.equal(preview.path, generated);
+    }
+    await assert.rejects(readImageAttachment({path:pathToFileURL(outside).href,source:'generated'},
+      {generatedDirectory:directory}), /generated_image_path_not_allowed/);
+    await assert.rejects(readImageAttachment({path:'file://remote/share/test.png',source:'local'}), /local_image_path_invalid/);
+  }
   await assert.rejects(
     () => readImageAttachment({ path: outside, source: 'generated' }, { generatedDirectory: directory }),
     /generated_image_path_not_allowed/,

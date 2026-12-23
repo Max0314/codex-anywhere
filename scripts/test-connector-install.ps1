@@ -24,8 +24,23 @@ try {
     }
     Assert ($counter.attempts -eq 2) 'Did not retry sharing violation'
     $counter.attempts = 0
-    try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [UnauthorizedAccessException]::new() } } catch { }
+    try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [UnauthorizedAccessException]::new() } -DirectoryMove } catch { }
     Assert ($counter.attempts -eq 1) 'Retried a permission denial'
+    $counter.attempts = 0
+    try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [IO.IOException]::new('pointer',-2147024891) } } catch { }
+    Assert ($counter.attempts -eq 1) 'Retried a pointer access denial'
+    $held = New-Payload '0.5.0-test.0' 'locked'
+    $target = Join-Path $testRoot 'moved'
+    $handle = [IO.File]::OpenRead((Join-Path $held 'runtime/node.exe'))
+    $counter.attempts = 0
+    try {
+        Invoke-ConnectorFileOperation {
+            $counter.attempts++
+            if($counter.attempts -eq 2){ $handle.Dispose() }
+            [IO.Directory]::Move($held,$target)
+        } -DirectoryMove
+    } finally { $handle.Dispose() }
+    Assert ((Test-Path -LiteralPath $target) -and $counter.attempts -le 2) 'Could not recover from a temporarily open staged file'
     $counter.attempts = 0
     try { Invoke-ConnectorFileOperation { $counter.attempts++; throw [IO.IOException]::new('lock',-2147024863) } } catch { }
     Assert ($counter.attempts -eq 5) 'Unbounded file lock retry'

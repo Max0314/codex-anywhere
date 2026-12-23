@@ -3,6 +3,7 @@ import type { BridgeRequest } from './bridge-request-manager';
 import type { DownloadedImage } from './app-types';
 import type { ImageAttachment } from './history-utils';
 import { isValidImagePayload } from './image-utils';
+import { previewFailure } from './image-preview-error';
 
 // Bound retained base64 data as well as row count. Keep visible thumbnails to
 // avoid a load/evict loop while the browser lays out a grid of images.
@@ -26,7 +27,7 @@ export function cachePreview(urls: Record<string, string>, path: string, url: st
 /** One queue per connection and conversation. New visible thumbnails can
  * use a free slot immediately, even while another request is retrying. */
 export function timelineImageQueue(
-  request: BridgeRequest, signal: AbortSignal, publish: (path: string, url: string) => void,
+  request: BridgeRequest, signal: AbortSignal, publish: (path: string, url: string, failure?: string) => void,
   needed: (path: string) => boolean = () => true,
 ) {
   const pending = new Map<string, ImageAttachment>();
@@ -50,7 +51,7 @@ export function timelineImageQueue(
       } catch (error) {
         if (signal.aborted) return;
         if (!second && error instanceof Error && error.message === 'request_timeout') retry.set(path, image);
-        else publish(path, '');
+        else publish(path, '', previewFailure(error));
       } finally { active.delete(path); }
     }
   }
@@ -72,14 +73,14 @@ export function loadTimelineImages(
 export function useTimelineImages(
   scope: string, attachments: ImageAttachment[], online: boolean, epoch: number, request: BridgeRequest,
 ) {
-  const [cache, setCache] = useState<{ scope: string; urls: Record<string, string> }>({ scope, urls: {} });
+  type Cache = { scope: string; urls: Record<string, string>; failures: Record<string, string> };
+  const [cache, setCache] = useState<Cache>({ scope, urls: {}, failures: {} });
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
-  const [retry, setRetry] = useState(0);
-  const retryImages = useCallback(() => setRetry((value) => value + 1), []);
   const demand = useRef({ scope, paths: new Map<string, number>() });
   if (demand.current.scope !== scope) demand.current = { scope, paths: new Map() };
-  const schedule = useRef<() => void>(() => {});
+  const schedule = useRef<(retryPath?: string) => void>(() => {});
+  const retryImage = useCallback((path: string) => schedule.current(path), []);
   const observer = useRef<IntersectionObserver | null>(null);
   const observed = useRef(new Map<Element, (visible: boolean) => void>());
   const observeImage = useCallback((path: string, node: Element) => {
@@ -122,10 +123,16 @@ export function useTimelineImages(
   const stableAttachments: ImageAttachment[] = useMemo(() => JSON.parse(key), [key]);
   const latest = useRef(stableAttachments);
   latest.current = stableAttachments;
-  const rememberImage = useCallback((path: string, url: string) => {
+  const rememberImage = useCallback((path: string, url: string, failure?: string) => {
     if (demand.current.scope !== scope) return;
     const visible = new Set(demand.current.paths.keys());
-    setCache(current => ({ scope, urls: cachePreview(current.scope === scope ? current.urls : {}, path, url, visible) }));
+    setCache(current => {
+      const urls = cachePreview(current.scope === scope ? current.urls : {}, path, url, visible);
+      const failures = current.scope === scope ? { ...current.failures } : {};
+      for (const key of Object.keys(failures)) if (urls[key] !== '') delete failures[key];
+      if (failure) failures[path] = failure;
+      return { scope, urls, failures };
+    });
   }, [scope]);
   useEffect(() => {
     if (!online) return;
@@ -134,7 +141,21 @@ export function useTimelineImages(
     const paths = demand.current.paths;
     const eager = typeof IntersectionObserver === 'undefined';
     const enqueue = timelineImageQueue(request, controller.signal, rememberImage, path => eager || paths.has(path));
-    schedule.current = () => {
+    schedule.current = retryPath => {
+      // Keep the queue and any other in-flight previews alive on manual retry.
+      if (retryPath) {
+        const image = latest.current.find(item => item.path === retryPath);
+        if (!image || (!eager && !paths.has(retryPath))) return;
+        setCache(current => {
+          if (current.scope !== scope || current.urls[retryPath] !== '') return current;
+          const urls = { ...current.urls }, failures = { ...current.failures };
+          delete urls[retryPath];
+          delete failures[retryPath];
+          return { scope, urls, failures };
+        });
+        void enqueue([image]);
+        return;
+      }
       if (!eager) for (const path of attempted) if (!paths.has(path)) attempted.delete(path);
       const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
       const batch = latest.current.filter(({path}) => {
@@ -149,7 +170,8 @@ export function useTimelineImages(
       controller.abort();
       schedule.current = () => {};
     };
-  }, [scope, online, epoch, retry, request, rememberImage]);
+  }, [scope, online, epoch, request, rememberImage]);
   useEffect(() => { schedule.current(); }, [stableAttachments]);
-  return { attachmentUrls: cache.scope === scope ? cache.urls : {}, rememberImage, retryImages, observeImage };
+  return { attachmentUrls: cache.scope === scope ? cache.urls : {},
+    imageFailures: cache.scope === scope ? cache.failures : {}, rememberImage, retryImage, observeImage };
 }

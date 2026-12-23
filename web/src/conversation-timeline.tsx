@@ -46,7 +46,8 @@ type ConversationTimelineProps = {
   knownAttachments: Record<string, KnownAttachment>;
   attachmentUrls: Record<string, string>;
   imageOnline?: boolean;
-  onRetryImages?: () => void;
+  imageFailures?: Record<string, string>;
+  onRetryImage?: (path: string) => void;
   executionActive: boolean;
   executionEnded?: boolean;
   progressAnimationReady: boolean;
@@ -85,7 +86,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   knownAttachments,
   attachmentUrls,
   imageOnline,
-  onRetryImages,
+  imageFailures,
+  onRetryImage,
   executionActive,
   executionEnded,
   progressAnimationReady,
@@ -209,7 +211,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               imageSource={attachment ? attachmentUrls[attachment.path] : undefined}
               imageOnline={attachment ? imageOnline : undefined}
               attachmentPreview
-              onRetryImage={onRetryImages}
+              imageFailure={attachment ? imageFailures?.[attachment.path] : undefined}
+              onRetryImage={onRetryImage}
               onDownloadFile={onDownloadFile}
               onOpenImages={onOpenImages}
               onObserveImage={onObserveImage}

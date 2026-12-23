@@ -32,7 +32,8 @@ import type { ContextCompaction } from '../../src/shared/context-compaction';
 type MessageCopyState = 'idle' | 'copied' | 'failed';
 
 export type MessageBubbleProps = {
-  onRetryImage?: () => void;
+  onRetryImage?: (path: string) => void;
+  imageFailure?: string;
   onEditMessage?: (item: TimelineItem) => void;
   editDisabled?: boolean;
   item: TimelineItem;
@@ -352,6 +353,7 @@ function MessageBubbleComponent({
   item,
   active = false,
   imageSource,
+  imageFailure,
   imageOnline,
   attachmentPreview,
   onObserveImage,
@@ -643,8 +645,9 @@ function MessageBubbleComponent({
             {imageSource === undefined && <div className="message-image-state">{imageOnline === false
               ? t('电脑暂未连接', 'Computer offline') : t('正在加载图片…', 'Loading image…')}</div>}
             {imageSource === '' && <div className="message-image-state">
-              <span>{t('图片暂时无法读取', 'Image temporarily unavailable')}</span>
-              {onRetryImage && <button type="button" onClick={onRetryImage}>{t('重新加载', 'Retry')}</button>}
+              <span>{imageOnline === false ? t('电脑暂未连接', 'Computer offline')
+                : imageFailure || t('图片暂时无法读取', 'Image temporarily unavailable')}</span>
+              {onRetryImage && imageOnline !== false && <button type="button" onClick={() => onRetryImage(item.attachment!.path)}>{t('重新加载', 'Retry')}</button>}
             </div>}
             {imageSource && (
               <button
@@ -846,6 +849,7 @@ function messageBubblePropsEqual(left: MessageBubbleProps, right: MessageBubbleP
     && left.editDisabled === right.editDisabled
     && left.active === right.active
     && left.imageSource === right.imageSource
+    && left.imageFailure === right.imageFailure
     && left.imageOnline === right.imageOnline
     && left.attachmentPreview === right.attachmentPreview
     && left.onDownloadFile === right.onDownloadFile

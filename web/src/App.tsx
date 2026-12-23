@@ -730,7 +730,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     [sessions, threadId, openedSession],
   );
 
-  const { attachmentUrls, rememberImage, retryImages, observeImage } = useTimelineImages(
+  const { attachmentUrls, imageFailures, rememberImage, retryImage, observeImage } = useTimelineImages(
     `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch + resumeEpoch, request,
   );
   const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
@@ -3076,7 +3076,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           knownAttachments={knownAttachments}
           attachmentUrls={attachmentUrls}
           imageOnline={online}
-          onRetryImages={retryImages}
+          imageFailures={imageFailures}
+          onRetryImage={retryImage}
           executionActive={executionActive}
           executionEnded={initialHistoryLoaded && !executionActive && (historyEnded||executionState==='completed'||executionState==='failed')}
           progressAnimationReady={!headPending && followState !== 'checking'}

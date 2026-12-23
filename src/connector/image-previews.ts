@@ -1,5 +1,6 @@
 import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fileTypeFromBuffer } from 'file-type';
 import { LRUCache } from 'lru-cache';
 import sharp from 'sharp';
@@ -19,6 +20,17 @@ const previewCache = new LRUCache<string, CachedPreview>({
   sizeCalculation: (value) => value.data.length,
 });
 
+// Desktop history can use drive paths, slash-prefixed drive paths or local
+// file URLs. Keep non-local URLs out of fileURLToPath (UNC on Windows).
+export function imageFilePath(value: string) {
+  if (process.platform !== 'win32') return value;
+  if (/^\/[a-z]:[\\/]/i.test(value)) return value.slice(1);
+  if (/^file:\/\/(?:localhost)?\/[a-z]:\//i.test(value)) {
+    try { return fileURLToPath(value); } catch { return ''; }
+  }
+  return value;
+}
+
 export async function readRasterImagePreview({
   path: requestedValue,
   allowedRoots,
@@ -28,7 +40,7 @@ export async function readRasterImagePreview({
   allowedRoots: string[] | null;
   errorPrefix: string;
 }) {
-  const requested = String(requestedValue || '');
+  const requested = imageFilePath(String(requestedValue || ''));
   if (!isAbsolute(requested)) throw new Error(`${errorPrefix}_path_invalid`);
   const requestedPath = resolve(requested);
   const candidateStats = await lstat(requestedPath).catch((error) => {
@@ -36,7 +48,7 @@ export async function readRasterImagePreview({
     throw error;
   });
   if (!candidateStats.isFile() || candidateStats.isSymbolicLink()
-    || candidateStats.size <= 0 || candidateStats.size > MAX_IMAGE_BYTES) {
+    || candidateStats.size <= 0) {
     throw new Error(`${errorPrefix}_not_found`);
   }
 
@@ -48,6 +60,7 @@ export async function readRasterImagePreview({
     }
   }
 
+  if (candidateStats.size > MAX_IMAGE_BYTES) throw new Error(`${errorPrefix}_too_large`);
   const handle = await open(path, 'r');
   let original: Buffer;
   let cacheKey: string;

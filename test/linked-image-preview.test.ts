@@ -9,6 +9,8 @@ import { ImageViewer } from '../web/src/image-save-dialog.js';
 import { MessageMarkdown } from '../web/src/message-markdown.js';
 import { isRasterImageFilePath } from '../web/src/file-utils.js';
 import { readLinkedImagePreview } from '../web/src/file-preview-client.js';
+import { useTimelineImages } from '../web/src/timeline-images.js';
+import { previewFailure } from '../web/src/image-preview-error.js';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
 import { readImageAttachment } from '../src/connector/attachments.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -89,6 +91,53 @@ test('conversation attachments have a single action per label and only standalon
   assert.equal(groups[1].querySelectorAll('[data-preview-image-path]').length, 0);
   assert.equal(document.querySelector('p:not(.message-attachment-group)')?.textContent, '参见 图 · 官网 和 代码');
   assert.equal(document.querySelector('a[href="/a.ts"]')?.className, '');
+});
+
+test('retrying a conversation image leaves its siblings in flight and exposes only safe error labels', async () => {
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+  const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  const {window, document} = parseHTML('<html><body><div id="root"></div></body></html>');
+  for (const [key, value] of [['window', window], ['document', document], ['IS_REACT_ACT_ENVIRONMENT', true]] as const) {
+    Object.defineProperty(globalThis, key, {configurable: true, value});
+  }
+  const root = createRoot(document.getElementById('root')!);
+  const calls: string[] = [];
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  const request = (async (_action, payload, options) => {
+    calls.push(payload.path);
+    if (payload.path === 'slow') await wait;
+    if (payload.path === 'missing' && calls.length === 2) throw Error('generated_image_not_found');
+    assert.ok(!options?.signal?.aborted);
+    return {mimeType:'image/webp', data:'YQ=='};
+  }) as BridgeRequest;
+  const images = ['slow', 'missing'].map(path => ({path,name:path}));
+  function Harness() {
+    const {attachmentUrls,imageFailures,retryImage} = useTimelineImages('session',images,true,1,request);
+    return images.map(attachment => createElement(MessageBubble, {
+      key:attachment.path, item:{id:attachment.path,kind:'assistant',text:'',attachment},
+      imageSource:attachmentUrls[attachment.path], imageFailure:imageFailures[attachment.path],
+      onRetryImage:retryImage, onDownloadFile() {}, onReadVisualization:async () => '',
+    }));
+  }
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    assert.match(document.body.textContent!, /图片不存在或无法读取/);
+    assert.match(previewFailure(Error('request_timeout')), /超时/);
+    assert.doesNotMatch(previewFailure(Error('EACCES: private.png')), /private/);
+    await act(async () => { document.querySelector('.message-image-state button')!.dispatchEvent(new window.Event('click',{bubbles:true})); });
+    assert.deepEqual(calls,['slow','missing','missing']);
+    assert.equal(document.querySelectorAll('.message-image img').length, 1);
+    await act(async () => finish());
+    assert.equal(document.querySelectorAll('.message-image img').length, 2);
+  } finally {
+    finish();
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis,key,descriptor);
+      else Reflect.deleteProperty(globalThis,key);
+    }
+  }
 });
 
 test('image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads', async () => {
