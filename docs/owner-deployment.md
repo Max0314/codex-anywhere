@@ -56,6 +56,8 @@ After a Codex update, run `npm run build:node` and `node scripts/check-codex-com
 
 ## Windows Connector updates
 
+On stable publication, the Bridge staggers automatic download requests on its existing five-second registry tick. It advances after the previous PC finishes staging or after 60 seconds, whichever comes first. Installation still waits for local idle time. Manual actions, reconnections and pause commands remain immediate.
+
 Starting with Windows 0.5.0-fribench.25 the browser can advertise optional history support inside the encrypted bulk handshake. The Connector can use an existing direct path for larger successful session list and history responses. Requests and descriptors remain on the authenticated control channel. A lost acknowledgement triggers relay delivery of the same encrypted body. Earlier peers use the original response format. The browser bounds foreground sign-in verification to nine seconds and keeps the selected computer while rechecking its availability.
 
 From 0.5.0-fribench.17, a tools.json selection of the current user's Desktop-managed codex.exe (directly in OpenAI/Codex/bin or a 16-hex build directory) stays preferred until Windows cannot launch it. The next start can recover through another managed or registered Desktop binary. The Connector remembers the successful selection in memory without rewriting settings. From .18, automatic discovery uses the same layout and ignores backup directories. CODEX_BIN and other custom paths stay fixed. Standby does not imply an initialized app-server.

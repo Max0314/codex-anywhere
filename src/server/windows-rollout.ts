@@ -53,6 +53,8 @@ export class WindowsRollout {
   private connectedAt = new Map<string, number>();
   private changed = false;
   private baseline?: number;
+  private releaseQueue = new Set<string>();
+  private downloading?: { id: string; until: number };
   online: (device: AccountDevice) => boolean = () => false;
   deliver: (device: AccountDevice, action: UpdateCommand) => boolean = () => false;
   constructor(
@@ -119,10 +121,42 @@ export class WindowsRollout {
     this.ready.add(id);
     this.state.devices[id] = { ...report, seen: Date.now() };
     this.changed = true;
+    if (this.downloading?.id === id && report.phase !== 'checking' && report.phase !== 'downloading') {
+      this.downloading = undefined;
+    }
     if (hello) {
+      this.releaseQueue.delete(id);
       this.deliver(device, 'refresh');
       this.baseline ??= this.stable()?.releaseSeq ?? 0;
     }
+  }
+  private queueRelease() {
+    this.releaseQueue.clear();
+    this.downloading = undefined;
+    if (this.state.paused) return;
+    for (const d of this.devices()) {
+      const id = key(d);
+      if (d.role !== 'connector' || d.revoked || !this.ready.has(id) || !this.online(d)) continue;
+      if (this.state.devices[id]?.mode === 'auto') this.releaseQueue.add(id);
+      else this.deliver(d, 'refresh');
+    }
+  }
+  // Use the existing registry tick. Release the next download after staging,
+  // without waiting for installation or letting one slow PC block the rest.
+  private advanceRelease() {
+    if (!this.releaseQueue.size || this.state.paused) return;
+    const now = Date.now();
+    if (this.downloading && now < this.downloading.until) return;
+    for (const d of this.devices()) {
+      const id = key(d);
+      if (!this.releaseQueue.delete(id) || d.revoked || d.role !== 'connector' ||
+          !this.ready.has(id) || !this.online(d)) continue;
+      if (this.deliver(d, 'refresh')) {
+        this.downloading = { id, until: now + 60_000 };
+        return;
+      }
+    }
+    this.releaseQueue.clear();
   }
   flush() {
     // Ops may replace stable.json after the new Bridge has accepted connections.
@@ -131,9 +165,9 @@ export class WindowsRollout {
       const seq = this.stable()?.releaseSeq;
       if (seq && seq !== this.baseline) {
         this.baseline = seq;
-        for (const d of this.devices())
-          if (d.role === 'connector' && this.ready.has(key(d)) && this.online(d)) this.deliver(d, 'refresh');
+        this.queueRelease();
       }
+      this.advanceRelease();
     }
     if (!this.changed) return;
     const active = new Set(this.devices().map(key));
@@ -219,6 +253,7 @@ export class WindowsRollout {
       if (!d) return reject(403);
       if (this.state.paused && (action === 'install' || action === 'check')) reject(409);
       if (!this.ready.has(key(d)) || !this.deliver(d, action as UpdateCommand)) reject(409);
+      this.releaseQueue.delete(key(d));
       return;
     }
     if (sub !== this.owner) reject(403);
@@ -244,8 +279,16 @@ export class WindowsRollout {
         this.state = next;
         if (action === 'promote') this.baseline = next.stable?.releaseSeq;
       }
-      for (const d of targets)
-        if (this.ready.has(key(d)) && (action !== 'pilot' || d.sub === this.owner)) this.deliver(d, 'refresh');
+      if (action === 'promote') {
+        this.queueRelease();
+        this.advanceRelease();
+        return;
+      }
+      for (const d of targets) {
+        if (!this.ready.has(key(d)) || (action === 'pilot' && d.sub !== this.owner)) continue;
+        this.releaseQueue.delete(key(d));
+        this.deliver(d, 'refresh');
+      }
     } finally {
       this.changing = false;
     }

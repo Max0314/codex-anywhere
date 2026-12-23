@@ -151,6 +151,47 @@ test('a stable manifest replacement notifies a connected device exactly once', a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test('a stable push paces automatic downloads and keeps reconnect, manual actions and pause immediate', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const dir = mkdtempSync(join(tmpdir(), 'rollout-pacing-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const devices = ['a','b','c','d','e'].map(id => ({
+    id, role: 'connector' as const, label: id, publicKey: 'key', revision: 1, sub: 'member', revoked: false,
+  }));
+  const rollout = new WindowsRollout(dir, 'owner', () => devices, dir);
+  const sent: string[] = [];
+  rollout.online = () => true;
+  rollout.deliver = (d, action) => { sent.push(d.id + '/' + action); return true; };
+  const publish = (releaseSeq: number) => {
+    writeFileSync(join(dir, 'stable.json'), JSON.stringify({ version: '1.' + releaseSeq, releaseSeq }));
+    rollout.flush();
+  };
+  publish(1);
+  const report = {version:'1.1',seq:1,phase:'idle',mode:'auto'};
+  for (const pc of devices) rollout.receive(pc, report, true);
+  sent.length = 0;
+  publish(2);
+  rollout.receive(devices[0], {...report,phase:'downloading'}, false);
+  t.mock.timers.tick(5000);
+  rollout.flush();
+  assert.deepEqual(sent, ['a/refresh']);
+  rollout.receive(devices[0], {...report,phase:'waiting'}, false);
+  rollout.flush();
+  assert.deepEqual(sent, ['a/refresh','b/refresh']);
+  await rollout.action('member', {action:'install',id:'c'});
+  rollout.receive(devices[3],report,true);
+  t.mock.timers.tick(60_000);
+  rollout.flush();
+  assert.deepEqual(sent, ['a/refresh','b/refresh','c/install','d/refresh','e/refresh']);
+  sent.length = 0;
+  publish(3);
+  assert.deepEqual(sent,['a/refresh']);
+  await rollout.action('owner', {action:'pause'});
+  assert.equal(sent.length, 6);
+  t.mock.timers.tick(60_000);
+  rollout.flush();
+  assert.equal(sent.length, 6);
+});
 test('idle window restarts during transfers and checks again before authorizing the installer', async () => {
   const { u, state } = fixture();
   u.command(policy, 'refresh');
