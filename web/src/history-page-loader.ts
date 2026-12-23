@@ -1,6 +1,45 @@
 import type { HistoryPage } from './app-types';
 import type { BridgeRequest } from './bridge-request-manager';
-import { attachLatestAssistantFileChanges, historyItems, mergeHistorySnapshot } from './history-utils';
+import { attachLatestAssistantFileChanges, historyItems, mergeHistorySnapshot, prependHistoryPage, type TimelineItem } from './history-utils';
+
+// The live tail can already cover several older cursor windows. Only follow
+// overlaps on an explicit older read. Keep the head and polling paths single-shot.
+export async function loadOlderHistory(
+  request: BridgeRequest, threadId: string, cursor: string, limit: number,
+  current: TimelineItem[], signal: AbortSignal,
+) {
+  const seen = new Set<string>();
+  const until = performance.now() + 2000;
+  const replies: NonNullable<HistoryPage['questionReplies']> = [];
+  const skipped: string[] = [];
+  const pages: TimelineItem[][] = [];
+  let merged = current;
+  for (;;) {
+    signal.throwIfAborted();
+    seen.add(cursor);
+    const result = await loadHistoryPage(request, threadId, cursor, limit, undefined, undefined, signal);
+    const { page, items } = result;
+    const next = page.nextCursor;
+    if (next && seen.has(next)) throw Error('history_cursor_stalled');
+    // A page can extend a progress paragraph without adding a single row.
+    // Keep the extra text, but keep going so the reader sees an earlier row.
+    pages.push(items);
+    merged = prependHistoryPage(items, merged);
+    if (!next || seen.size >= 8 || performance.now() >= until || merged.length > current.length) {
+      if (replies.length || skipped.length) result.page = {
+        ...page,
+        questionReplies: [...(page.questionReplies || []), ...replies],
+        skippedQuestionIds: [...(page.skippedQuestionIds || []), ...skipped],
+      };
+      const mergeOlder = (view: TimelineItem[]) => view === current ? merged :
+        pages.reduce((rows, earlier) => prependHistoryPage(earlier, rows), view);
+      return { ...result, mergeOlder };
+    }
+    if (page.questionReplies) replies.unshift(...page.questionReplies);
+    if (page.skippedQuestionIds) skipped.unshift(...page.skippedQuestionIds);
+    cursor = next;
+  }
+}
 
 // Pagination may overlap the first live read, but a new head invalidates both
 // old reads (notably after an edit). Abort removes obsolete frames from replay.

@@ -81,9 +81,9 @@ import {
 } from './ui-components';
 import { ConversationTimeline, preloadMessageBubble } from './conversation-timeline';
 import { useConversationScroll } from './use-conversation-scroll';
-import { ConnectionProbe } from './connection-probe';
+import { ConnectionProbe, computerState, watchBrowserLogin } from './connection-probe';
 import { useTimelineImages } from './timeline-images';
-import { HistoryReads, loadHistoryPage } from './history-page-loader';
+import { HistoryReads, loadHistoryPage, loadOlderHistory } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { attachDrawerSwipe } from './drawer-swipe';
 import { SessionSidebar } from './session-sidebar';
@@ -245,6 +245,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [onlineEnvironmentIds, setOnlineEnvironmentIds] = useState<string[]>([]);
   const [environmentLabels, setEnvironmentLabels] = useState<EnvironmentLabels>({});
   const [hasEnvironmentInventory, setHasEnvironmentInventory] = useState(false);
+  const [presenceKnown, setPresenceKnown] = useState(false);
   const environmentLabelsRef = useRef(environmentLabels);
   environmentLabelsRef.current = environmentLabels;
   const [newSessionCwd, setNewSessionCwd] = useState(() => {
@@ -273,6 +274,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [editTarget, setEditTarget] = useState<{ item: TimelineItem; threadId: string; environment: string; selection: number } | null>(null);
   const [editingMessage, setEditingMessage] = useState(false);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
   const [resolvedQuestionAnswers, setResolvedQuestionAnswers] = useState<Record<string, string>>({});
   const [historyEnded,setHistoryEnded]=useState(false);
   const visibleQuestionIdsRef = useRef<string[]>([]);
@@ -875,6 +878,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         sessionStorage.removeItem(PENDING_PAIRING_KEY);
       } catch { /* blocked store */ }
       socketAuthenticatedRef.current = true;
+      setPresenceKnown(true);
       reconnectAttemptRef.current = 0;
       setAuthenticated(true);
       setConnecting(false);
@@ -914,6 +918,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (message.type === 'pong') return;
     if (requestManagerRef.current!.handle(message)) return;
     if (message.type === 'presence') {
+      setPresenceKnown(true);
       const devices = normalizeEnvironmentIds(message.devices);
       onlineEnvironmentIdsRef.current = devices;
       setOnlineEnvironmentIds(devices);
@@ -1207,6 +1212,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
   const openSocket = useCallback((replaceExisting = false) => {
     if (!reconnectWantedRef.current || !hasAuthenticationMaterial()) return;
+    setPresenceKnown(false);
     if (navigator.onLine === false) {
       setConnecting(false);
       setOnline(false);
@@ -1241,6 +1247,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     socketRef.current = socket;
     lastServerActivityRef.current = Date.now();
     socketAuthenticatedRef.current = false;
+    const stopLoginWatch = account && watchBrowserLogin(
+      () => socketRef.current === socket && !socketAuthenticatedRef.current && reconnectWantedRef.current,
+      () => scheduleReconnectRef.current(),
+    );
     socket.addEventListener('message', async (incoming) => {
       if (socketRef.current !== socket) return;
       lastServerActivityRef.current = Date.now();
@@ -1251,6 +1261,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           return;
         }
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
+        if (message.type === 'auth.ok') stopLoginWatch?.();
         if (message.type==='relay.network.read'){
           const channel=secureChannelRef.current;
           if(account && socketAuthenticatedRef.current && channel?.isReady() && /^[a-f0-9]{32}$/.test(message.challenge||''))
@@ -1258,6 +1269,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           return;
         }
         const recovery = probe.received(socket);
+        if (recovery && socketAuthenticatedRef.current) setPresenceKnown(true);
         if (recovery && socketAuthenticatedRef.current && connectorOnlineRef.current && secureChannelRef.current?.isReady()) {
           setOnline(true);
           setStatusText(environmentOnlineLabel(environmentIdRef.current, environmentLabelsRef.current));
@@ -1309,7 +1321,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
     });
     socket.addEventListener('close', (event) => {
+      stopLoginWatch?.();
       if (socketRef.current !== socket) return;
+      setPresenceKnown(false);
       if (!socketAuthenticatedRef.current && authAttemptModeRef.current === 'pairing') {
         stopPairing(pairingFailureMessage(event.code));
         return;
@@ -1490,6 +1504,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const handleOnline = () => reconnectNow();
     const handleOffline = () => {
       probe.cancel();
+      setPresenceKnown(false);
       clearReconnectTimer();
       setOnline(false);
       setConnecting(false);
@@ -1580,7 +1595,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       });
     };
     try {
-      const { page, snapshot, items, historyFailed } = await loadHistoryPage(request, targetThreadId, cursor, HISTORY_PAGE_SIZE, ({ page: earlyPage, items }) => {
+      const older = cursor
+        ? await loadOlderHistory(request, targetThreadId, cursor, HISTORY_PAGE_SIZE, timelineRef.current, signal)
+        : null;
+      const { page, snapshot, items, historyFailed } = older ?? await loadHistoryPage(request, targetThreadId, null, HISTORY_PAGE_SIZE, ({ page: earlyPage, items }) => {
         if (signal.aborted || requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId || requestChannel !== secureChannelRef.current) return;
         const turnIds = new Set(items.map(item => item.historyTurnId).filter((id): id is string => Boolean(id)));
         setTimeline(current => !current.length ? items : executionAtRead !== executionVersionRef.current
@@ -1592,7 +1610,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         publishedConversation = true;
         measureFirstDisplay();
         finishInitialBootstrap();
-      }, firstPage, signal, recover||cursor?undefined:liveItems=>{
+      }, firstPage, signal, recover?undefined:liveItems=>{
         if(!liveItems.length || signal.aborted || requestVersion!==selectedRequestRef.current ||
           threadIdRef.current!==targetThreadId || requestChannel!==secureChannelRef.current)return;
         // Show the available tail while an expensive summary is still pending.
@@ -1618,11 +1636,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         finishInitialBootstrap();
         return;
       }
-      if (cursor) {
-        if (page.nextCursor === cursor) throw new Error('history_cursor_stalled');
+      if (older) {
         pagedBack.current = true;
         if (messageListRef.current && !viewport.following) viewport.capture(messageListRef.current);
-        setTimeline((current) => prependHistoryPage(items, current));
+        setTimeline(older.mergeOlder);
       }
       else {
         const state = snapshot || page;
@@ -2587,7 +2604,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     running, ownedTurnThreadId, threadId || (creatingNewSession ? NEW_TURN_KEY : null),
   ) || Boolean(desktopState?.canStop);
   const executionActive = executionState === 'running' || executionState === 'waiting';
-  useWebUpdate(!!account && authenticated, connectionEpoch, () => {
+  useWebUpdate(!!account, connectionEpoch, () => {
     if (prompt || newSessionPrompt || hasAttachments() || hasNewAttachments() || fileDownload || uploading ||
         sendingRef.current.size || messageDelivery?.status === 'sending' || creatingNewSession || editTarget ||
         editingMessage || picker || imageGallery || approval || answeringApproval || newSessionDialogOpen ||
@@ -2630,6 +2647,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     return () => clearTimeout(timer);
   }, [account, authenticated, online, environmentId]);
   const selectedPcOnline = onlineEnvironmentIds.includes(environmentId);
+  const pcState = computerState(presenceKnown, selectedPcOnline, online);
   const otherPcOnline = onlineEnvironmentIds.some(id => id !== environmentId);
   const retryConnection = () => {
     setDeviceChooser(false);
@@ -2643,7 +2661,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     <section className="owner-device-dialog owner-pc-sheet" role="dialog" aria-modal="true" aria-label="切换电脑" onClick={event => event.stopPropagation()}>
       <header><div><h2>切换电脑</h2></div><button type="button" aria-label="关闭" onClick={() => setDeviceChooser(false)}>×</button></header>
       {environmentIds.slice().sort((a,b) => Number(onlineEnvironmentIds.includes(b)) - Number(onlineEnvironmentIds.includes(a))).map(id => <button type="button" className="owner-pc-choice" key={id} onClick={() => pickDevice(id)} aria-current={id === environmentId ? 'true' : undefined}>
-        <span><strong>{environmentDisplayName(id, environmentLabels)}</strong><small>{onlineEnvironmentIds.includes(id) ? '在线' : '离线'}</small></span>
+        <span><strong>{environmentDisplayName(id, environmentLabels)}</strong><small>{computerState(presenceKnown, onlineEnvironmentIds.includes(id), id !== environmentId || online)}</small></span>
         {id === environmentId && <span aria-label="当前电脑">✓</span>}
       </button>)}
       {environmentIds.includes(environmentId) && !executionActive && !uploading && !fileDownload &&
@@ -2751,7 +2769,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 <span className="owner-pc-badge"><span className="owner-pc-name">{environmentDisplayName(environmentId, environmentLabels)}</span></span>
               </button>
             </header>
-            <p role="status">{!online ? '电脑已离线' : engines.failed ? '读取工具列表失败。' : connectorStatus?.enginesV1 ? '正在读取电脑上的编程工具…' : '这台电脑尚未开通编程工具试用。'}</p>
+            <p role="status">{!online ? '电脑' + pcState : engines.failed ? '读取工具列表失败。' : connectorStatus?.enginesV1 ? '正在读取电脑上的编程工具…' : '这台电脑尚未开通编程工具试用。'}</p>
             {online && engines.failed && <button onClick={() => setResumeEpoch(n => n + 1)}>重新读取</button>}
           </section>
         ) : <>
@@ -2942,7 +2960,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                 title={environmentDisplayName(environmentId, environmentLabels)}>
                 <span className="owner-pc-badge">
                   <span className="owner-pc-name">{environmentShortName(environmentId, environmentLabels)}</span>
-                  {!online && <span className="owner-pc-offline">{selectedPcOnline || connecting ? '连接中' : '离线'}</span>}
+                  {!online && <span className="owner-pc-offline">{pcState}</span>}
                 </span>
               </button> : <span>{environmentShortName(environmentId, environmentLabels)}</span>}
               {account&&connectorStatus?.taskNotices&&<TaskBell key={account.key+environmentId+threadId} account={account.key}
@@ -3009,7 +3027,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
         {account && !online && slowConnection && (
           <section className="owner-connection-help" role="status">
-            <span>{selectedPcOnline || connecting ? statusText : '当前电脑离线，请检查电脑是否开机并已登录 Windows。'}</span>
+            <span>{pcState === '离线' ? '当前电脑离线，请检查电脑是否开机并已登录 Windows。' : statusText}</span>
             {otherPcOnline && <button type="button" onClick={() => setDeviceChooser(true)}>切换电脑</button>}
             <button type="button" onClick={retryConnection}>重连</button>
           </section>

@@ -1,3 +1,16 @@
+// Opening TCP or receiving a challenge does not mean the browser has joined
+// the relay. Bound that phase separately from the encrypted PC handshake.
+export function watchBrowserLogin(pending: () => boolean, retry: () => void) {
+  const timer = setTimeout(() => { if (pending()) retry(); }, 12_000);
+  return () => clearTimeout(timer);
+}
+
+export function computerState(known: boolean, present: boolean, connected: boolean) {
+  if (!known) return '确认中';
+  if (!present) return '离线';
+  return connected ? '在线' : '连接中';
+}
+
 // A suspended timer belongs to one socket. A wake-up can join a heartbeat
 // probe, but neither its timeout nor a late pong may affect a replacement.
 export class ConnectionProbe {

@@ -21,6 +21,7 @@ type SecureChannelState = {
   codec: SecureChannelCodec;
   confirmed: boolean;
   bulk?:BulkLink;
+  directHistory?: boolean;
   tail?:Promise<void>;
   queued?:number;
   lastActivity: number;
@@ -237,6 +238,7 @@ export class ConnectorSecureChannels {
             }).finally(()=>{state.queued=(state.queued??1)-1;});
           },fail);
         if(request.direct===true)link.direct=createWorkerPath(link);
+        state.directHistory = !!link.direct && request.history === 1;
         if(request.direct===true && request.trickle===1)link.signal({support:1,available:!!link.direct});
         return;
       }
@@ -290,6 +292,8 @@ export class ConnectorSecureChannels {
       if (this.channels.get(clientId) !== state || !state.confirmed) return;
       const { clientId: _clientId, ...payload } = response;
       if(state.bulk && payload.ok && payload.data){
+        if (state.directHistory && (action === 'session.turns.list' || action === 'sessions.list') &&
+            state.bulk.sendHistory(payload)) return;
         if(['file.download.open','file.upload.begin'].includes(action))payload.data={...payload.data,window:4,
           ...(action==='file.download.open'?{chunkBytes:DOWNLOAD_CHUNK_BYTES,maxWindow:6}:{})};
         if(['file.download.chunk','attachment.read','engine.image.read'].includes(action) && state.bulk.send(payload))return;

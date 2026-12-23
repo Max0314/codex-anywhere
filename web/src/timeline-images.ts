@@ -23,29 +23,50 @@ export function cachePreview(urls: Record<string, string>, path: string, url: st
   return next;
 }
 
-/** Bound transfers so paging through image-heavy history cannot flood the socket. */
-export async function loadTimelineImages(
-  attachments: ImageAttachment[], request: BridgeRequest, signal: AbortSignal,
-  publish: (path: string, url: string) => void,
-  needed?: (path: string) => boolean,
+/** One queue per connection and conversation. New visible thumbnails can
+ * use a free slot immediately, even while another request is retrying. */
+export function timelineImageQueue(
+  request: BridgeRequest, signal: AbortSignal, publish: (path: string, url: string) => void,
+  needed: (path: string) => boolean = () => true,
 ) {
-  let index = 0;
-  await Promise.all(Array.from({ length: Math.min(3, attachments.length) }, async () => {
-    while (!signal.aborted && index < attachments.length) {
-      const attachment = attachments[index++];
-      if (needed && !needed(attachment.path)) continue;
+  const pending = new Map<string, ImageAttachment>();
+  const retry = new Map<string, ImageAttachment>();
+  const active = new Set<string>();
+  async function work() {
+    while (!signal.aborted && active.size < 3) {
+      const second = !pending.size;
+      const queue = second ? retry : pending;
+      const image = queue.values().next().value;
+      if (!image) return;
+      const { path, source } = image;
+      queue.delete(path);
+      if (!needed(path)) continue;
+      active.add(path);
       try {
-        const image = await request<DownloadedImage>('attachment.read', {
-          path: attachment.path, source: attachment.source,
-        }, { signal });
-        if (!isValidImagePayload(image.mimeType, image.data)) throw new Error('attachment_content_mismatch');
-        if (!signal.aborted) publish(attachment.path, `data:${image.mimeType};base64,${image.data}`);
-      } catch {
-        // Aborted/offline reads are not proof that the image has expired.
-        if (!signal.aborted) publish(attachment.path, '');
-      }
+        const result = await request<DownloadedImage>('attachment.read', {path, source},
+          {signal, timeoutMs: second ? 20_000 : 10_000});
+        if (!isValidImagePayload(result.mimeType, result.data)) throw Error('attachment_content_mismatch');
+        if (!signal.aborted) publish(path, `data:${result.mimeType};base64,${result.data}`);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (!second && error instanceof Error && error.message === 'request_timeout') retry.set(path, image);
+        else publish(path, '');
+      } finally { active.delete(path); }
     }
-  }));
+  }
+  return (images: ImageAttachment[]) => {
+    for (const image of images) {
+      if (!active.has(image.path) && !retry.has(image.path)) pending.set(image.path, image);
+    }
+    return Promise.all(Array.from({length: Math.min(3 - active.size, pending.size)}, () => work()));
+  };
+}
+
+export function loadTimelineImages(
+  images: ImageAttachment[], request: BridgeRequest, signal: AbortSignal,
+  publish: (path: string, url: string) => void, needed?: (path: string) => boolean,
+) {
+  return timelineImageQueue(request, signal, publish, needed)(images);
 }
 
 export function useTimelineImages(
@@ -99,6 +120,8 @@ export function useTimelineImages(
   }, []);
   const key = JSON.stringify(attachments.map(({ path, source }) => ({ path, source })));
   const stableAttachments: ImageAttachment[] = useMemo(() => JSON.parse(key), [key]);
+  const latest = useRef(stableAttachments);
+  latest.current = stableAttachments;
   const rememberImage = useCallback((path: string, url: string) => {
     if (demand.current.scope !== scope) return;
     const visible = new Set(demand.current.paths.keys());
@@ -110,34 +133,23 @@ export function useTimelineImages(
     const attempted = new Set<string>();
     const paths = demand.current.paths;
     const eager = typeof IntersectionObserver === 'undefined';
-    let running = false;
-    async function flush() {
-      if (running) return;
-      running = true;
-      try {
-        while (!controller.signal.aborted) {
-          const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
-          const batch: ImageAttachment[] = [];
-          for (const attachment of stableAttachments) {
-            const { path } = attachment;
-            if ((!eager && !paths.has(path)) || urls[path] || attempted.has(path)) continue;
-            batch.push(attachment);
-            attempted.add(path);
-          }
-          if (!batch.length) return;
-          await loadTimelineImages(batch, request, controller.signal, rememberImage, path => eager || paths.has(path));
-        }
-      } finally { running = false; }
-    }
+    const enqueue = timelineImageQueue(request, controller.signal, rememberImage, path => eager || paths.has(path));
     schedule.current = () => {
       if (!eager) for (const path of attempted) if (!paths.has(path)) attempted.delete(path);
-      void flush();
+      const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
+      const batch = latest.current.filter(({path}) => {
+        if ((!eager && !paths.has(path)) || urls[path] || attempted.has(path)) return false;
+        attempted.add(path);
+        return true;
+      });
+      if (batch.length) void enqueue(batch);
     };
     schedule.current();
     return () => {
       controller.abort();
       schedule.current = () => {};
     };
-  }, [scope, online, epoch, retry, request, stableAttachments, rememberImage]);
+  }, [scope, online, epoch, retry, request, rememberImage]);
+  useEffect(() => { schedule.current(); }, [stableAttachments]);
   return { attachmentUrls: cache.scope === scope ? cache.urls : {}, rememberImage, retryImages, observeImage };
 }

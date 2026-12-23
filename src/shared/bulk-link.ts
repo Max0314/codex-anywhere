@@ -36,7 +36,7 @@ export type Direct = {
   changed?: (force: boolean) => void;
   ready?: () => boolean;
 };
-type Meta = { id: string; key: string; nonce: string; size: number; retries?: number };
+type Meta = { id: string; key: string; nonce: string; size: number; retries?: number; history?: 1 };
 type Waiting = {
   body?: Uint8Array;
   meta?: Meta;
@@ -99,6 +99,7 @@ export class BulkLink {
   private sending = 0;
   private closed = false;
   direct?: Direct;
+  receiveHistory = false;
   readonly counts = { direct: 0, relay: 0, fallback: 0 };
   onBody?: (length:number,direct:boolean,retries:number,frame:Frame)=>boolean;
   onSent?: (length:number,direct:boolean)=>void;
@@ -123,6 +124,24 @@ export class BulkLink {
         ? Buffer.from(object.data, 'base64')
         : ((Uint8Array as any).fromBase64?.(object.data) ?? base64.decode(object.data));
     if (raw.length > MAX - 16) return false;
+    const field = frame.type === 'response' ? 'data' : 'payload';
+    return this.sendBytes({ ...frame, [field]: { ...object, data: '' } }, raw, false);
+  }
+
+  // Keep small responses and cold starts on the existing ordered channel.
+  // Only the response data moves. Its authenticated descriptor still binds
+  // the body to the original request, browser and selected computer.
+  sendHistory(frame: Frame) {
+    if (this.closed || !this.direct?.ready?.() || frame.type !== 'response' || !frame.ok || !frame.data)
+      return false;
+    const json = JSON.stringify(frame.data);
+    if (json.length < 4096 || json.length > MAX - 16) return false;
+    const raw = enc.encode(json);
+    if (raw.length > MAX - 16 || this.sending + raw.length + 38 > limit) return false;
+    return this.sendBytes({ ...frame, data: null }, raw, true);
+  }
+
+  private sendBytes(frame: Frame, raw: Uint8Array, history: boolean) {
     const id = base64urlnopad.encode(randomBytes(16));
     const key = randomBytes(32),
       nonce = randomBytes(24);
@@ -132,16 +151,16 @@ export class BulkLink {
       key: base64urlnopad.encode(key),
       nonce: base64urlnopad.encode(nonce),
       size: encrypted.length,
+      ...(history ? {history: 1} : {}),
       ...(this.counts.fallback ? {retries:this.counts.fallback}:{}),
     };
     key.fill(0);
     const packet = new Uint8Array(22 + encrypted.length);
     packet.set(enc.encode(id));
     packet.set(encrypted, 22);
-    const field = frame.type === 'response' ? 'data' : 'payload';
-    if (!this.control({ type: 'bulk.body', meta, frame: { ...frame, [field]: { ...object, data: '' } } }))
+    if (!this.control({ type: 'bulk.body', meta, frame }))
       throw Error('bulk_control');
-    this.direct?.warm();
+    if (!history) this.direct?.warm();
     if (this.sending + packet.length <= limit && this.direct?.send(packet)) {
       const timer = setTimeout(
         () => {
@@ -156,7 +175,8 @@ export class BulkLink {
         },
         // A slow relay should not cause us to duplicate the full window
         // whenever a mobile ACK takes a little longer than two seconds.
-        Math.min(6500, Math.max(3 * this.ackMs, 1500 + packet.length / Math.min(850,this.relaySpeed || 850))),
+        history ? Math.min(3200, Math.max(3 * this.ackMs, 650 + packet.length / 850))
+          : Math.min(6500, Math.max(3 * this.ackMs, 1500 + packet.length / Math.min(850,this.relaySpeed || 850))),
       );
       this.sending += packet.length;
       this.outgoing.set(id, { timer, packet, at: Date.now() });
@@ -233,6 +253,8 @@ export class BulkLink {
       meta.size < 17 ||
       meta.size > MAX ||
       !['response', 'request'].includes(frame.frame?.type) ||
+      (meta.history !== undefined && (meta.history !== 1 || !this.receiveHistory ||
+        frame.frame.type !== 'response' || frame.frame.ok !== true || frame.frame.data !== null)) ||
       (frame.frame.type === 'request' && !['attachment.upload', 'file.upload.chunk'].includes(frame.frame.action))
     )
       throw Error('bulk_control');
@@ -296,7 +318,8 @@ export class BulkLink {
     if (this.received.size > 128) this.received.delete(this.received.values().next().value!);
     const frame = item.frame;
     const binary = this.onBody?.(bytes.length,!!item.direct,item.meta.retries || 0,frame);
-    (frame.type === 'response' ? frame.data : frame.payload).data =
+    if (item.meta.history) frame.data = JSON.parse(dec.decode(bytes));
+    else (frame.type === 'response' ? frame.data : frame.payload).data =
       binary ? bytes : typeof Buffer !== 'undefined'
         ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
         : ((bytes as any).toBase64?.() ?? base64.encode(bytes));

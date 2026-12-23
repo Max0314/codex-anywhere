@@ -56,6 +56,8 @@ After a Codex update, run `npm run build:node` and `node scripts/check-codex-com
 
 ## Windows Connector updates
 
+Starting with Windows 0.5.0-fribench.25 the browser can advertise optional history support inside the encrypted bulk handshake. The Connector can use an existing direct path for larger successful session list and history responses. Requests and descriptors remain on the authenticated control channel. A lost acknowledgement triggers relay delivery of the same encrypted body. Earlier peers use the original response format. The browser bounds foreground sign-in verification to nine seconds and keeps the selected computer while rechecking its availability.
+
 From 0.5.0-fribench.17, a tools.json selection of the current user's Desktop-managed codex.exe (directly in OpenAI/Codex/bin or a 16-hex build directory) stays preferred until Windows cannot launch it. The next start can recover through another managed or registered Desktop binary. The Connector remembers the successful selection in memory without rewriting settings. From .18, automatic discovery uses the same layout and ignores backup directories. CODEX_BIN and other custom paths stay fixed. Standby does not imply an initialized app-server.
 
 An interrupted helper before shutdown can retry twice in the same runtime after fresh checks. The installer retries transient Windows file locks for a bounded time. After shutdown, a failed upgrade still requires manual retry for that version. Check last-install-result.json in the Connector installation directory for the latest local stage and outcome. Older clients retain their original update logic until upgraded.

@@ -24,15 +24,25 @@ export type BrowserAccount = { key: string; migrateLegacy: boolean; identity: De
 
 const accountIdentities = new Map<string, Promise<DeviceIdentity>>();
 
-export function prepareAccountIdentity(key: string, migrateLegacy: boolean): Promise<DeviceIdentity> {
+export function prepareAccountIdentity(key: string, migrateLegacy: boolean, signal?: AbortSignal): Promise<DeviceIdentity> {
+  signal?.throwIfAborted();
   const pending = accountIdentities.get(key);
   if (pending) return pending;
   const open = new Promise<DeviceIdentity>((resolve, reject) => {
     const request = indexedDB.open('codex-anywhere-account-keys', 1);
+    const cancel = () => {
+      accountIdentities.delete(key);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', cancel, {once:true});
     request.onupgradeneeded = () => request.result.createObjectStore('identity');
-    request.onerror = () => reject(request.error);
+    request.onerror = () => {
+      signal?.removeEventListener('abort', cancel);
+      reject(request.error);
+    };
     request.onsuccess = () => {
       const db = request.result;
+      if (signal?.aborted) { db.close(); return; }
       const transaction = db.transaction('identity', 'readwrite');
       const bucket = transaction.objectStore('identity');
       const read = bucket.get(key);
@@ -49,11 +59,14 @@ export function prepareAccountIdentity(key: string, migrateLegacy: boolean): Pro
         identity = validStoredIdentity(legacy) ? legacy : createDeviceIdentity();
         bucket.put(identity, key);
       };
-      transaction.oncomplete = () => { db.close(); resolve(identity); };
-      transaction.onabort = () => { db.close(); reject(transaction.error); };
+      transaction.oncomplete = () => { signal?.removeEventListener('abort', cancel); db.close(); resolve(identity); };
+      transaction.onabort = () => { signal?.removeEventListener('abort', cancel); db.close(); reject(transaction.error); };
     };
   });
-  const identity = open.catch(error => { accountIdentities.delete(key); throw error; });
+  const identity = open.catch(error => {
+    if (accountIdentities.get(key) === identity) accountIdentities.delete(key);
+    throw error;
+  });
   accountIdentities.set(key, identity);
   return identity;
 }

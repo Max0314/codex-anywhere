@@ -139,7 +139,8 @@ export class BrowserSecureChannel {
               else warmWhenIdle();
             }, 900);
           } else if (frame.direct !== false) this.meter.pathEvent('unsupported');
-          if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct,trickle:1})) {this.fail();return true;}
+          link.receiveHistory = !!link.direct;
+          if(!this.sendFrame({type:'bulk.hello',direct:!!link.direct,trickle:1,...(link.direct && {history:1})})) {this.fail();return true;}
         }
         this.meter.ready();
         this.onReady();

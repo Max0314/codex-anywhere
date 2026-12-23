@@ -1,11 +1,143 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ConnectionProbe } from '../web/src/connection-probe.js';
-import { cachePreview } from '../web/src/timeline-images.js';
-import { HistoryReads, loadHistoryPage } from '../web/src/history-page-loader.js';
+import { AccessCheck } from '../web/src/access-check.js';
+import { prepareAccountIdentity } from '../web/src/device-identity.js';
+import { ConnectionProbe, computerState, watchBrowserLogin } from '../web/src/connection-probe.js';
+import { cachePreview, timelineImageQueue } from '../web/src/timeline-images.js';
+import { HistoryReads, loadHistoryPage, loadOlderHistory } from '../web/src/history-page-loader.js';
 import { historyFingerprint, mergeHistorySnapshot, type TimelineItem } from '../web/src/history-utils.js';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
 import type { HistoryPage } from '../web/src/app-types.js';
+
+test('foreground verification supersedes a poll and coalesces later wakes and polls', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const checks = new AccessCheck();
+  const fail = () => assert.fail('unexpected expiration');
+  const poll = checks.begin(false, false, fail)!;
+  const restore = checks.begin(true, false, fail)!;
+  assert.ok(poll.signal.aborted);
+  poll.finish();
+  for (const wake of [false, true, false, true, false]) assert.equal(checks.begin(wake, false, fail), undefined);
+  assert.equal(restore.signal.aborted, false);
+  restore.finish();
+  t.mock.timers.tick(12000);
+  assert.ok(checks.begin(false, false, fail));
+  checks.cancel();
+});
+
+test('a suspended identity database can be retried without caching the abandoned open', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const opens: Partial<IDBOpenDBRequest>[] = [];
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+    const request = {};
+    opens.push(request);
+    return request;
+  }}});
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis,'indexedDB',saved);
+    else Reflect.deleteProperty(globalThis,'indexedDB');
+  });
+  const controller = new AbortController();
+  const slow = prepareAccountIdentity('phone',false,controller.signal);
+  controller.abort();
+  const fresh = prepareAccountIdentity('phone',false);
+  await assert.rejects(slow,/abort/i);
+  assert.equal(opens.length,2);
+  assert.equal(prepareAccountIdentity('phone',false),fresh);
+  let closed = false;
+  Object.assign(opens[0],{result:{close:()=>{closed=true;}}});
+  (opens[0] as IDBOpenDBRequest).onsuccess!(new Event('success'));
+  assert.ok(closed);
+  Object.assign(opens[1],{error:Error('unavailable')});
+  (opens[1] as IDBOpenDBRequest).onerror!(new Event('error'));
+  await assert.rejects(fresh,/unavailable/);
+});
+
+test('identity changes invalidate stale responses without extending the restore deadline', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const checks = new AccessCheck();
+  let expired = 0;
+  const begin = () => checks.begin(true, true, () => expired++)!;
+  const first = begin();
+  t.mock.timers.tick(8000);
+  const second = begin();
+  assert.equal(first.signal.aborted, true);
+  first.finish();
+  t.mock.timers.tick(1000);
+  assert.equal(second.signal.aborted, true);
+  assert.equal(expired, 1);
+  const retry = begin();
+  second.finish();
+  checks.cancel();
+  assert.ok(retry.signal.aborted);
+  t.mock.timers.tick(10000);
+  assert.equal(expired, 1);
+});
+
+test('only a stalled current login reconnects and unknown presence is distinct from offline', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const retries: string[] = [];
+  watchBrowserLogin(() => false, () => retries.push('old'));
+  watchBrowserLogin(() => true, () => retries.push('complete'))();
+  watchBrowserLogin(() => true, () => retries.push('pending'));
+  t.mock.timers.tick(12000);
+  assert.deepEqual(retries,['pending']);
+  assert.equal(computerState(false,false,false), '确认中');
+  assert.equal(computerState(true,false,false), '离线');
+  assert.equal(computerState(true,true,false), '连接中');
+  assert.equal(computerState(true,true,true), '在线');
+});
+
+test('older reads skip overlapping live items, retain answers and stop at the first new page', async () => {
+  const page = (id: string, nextCursor: string | null): HistoryPage => ({
+    threadId: 'one', nextCursor, skippedQuestionIds: ['skip-' + nextCursor],
+    turns: [{id, status:'completed', items:[{id, type:'agentMessage', text:id}]}],
+  });
+  const calls: string[] = [];
+  const request = (async (_action, p) => {
+    calls.push(String(p.cursor));
+    const i = Number(p.cursor);
+    return page(i < 4 ? 'known' : 'older', String(i+1));
+  }) as BridgeRequest;
+  const current = (await loadHistoryPage(request,'one','0',6)).items;
+  const result = await loadOlderHistory(request,'one','1',6,current,new AbortController().signal);
+  assert.deepEqual(calls,['0','1','2','3','4']);
+  assert.equal(result.items[0].text,'older');
+  assert.deepEqual(result.page.skippedQuestionIds,['skip-5','skip-4','skip-3','skip-2']);
+});
+
+test('older pagination is bounded, rejects cycles and honours cancellation', async () => {
+  const controller = new AbortController();
+  let reads = 0;
+  const request = (async () => ({threadId:'one', turns:[], nextCursor:String(++reads)})) as BridgeRequest;
+  const load = () => loadOlderHistory(request,'one','0',6,[],controller.signal);
+  assert.equal((await load()).page.nextCursor,'8');
+  reads = -1;
+  await assert.rejects(load(), /cursor_stalled/);
+  controller.abort();
+  await assert.rejects(load(), /abort/i);
+  assert.equal(reads,0);
+});
+
+test('a stalled image leaves slots for newly visible rows, retrying only timeouts once', async () => {
+  const calls:string[] = [];
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => {finish = resolve;});
+  const request = (async (_action, p, options) => {
+    calls.push(p.path + '/' + options?.timeoutMs);
+    if (p.path === 'slow') await wait;
+    if (p.path === 'timeout') throw Error('request_timeout');
+    if (p.path === 'missing') throw Error('file_missing');
+    return {mimeType:'image/png', data:'aA=='};
+  }) as BridgeRequest;
+  const enqueue = timelineImageQueue(request, new AbortController().signal, () => {});
+  const images = (...paths:string[]) => paths.map(path => ({path,name:path}));
+  const first = enqueue(images('slow'));
+  await enqueue(images('slow','timeout','missing','new'));
+  assert.deepEqual(calls,['slow/10000','timeout/10000','missing/10000','new/10000','timeout/20000']);
+  finish();
+  await first;
+});
 
 test('wake joins the heartbeat, refreshes only on receipt and coalesces rapid switches', () => {
   const probe = new ConnectionProbe();

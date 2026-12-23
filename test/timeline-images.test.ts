@@ -35,18 +35,18 @@ test('image hook retries failures on reconnect/wake while retaining successful i
     assert.ok(result!.attachmentUrls['/ok.png']);
     assert.equal(result!.attachmentUrls['/failed.png'], '');
     await render('one', true, 1);
-    assert.equal(calls.length, 2, 'ordinary rerenders must not start retry loops');
+    assert.equal(calls.length, 3, 'one timeout retry, no rerender loop');
     await render('one', false, 1);
     fail = false;
     await render('one', true, 2);
-    assert.deepEqual(calls, ['/ok.png', '/failed.png', '/failed.png']);
+    assert.deepEqual(calls, ['/ok.png', '/failed.png', '/failed.png', '/failed.png']);
     assert.ok(result!.attachmentUrls['/failed.png']);
     await act(async () => document.dispatchEvent(new window.Event('visibilitychange')));
-    assert.equal(calls.length, 3, 'wake retains successful image bytes');
+    assert.equal(calls.length, 4, 'wake retains successful image bytes');
     await render('two', false, 2);
     assert.deepEqual(result!.attachmentUrls, {}, 'another session cannot display the first session cache');
     await render('two', true, 2);
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 6);
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of saved) {

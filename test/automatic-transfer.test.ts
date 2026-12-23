@@ -11,6 +11,40 @@ import { UPLOAD_CHUNK_BYTES } from '../src/shared/file-upload.js';
 
 const data = randomBytes(384 * 1024).toString('base64');
 type Frame = Record<string, any>;
+test('history stays on the original channel when cold, otherwise delivers encrypted JSON once across a path loss', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const delivered: Frame[] = [], packets: Uint8Array[] = [], controls: Frame[] = [];
+  const fail = () => assert.fail('unexpected failure');
+  const receiver = new BulkLink(() => true, fail, f => delivered.push(f), fail);
+  const sender = new BulkLink(f => { controls.push(f); return true; },
+    p => { receiver.receive(p); return true; }, fail, fail);
+  const page = { turns: [{text: '跨网恢复'.repeat(1800)}], nextCursor: 'opaque' };
+  const response = { type:'response', requestId:'one', ok:true, data:page };
+  assert.equal(sender.sendHistory(response), false);
+  sender.direct = {ready:()=>true, warm:fail, signal:fail, slow:fail, close(){},send(p){packets.push(p);return true;}};
+  assert.equal(sender.sendHistory({...response,data:{turns:[]}}),false);
+  assert.equal(sender.sendHistory(response),true);
+  assert.equal(Buffer.from(packets[0]).includes('跨网恢复'),false);
+  assert.equal(controls[0].frame.data,null);
+  assert.throws(() => receiver.accept(controls[0]), /bulk_control/);
+  receiver.receiveHistory = true;
+  receiver.receive(packets[0],true);
+  assert.equal(delivered.length,0);
+  receiver.accept(controls[0]);
+  sender.accept({type:'bulk.ack',id:controls[0].meta.id});
+  assert.deepEqual(delivered,[response]);
+  const second = {...response,requestId:'two'};
+  sender.sendHistory(second);
+  receiver.accept(controls[1]);
+  sender.directLost();
+  receiver.receive(packets[1],true);
+  t.mock.timers.tick(7000);
+  assert.equal(sender.counts.fallback,1);
+  assert.deepEqual(delivered,[response,second]);
+  receiver.close();
+  sender.close();
+});
+
 test('encrypted binary path works over old relay negotiation or new relay without an RTC peer', async () => {
   for (const legacy of [false, true]) {
     const a: Frame[] = [],
