@@ -100,7 +100,7 @@ export class OwnerAccess {
   }
   private downloadGrants = new Map<
     string,
-    { sub: string; keyId: string; revision: number; path: string; expires: number }
+    { sub: string; keyId: string; revision: number; path: string; expires: number; rate?: number }
   >();
   onRevoke: (role: string, id: string, sub: string) => void = () => {};
   constructor(private registry: DeviceRegistry) {
@@ -468,6 +468,7 @@ export class OwnerAccess {
       keyId: lease.device.id,
       revision: lease.revision,
       path: release.path,
+      rate: target ? undefined : this.rollout.scheduledRate(lease.device, release.bytes),
       expires: Date.now() + 120000,
     });
     return { release, token };
@@ -865,6 +866,7 @@ export class OwnerAccess {
         if (this.rollout.paused && (path===release?.path || path===offered?.path)) fail(409,"release_paused");
         if (path !== release?.path && path!==offered?.path && !availableReleases(directory,session.sub,grant?.keyId).some(row=>row.path===path)) fail(404, "release_missing");
         response.writeHead(200, {
+          ...(grant?.rate && { "X-Accel-Limit-Rate": String(grant.rate) }),
           "X-Accel-Redirect":
             "/_connector_files/" + path.slice("/downloads/".length),
           "content-type": "application/octet-stream",

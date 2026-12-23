@@ -62,6 +62,8 @@ Windows Connector .27 accepts an optional tab slot for media and file downloads.
 
 ## Windows Connector updates
 
+On Fribench, the Bridge sets `X-Accel-Limit-Rate` only for Windows installer grants issued during scheduled automatic updates. The rate starts at 576 KiB/s and scales for larger installers to target at most 80 seconds of paced transfer within the Connector's 120-second timeout. Browser downloads and user file transfers keep their original behavior.
+
 Stable publication, reconnects, resume and administrator refreshes share a queue for automatic updates. The Bridge advances on its existing registry tick after staging. After a minute one additional automatic download may overlap a slow one. Stale slots expire if a report is lost. Manual actions, minimum-version enforcement and pause commands take priority. Installation still waits for local idle time.
 
 Starting with Windows 0.5.0-fribench.25 the browser can advertise optional history support inside the encrypted bulk handshake. The Connector can use an existing direct path for larger successful session list and history responses. Requests and descriptors remain on the authenticated control channel. A lost acknowledgement triggers relay delivery of the same encrypted body. Earlier peers use the original response format. The browser bounds foreground sign-in verification to nine seconds and keeps the selected computer while rechecking its availability.

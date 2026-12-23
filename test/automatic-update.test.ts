@@ -171,6 +171,9 @@ test('stable pushes, reconnects and refreshes share pacing, manual actions and p
   for (const pc of devices) rollout.receive(pc, report, true);
   sent.length = 0;
   publish(2);
+  assert.equal(rollout.scheduledRate(devices[0], 30_890_646), 576 * 1024);
+  assert.equal(rollout.scheduledRate(devices[0], 100 * 1024 * 1024), 100 * 1024 * 1024 / 80);
+  assert.equal(rollout.scheduledRate(devices[1], 30_890_646), undefined);
   rollout.receive(devices[0], {...report,phase:'downloading'}, false);
   t.mock.timers.tick(5000);
   rollout.flush();
@@ -179,6 +182,7 @@ test('stable pushes, reconnects and refreshes share pacing, manual actions and p
   rollout.flush();
   assert.deepEqual(sent, ['a/refresh','b/refresh']);
   await rollout.action('member', {action:'install',id:'c'});
+  assert.equal(rollout.scheduledRate(devices[2], 30_890_646), undefined);
   rollout.receive(devices[3],report,true);
   assert.deepEqual(sent, ['a/refresh','b/refresh','c/install']);
   t.mock.timers.tick(60_000);

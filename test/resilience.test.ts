@@ -15,6 +15,30 @@ import { runResumableDownloadRequest } from '../web/src/download-resume';
 import { loadHistoryPage, loadOlderHistory } from '../web/src/history-page-loader';
 import type { BridgeRequest } from '../web/src/bridge-request-manager';
 
+test('only the scheduled installer response receives pacing, never the browser download', async () => {
+  const device = { id: 'fixture', role: 'connector', sub: 'test', revoked: false, revision: 1, securityVersion: 1 };
+  const release = { path: '/downloads/test/fixture.exe', bytes: 30_890_646 };
+  const owner = Object.assign(Object.create(OwnerAccess.prototype), {
+    origin: 'https://example.org', admits: () => true, state: { devices: [device], sessions: {} },
+    downloadGrants: new Map(), guard: async () => ({ sub: device.sub }),
+    internal: async () => ({ active: true, security_version: 1 }),
+    rollout: { stable: () => release, offer: () => release, policy: () => ({}), scheduledRate: () => 589824 },
+  });
+  const { token } = owner.releaseGrant({ device, revision: 1, expires: Date.now() + 30000 });
+  for (const background of [true, false]) {
+    const headers = background ? { authorization: 'Bearer ' + token } : {};
+    let response: Record<string, string> = {};
+    let status = 0;
+    await owner.handle({ method: 'GET', url: release.path, headers }, {
+      setHeader() {}, end() {},
+      writeHead(code: number, fields: Record<string, string>) { status = code; response = fields; },
+    });
+    assert.equal(status, 200);
+    assert.equal(response['X-Accel-Redirect'], '/_connector_files/test/fixture.exe');
+    assert.equal(response['X-Accel-Limit-Rate'], background ? '589824' : undefined);
+  }
+});
+
 test('renewal crossing expiry reconnects, but a real concurrent revocation wins', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   for (const revoked of [false, true]) {

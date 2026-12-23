@@ -85,6 +85,15 @@ export class WindowsRollout {
   get paused() {
     return this.state.paused;
   }
+  // Only a grant issued during a scheduled automatic update is paced.
+  // Leave headroom on the shared uplink, and allow 40s of margin within
+  // the existing 120s client timeout if a later installer grows.
+  scheduledRate(device: AccountDevice, bytes: number) {
+    const id = key(device);
+    const slot = this.downloading.get(id);
+    if (!slot || slot.expires <= Date.now() || this.state.devices[id]?.mode !== 'auto') return;
+    return Math.max(576 * 1024, Math.ceil(bytes / 80));
+  }
   notice(sub: string) {
     if (this.state.paused) return;
     let result: string | undefined;
