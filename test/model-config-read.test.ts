@@ -168,12 +168,18 @@ test('message model picker saves discrete choices immediately, exposes follow-co
     const slider = document.querySelector<HTMLInputElement>('input[type=range]')!;
     assert.equal(slider.getAttribute('max'), '5');
     assert.equal(slider.value, '3');
+    assert.match(slider.getAttribute('aria-valuetext') ?? '', /^(极高|X-high)$/);
+    assert.equal(document.querySelector('input[type=checkbox]'), null);
     await click('.model-infinity');
     assert.equal(choice,'persistent');
     assert.match(document.querySelector('.model-config-hint')!.textContent!, /下一条消息|next message/);
     await click('.model-infinity');
     assert.equal(choice,'xhigh');
+    const speedButton = document.querySelector('.model-fast-button')!;
+    assert.equal(speedButton.getAttribute('aria-pressed'), 'false');
+    assert.equal(speedButton.getAttribute('aria-expanded'), 'false');
     await click('.model-fast-button');
+    assert.equal(speedButton.getAttribute('aria-expanded'), 'true');
     assert.equal(document.querySelectorAll('.mode-buttons button').length, 2);
     await click('.mode-buttons button:last-child');
     assert.equal(speed,'fast');

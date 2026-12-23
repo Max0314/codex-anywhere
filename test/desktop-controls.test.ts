@@ -343,7 +343,11 @@ test('approval acknowledgement alone does not claim a still-pending request was 
   const { pipe, controls } = fixture(t); pipe.noEffect = true;
   pipe.state.requests = [{ id: 1, method: 'item/fileChange/requestApproval', params: {} }];
   const id = (await controls.read('fixture')).approvals[0].approvalId;
-  await assert.rejects(controls.respond('fixture', id, true), /desktop_approval_unconfirmed/);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const unconfirmed = assert.rejects(controls.respond('fixture', id, true), /desktop_approval_unconfirmed/);
+  await new Promise<void>(resolve => setImmediate(resolve)); // Let the acknowledgement reach the state subscription.
+  t.mock.timers.tick(2500);
+  await unconfirmed;
   assert.equal(pipe.writes.length, 1);
 });
 test('state patches are immutable and reject prototype writes and broken paths', () => {

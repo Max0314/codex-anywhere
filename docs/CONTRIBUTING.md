@@ -77,6 +77,8 @@ generated markup, and preserve a safe plain-text fallback.
 
 ## Checks by affected area
 
+Prefer checks of user actions and observable results. Cases that vary only by input can share a test if failures identify the input. Advance a mock clock for timeout logic and wait for a ready connection in real reconnect tests. Preserve regression coverage for supported older clients, authorization boundaries and previous incidents.
+
 - For history, cover summary RPCs, complete and truncated rows, generated-image references, pagination deduplication and cache invalidation without transferring Base64 tool payloads.
 - For [browser extension](browser-agent.md) changes run `npm run test:extension`. Cover cancellation, document replacement and concurrent session isolation. Model-supplied task IDs or a tab ID alone cannot authorize access. Require end-to-end verification of trusted task binding and encrypted endpoint pairing before enabling remote access.
 - Use the capability-gated interaction rules in `styles/_interaction.scss`. Preserve keyboard focus and selection. Ignore touch and drag for menu hover. Exercise long titles, filenames, progress and three-line activity status for layout changes. Cover long lines, highlighting fallback, Download/Close and binary or unsupported files for previews. Reserve `npm run docs:hero` for updating the [pairing guide](pairing.md) illustration.

@@ -110,8 +110,12 @@ test('missing or incompatible logs degrade without creating files; scans and cac
   log(filePath, 'task', 'turn', Date.now() - 500);
   const db = new DatabaseSync(filePath);
   const insert = db.prepare('INSERT INTO logs(thread_id,ts,ts_nanos,target,feedback_log_body) VALUES(?,?,?,?,?)');
-  for (let i = 0; i < 256; i++) insert.run('task', Math.floor(Date.now() / 1000), 999_999_999, 'unrelated', 'private output');
-  db.close();
+  db.exec('BEGIN');
+  try {
+    const timestamp = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < 256; i++) insert.run('task', timestamp, 999_999_999, 'unrelated', 'private output');
+    db.exec('COMMIT');
+  } finally { db.close(); }
   assert.equal(await new CompactionProgressReader(filePath).read(request), null, 'does not scan past the 256-record window');
   const reader = new CompactionProgressReader(filePath);
   for (let i = 0; i < 30; i++) await reader.read({ ...request, threadId: `task-${i}` });

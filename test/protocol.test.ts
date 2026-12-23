@@ -6,7 +6,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { parseHTML } from 'linkedom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createConnectorAuthProof } from '../src/shared/auth.js';
 import {
@@ -141,7 +143,7 @@ test('presence indicator renders context usage as a compact outer ring', () => {
   assert.match(markup, /r="12.5"/);
   assert.match(markup, /transform="rotate\(-90 15 15\)"/);
   assert.match(markup, /stroke-dasharray="82 18"/);
-  assert.match(markup, /--context-ring-color:#e39661/);
+  assert.ok(markup.includes(`--context-ring-color:${contextRingTone(82).color}`));
   assert.match(markup, /data-context-percent="82"/);
   assert.match(markup, /上下文 82%/);
   assert.match(markup, /presence-context-popover/);
@@ -162,12 +164,13 @@ test('presence indicator blends context colors continuously and tolerates missin
     contextUsage: null,
   }));
 
-  assert.deepEqual(contextRingTone(65), { color: '#63a0ff', glow: 'rgba(99, 160, 255, .42)' });
-  assert.equal(contextRingTone(79).color, '#d8a069');
-  assert.equal(contextRingTone(80).color, '#e0a05e');
-  assert.equal(contextRingTone(81).color, '#e19b60');
-  assert.deepEqual(contextRingTone(100), { color: '#ef6672', glow: 'rgba(239, 102, 114, .42)' });
-  assert.match(critical, /--context-ring-color:#ef6672/);
+  const normal = contextRingTone(65), criticalTone = contextRingTone(92);
+  assert.deepEqual(contextRingTone(0), normal);
+  assert.deepEqual(contextRingTone(100), criticalTone);
+  assert.notEqual(normal.glow, criticalTone.glow);
+  const transition = [65, 79, 80, 81, 92].map(percent => contextRingTone(percent).color);
+  assert.equal(new Set(transition).size, transition.length, 'usage changes shade across the warning threshold');
+  assert.ok(critical.includes(`--context-ring-color:${criticalTone.color}`));
   assert.match(critical, /stroke-dasharray="95 5"/);
   assert.doesNotMatch(unavailable, /presence-context-value/);
   assert.doesNotMatch(unavailable, /data-context-percent/);
@@ -645,45 +648,59 @@ test('top-scroll pagination waits for browsing away from the latest edge without
   assert.doesNotMatch(appSource, /currentScrollTop < previousScrollTop/);
 });
 
-test('older history shows a spinner and explicit state while a page is loading', async () => {
-  const timelineSource = await readFile(resolve('web/src/conversation-timeline.tsx'), 'utf8');
-  assert.match(timelineSource, /aria-busy=\{historyLoading\}/);
-  assert.match(timelineSource, /className="load-older-spinner"/);
-  assert.match(timelineSource, /正在加载更早记录…/);
-  assert.match(timelineSource, /加载失败，点击重试/);
-  assert.match(timelineSource, /new IntersectionObserver/);
-  assert.match(timelineSource, /!olderHistoryAutoLoadEnabled/);
-});
-
-test('empty intermediate history pages keep a visible pagination control', () => {
-  const markup = renderToStaticMarkup(createElement(ConversationTimeline, {
-    messageListRef: { current: null },
-    messageContentRef: { current: null },
-    threadId: 'large-thread',
-    creatingNewSession: false,
-    initialHistoryLoaded: true,
-    nextCursor: 'rollout:v1:1048576',
-    historyLoading: false,
-    olderHistoryError: false,
-    olderHistoryAutoLoadEnabled: false,
-    timeline: [],
-    knownAttachments: {},
-    attachmentUrls: {},
-    executionActive: true,
-    progressAnimationReady: false,
-    liveProgressItemId: null,
-    onScroll: () => undefined,
-    onLoadOlder: () => undefined,
-    onDownloadFile: () => undefined,
-    onReadTextFile: async () => ({
-      name: '', size: 0, content: '', kind: 'text', language: 'plaintext',
-    }),
-    onReadVisualization: async () => '',
-  }));
-
-  assert.doesNotMatch(markup, /class="history-skeleton"|正在加载最近记录/);
-  assert.match(markup, /class="empty-conversation"/);
-  assert.match(markup, /class="load-older"/);
+test('older history offers one automatic request, a busy state and a manual retry on empty pages', async t => {
+  const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
+  let intersect: (() => void) | undefined;
+  class Observer {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { intersect = () => this.callback([{ isIntersecting: true }]); }
+    disconnect() { intersect = undefined; }
+  }
+  for (const [key, value] of Object.entries({ window, document, IntersectionObserver: Observer, IS_REACT_ACT_ENVIRONMENT: true })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const root = createRoot(document.getElementById('root')!);
+  const messageListRef = { current: null };
+  let requests = 0;
+  const render = (auto: boolean, loading = false, failed = false) => act(async () => {
+    root.render(createElement(ConversationTimeline, {
+      messageListRef, messageContentRef: { current: null }, environmentId: 'pc', threadId: 'large-thread',
+      creatingNewSession: false, initialHistoryLoaded: true, nextCursor: 'rollout:v1:1048576',
+      historyLoading: loading, olderHistoryError: failed, olderHistoryAutoLoadEnabled: auto,
+      timeline: [], knownAttachments: {}, attachmentUrls: {}, executionActive: true,
+      progressAnimationReady: false, liveProgressItemId: null, onScroll() {}, onLoadOlder() { requests++; },
+      onDownloadFile() {}, onReadTextFile: async () => assert.fail(), onReadTurnDiff: async () => assert.fail(),
+      onReadVisualization: async () => '', onReadPreviewImage: async () => '',
+    }));
+  });
+  const button = () => document.querySelector<HTMLButtonElement>('button.load-older')!;
+  try {
+    await render(false);
+    assert.ok(document.querySelector('.empty-conversation'));
+    assert.equal(document.querySelector('.history-skeleton'), null);
+    assert.ok(button());
+    assert.equal(intersect, undefined);
+    Object.defineProperties(messageListRef.current!, { clientHeight: { value: 400 }, scrollHeight: { value: 800 }, scrollTop: { value: 0 } });
+    await render(true);
+    intersect!();
+    intersect!();
+    assert.equal(requests, 1);
+    await render(true, true);
+    assert.equal(intersect, undefined);
+    assert.equal(button().getAttribute('aria-busy'), 'true');
+    assert.ok(button().disabled && button().querySelector('.load-older-spinner'));
+    await render(true, false, true);
+    assert.equal(intersect, undefined);
+    assert.match(button().textContent!, /重试|retry/i);
+    assert.equal(button().disabled, false);
+    await act(async () => button().click());
+    assert.equal(requests, 2);
+  } finally { await act(async () => root.unmount()); }
 });
 
 test('initial bootstrap waits for both sessions and the restored conversation', () => {
@@ -1082,39 +1099,23 @@ test('assistant Markdown images become safe local preview references', () => {
   assert.equal(svgOnly[0].attachment, undefined);
 });
 
-test('visualize HTML markers become isolated artifact references', () => {
-  const items = historyItems([{
-    id: 'turn-visualization',
-    items: [{
-      type: 'assistant',
-      text: '这里是交互稿。\n\nvisualize {"path":"C:/Users/example/.codex/visualizations/thread/concept.html"}\n\n请查看设计。',
-    }],
-  }]);
-
-  assert.equal(items[0].text, '这里是交互稿。\n\n请查看设计。');
-  assert.deepEqual(items[0].visualization, {
-    path: 'C:\\Users\\example\\.codex\\visualizations\\thread\\concept.html',
-    name: 'concept.html',
-    source: 'visualize',
-  });
-});
-
-test('historical Codex visualization markers become isolated artifact references', () => {
-  const items = historyItems([{
-    id: 'turn-historical-visualization',
-    items: [{
-      type: 'AgentMessage',
-      phase: 'final_answer',
-      text: '这里是交互稿。\n\n\uE200visualize\uE202{"path":"C:/Users/example/.codex/visualizations/thread/concept.html"}\uE201\n\n请查看设计。',
-    }],
-  }]);
-  assert.equal(items.length, 1);
-  assert.equal(items[0].text, '这里是交互稿。\n\n请查看设计。');
-  assert.deepEqual(items[0].visualization, {
-    path: 'C:\\Users\\example\\.codex\\visualizations\\thread\\concept.html',
-    name: 'concept.html',
-    source: 'visualize',
-  });
+test('current and historical visualization markers become isolated artifact references', () => {
+  const payload = '{"path":"C:/Users/example/.codex/visualizations/thread/concept.html"}';
+  for (const [type, marker] of [
+    ['assistant', 'visualize ' + payload],
+    ['AgentMessage', '\uE200visualize\uE202' + payload + '\uE201'],
+  ]) {
+    const items = historyItems([{
+      id: 'turn-visualization',
+      items: [{ type, ...(type === 'AgentMessage' && { phase: 'final_answer' }), text: '这里是交互稿。\n\n' + marker + '\n\n请查看设计。' }],
+    }]);
+    assert.equal(items.length, 1, type);
+    assert.equal(items[0].text, '这里是交互稿。\n\n请查看设计。', type);
+    assert.deepEqual(items[0].visualization, {
+      path: 'C:\\Users\\example\\.codex\\visualizations\\thread\\concept.html',
+      name: 'concept.html', source: 'visualize',
+    }, type);
+  }
 });
 
 test('history merge replaces an optimistic image message without duplicating it', () => {
@@ -1515,46 +1516,6 @@ test('message metadata reserves stable space before completion time arrives', ()
   assert.match(markup, /class="message-copy idle"/);
 });
 
-test('message metadata stays in a fixed sibling row outside the bubble', async () => {
-  const stylesSource = (await readFile(resolve('web/src/styles.scss'), 'utf8')).replace(/var\(--c-[a-f0-9]+,\s*(#[a-f0-9]+)\)/g, '$1');
-  const responsiveSource = await readFile(resolve('web/src/styles/_responsive.scss'), 'utf8');
-  assert.match(stylesSource, /\.message-block\s*\{[\s\S]*?width:\s*min\(96%, 920px\);[\s\S]*?display:\s*flex;/);
-  assert.doesNotMatch(stylesSource, /\.message-block\s*\{[^}]*width:\s*fit-content;/);
-  assert.match(stylesSource, /\.message-meta\s*\{[\s\S]*?height:\s*18px;[\s\S]*?flex:\s*0 0 18px;/);
-  assert.doesNotMatch(stylesSource, /\.message-meta\s*\{[^}]*position:\s*absolute;/);
-  assert.match(stylesSource, /&\.user::before,\s*&\.assistant::before/);
-  assert.match(stylesSource, /&\.user\s*\{[\s\S]*?border-radius:\s*18px 18px 5px 18px;/);
-  assert.match(stylesSource, /&\.assistant\s*\{[\s\S]*?border-radius:\s*18px 18px 18px 5px;/);
-  assert.match(stylesSource, /--bubble-tail-color:\s*#2b55a3;[\s\S]*?var\(--bubble-tail-color\) 82%/);
-  assert.match(stylesSource, /--bubble-tail-color:\s*#131925;[\s\S]*?color:\s*#c8d1df;[\s\S]*?background:\s*var\(--bubble-tail-color\);/);
-  assert.doesNotMatch(stylesSource, /&\.assistant\s*\{[^}]*border:\s*1px/);
-  assert.match(stylesSource, /&\.user::before,\s*&\.assistant::before\s*\{[\s\S]*?background:\s*var\(--bubble-tail-color\);/);
-  assert.match(stylesSource, /\.message-list-content\s*>\s*:last-child\s*\{\s*margin-bottom:\s*0;/);
-  assert.match(responsiveSource, /\.message-list\s*\{\s*padding:\s*18px 12px 4px;/);
-  assert.match(responsiveSource, /\.message-block\s*\{\s*width:\s*96%;\s*max-width:\s*96%;\s*\}/);
-});
-
-test('mobile controls suppress transient tap rectangles without hiding keyboard focus', async () => {
-  const stylesSource = (await readFile(resolve('web/src/styles.scss'), 'utf8')).replace(/var\(--c-[a-f0-9]+,\s*(#[a-f0-9]+)\)/g, '$1');
-  const interactionSource = await readFile(resolve('web/src/styles/_interaction.scss'), 'utf8');
-  assert.match(stylesSource, /@use '\.\/styles\/interaction';/);
-  assert.match(interactionSource, /:root\s*\{\s*-webkit-tap-highlight-color:\s*transparent;/);
-  assert.match(interactionSource, /:where\(button, a\[href\], summary,[\s\S]*?touch-action:\s*manipulation;/);
-  assert.match(interactionSource, /&:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*\}/);
-  assert.match(stylesSource, /\.icon-button\s*\{[\s\S]*?&:focus-visible\s*\{\s*outline:\s*2px solid #6798ff;/);
-  assert.match(stylesSource, /\.environment-picker-select\.custom-select\.open \.custom-select-trigger svg\s*\{\s*stroke:\s*#77869d;/);
-});
-
-test('file-change action suppresses touch flash while retaining keyboard focus', async () => {
-  const stylesSource = (await readFile(resolve('web/src/styles.scss'), 'utf8')).replace(/var\(--c-[a-f0-9]+,\s*(#[a-f0-9]+)\)/g, '$1');
-  assert.match(
-    stylesSource,
-    /\.message-change-summary\s*\{[\s\S]*?&\.interactive\s*\{[^}]*background:\s*transparent;/,
-  );
-  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{[^}]*background:\s*transparent;/);
-  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{\s*outline:\s*2px solid #6798ff;/);
-});
-
 test('message presentation equality skips unchanged polling snapshots', () => {
   const first = {
     id: 'reply', kind: 'assistant' as const, text: 'done', completedAt: 123,
@@ -1594,10 +1555,6 @@ test('Mermaid code blocks use an on-demand diagram renderer and keep ordinary co
   assert.match(rendererSource, /import\('mermaid'\)/);
   assert.match(rendererSource, /securityLevel:\s*'strict'/);
   assert.match(rendererSource, /suppressErrorRendering:\s*true/);
-  assert.match(rendererSource, /theme:\s*'base'/);
-  assert.match(rendererSource, /primaryColor:\s*'#1d3f66'/);
-  assert.match(rendererSource, /clusterBkg:\s*'#14243a'/);
-  assert.match(rendererSource, /lineColor:\s*'#a9c3e3'/);
   assert.match(rendererSource, /purifier\.sanitize/);
   assert.match(rendererSource, /HTML_INTEGRATION_POINTS:\s*\{ foreignobject: true \}/);
   assert.match(rendererSource, /applyMermaidPresentationFallback\(sanitizedSvg\)/);
@@ -2811,19 +2768,6 @@ test('Desktop-owned sessions remember an explicit model choice without taking th
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-});
-
-test('model configuration uses a discrete reasoning slider and a compact speed button', async () => {
-  const source = await readFile(resolve('web/src/model-config-control.tsx'), 'utf8');
-  assert.match(source, /className="model-reasoning-slider"/);
-  assert.match(source, /type="range"/);
-  assert.match(source, /aria-valuetext=\{reasoningEffortLabel\(draft\.reasoningEffort\)\}/);
-  assert.match(source, /className=\{`model-fast-button\$\{draft\.fastMode \? ' active' : ''\}`\}/);
-  assert.match(source, /aria-pressed=\{draft\.fastMode\}/);
-  assert.match(source, /<CustomSelect/);
-  assert.match(source, /reasoningSliderValue\(nextModel, draft\.reasoningEffort\)/);
-  assert.doesNotMatch(source, /model-config-model-fixed/);
-  assert.doesNotMatch(source, /type="checkbox"/);
 });
 
 test('headless session rename uses the native app-server name method', async () => {

@@ -413,7 +413,7 @@ test('static compression negotiates encodings without changing asset bytes or HT
   t.after(async () => { await server.close(); await rm(directory, { recursive: true, force: true }); });
   const origin = `http://127.0.0.1:${address.port}`;
   for (const encoding of ['identity', 'gzip', 'br']) {
-    const response = await fetch(`${origin}/app.js`, { headers: { 'accept-encoding': encoding } });
+    const response = await fetch(`${origin}/app.js`, { headers: { connection: 'close', 'accept-encoding': encoding } });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-encoding'), encoding === 'identity' ? null : encoding);
     assert.match(response.headers.get('content-type') || '', /javascript/);
@@ -422,7 +422,7 @@ test('static compression negotiates encodings without changing asset bytes or HT
     assert.equal(await response.text(), source);
     if (encoding !== 'identity') assert.ok(Number(response.headers.get('content-length')) < Buffer.byteLength(source));
   }
-  const page = await fetch(`${origin}/sessions/example`, { headers: { 'accept-encoding': 'br, gzip' } });
+  const page = await fetch(`${origin}/sessions/example`, { headers: { connection: 'close', 'accept-encoding': 'br, gzip' } });
   assert.equal(page.headers.get('cache-control'), 'no-store');
   assert.equal(await page.text(), '<main>hello</main>');
 });

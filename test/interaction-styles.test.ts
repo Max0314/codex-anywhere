@@ -20,16 +20,24 @@ test('every control inherits transparent tap feedback with keyboard focus preser
 test('all hover decoration is limited to devices with a fine hover pointer', () => {
   const guardedHover = /@media \(hover: hover\) and \(pointer: fine\) \{[\s\S]*?\n\}/g;
   const blocks = [...css.matchAll(guardedHover)].map((match) => match[0]);
-  assert.ok(blocks.length >= 20, 'cover buttons, dialogs, links, previews, and status controls');
   assert.doesNotMatch(css.replace(guardedHover, ''), /:hover/);
   assert.ok(blocks.some((block) => block.includes('.model-fast-button:hover:not(:disabled):not(.active)')));
   assert.ok(blocks.some((block) => block.includes('.permission-mode-options > button:hover:not(:disabled):not(.selected)')));
 });
 
 test('fast mode and permission selections remain visible independently of hover', () => {
-  assert.match(css, /\.model-fast-button\.active\s*\{[^}]*color: #75a5ff;/);
-  assert.match(css, /\.permission-mode-options > button\.selected\s*\{[^}]*background: #142037;/);
+  assert.match(css, /\.model-fast-button\.active\s*\{[^}]*\scolor:\s*(?!\s*(?:transparent|inherit);)[^;]+;/);
+  assert.match(css, /\.permission-mode-options > button\.selected\s*\{[^}]*\sbackground:\s*(?!\s*(?:transparent|none);)[^;]+;/);
   assert.match(css, /\.environment-picker-select \.custom-select-trigger:focus-visible\s*\{[^}]*outline: 2px solid/);
+});
+
+test('message metadata keeps its own row and file changes retain keyboard focus', () => {
+  assert.match(css, /\.message-meta\s*\{[^}]*flex: 0 0 [\d.]+(?:px|rem);/);
+  assert.doesNotMatch(css, /\.message-meta\s*\{[^}]*position:\s*absolute;/);
+  assert.match(css, /\.message-change-summary\.interactive\s*\{[^}]*background: transparent;/);
+  assert.match(css, /\.message-change-summary\.interactive:focus-visible\s*\{[^}]*background: transparent;/);
+  assert.match(css, /\.message-change-summary\.interactive:focus-visible\s*\{[^}]*outline: 2px solid/);
+  assert.match(css, /\.icon-button:focus-visible\s*\{[^}]*outline: 2px solid/);
 });
 
 test('range sliders do not inherit text-field focus halos but retain keyboard focus', () => {

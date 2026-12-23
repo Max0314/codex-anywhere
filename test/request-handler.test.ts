@@ -694,44 +694,32 @@ test('Desktop failures are throttled and expired status does not persist as runn
   assert.equal(expired.data.sessions[0].status, 'notLoaded');
 });
 
-test('existing sessions are always delivered through Desktop without bridge takeover', async () => {
-  let delivered;
-  let appServerCalls = 0;
-  const handle = createRequestHandler(createDependencies({
-    codex: { startTurn: async () => { appServerCalls += 1; return {}; } },
-    desktop: { sendMessage: async (message) => {
-      delivered = message;
-      return { threadId: message.threadId, delivery: 'desktop' };
-    } },
-  }));
-  const response = await handle(request('turn.start', { threadId: 'target-thread', text: 'hello' }));
-  assert.deepEqual(delivered, {
-    threadId: 'target-thread', text: 'hello', requestId: 'request-1',
-  });
-  assert.equal(appServerCalls, 0);
-  assert.equal(response.ok, true);
-  assert.equal(response.data.delivery, 'desktop');
-});
-
-test('active Desktop sessions receive follow-up messages immediately through Desktop', async () => {
-  let delivered;
-  let appServerCalls = 0;
-  const handle = createRequestHandler(createDependencies({
-    codex: { startTurn: async () => { appServerCalls += 1; return {}; } },
-    desktop: { sendMessage: async (message) => {
-      delivered = message;
-      return { threadId: message.threadId, delivery: 'desktop' };
-    } },
-  }));
-  const response = await handle(request('turn.start', {
-    threadId: 'target-thread', text: 'adjust this now', preferDesktop: true,
-    model: 'stale-model', reasoningEffort: 'low',
-  }));
-  assert.deepEqual(delivered, {
-    threadId: 'target-thread', text: 'adjust this now', requestId: 'request-1',
-  });
-  assert.equal(appServerCalls, 0);
-  assert.deepEqual(response.data, { threadId: 'target-thread', delivery: 'desktop' });
+test('existing Desktop sessions receive one message at the selected destination with native settings', async () => {
+  for (const preferDesktop of [false, true]) {
+    for (const stored of [false, true]) {
+      const deliveries = [];
+      let appServerCalls = 0;
+      const handle = createRequestHandler(createDependencies({
+        codex: {
+          getDesktopTurnOverrides: () => stored ? { model: 'saved-model', thinking: 'high' } : {},
+          startTurn: async () => { appServerCalls++; throw new Error('unexpected Desktop takeover'); },
+        },
+        desktop: { sendMessage: async (message) => {
+          deliveries.push(message);
+          return { threadId: message.threadId, delivery: 'desktop' };
+        } },
+      }));
+      const input = { threadId: 'target-thread', text: 'continue' };
+      const response = await handle(request('turn.start', preferDesktop
+        ? { ...input, preferDesktop, model: 'stale-model', reasoningEffort: 'low' }
+        : input));
+      const scenario = JSON.stringify({ preferDesktop, stored });
+      assert.equal(response.ok, true, scenario);
+      assert.deepEqual(response.data, { threadId: input.threadId, delivery: 'desktop' }, scenario);
+      assert.deepEqual(deliveries, [{ threadId: 'target-thread', text: 'continue', requestId: 'request-1' }], scenario);
+      assert.equal(appServerCalls, 0, scenario);
+    }
+  }
 });
 
 test('browser fields and model settings cannot override the Desktop destination or source', async () => {
@@ -787,27 +775,6 @@ test('turn stop stays bound to the selected connector-owned thread', async () =>
   assert.deepEqual(response.data, { stopped: true });
 });
 
-test('Desktop delivery inherits native settings instead of applying stale Connector overrides', async () => {
-  let delivered;
-  const handle = createRequestHandler(createDependencies({
-    codex: {
-      getDesktopTurnOverrides: () => ({ model: 'gpt-5.6-sol', thinking: 'xhigh' }),
-    },
-    desktop: { sendMessage: async (message) => {
-      delivered = message;
-      return { threadId: message.threadId, delivery: 'desktop' };
-    } },
-  }));
-  const response = await handle(request('turn.start', {
-    threadId: 'target-thread', text: 'continue', preferDesktop: true,
-    model: 'stale-model', reasoningEffort: 'low',
-  }));
-  assert.deepEqual(delivered, {
-    threadId: 'target-thread', text: 'continue', requestId: 'request-1',
-  });
-  assert.equal(response.ok, true);
-});
-
 test('active Web-owned sessions steer the in-flight app-server turn', async () => {
   let steered;
   const handle = createRequestHandler(createDependencies({
@@ -843,46 +810,6 @@ test('a reconnected browser steers the PC connector-owned first turn without cal
   turn.state = 'cancelling';
   assert.equal((await handle(request('turn.start', { threadId: 'web-task', text: 'Continue' }))).error, 'another_turn_is_active');
   assert.equal(calls.length, 1);
-});
-
-test('existing sessions do not replay stored Desktop turn overrides', async () => {
-  let sent;
-  let appServerCalls = 0;
-  const handle = createRequestHandler(createDependencies({
-    codex: {
-      getDesktopTurnOverrides: () => ({ model: 'gpt-5.6-sol', thinking: 'high' }),
-      startTurn: async () => { appServerCalls += 1; return { threadId: 'target-thread' }; },
-    },
-    desktop: { sendMessage: async (message) => {
-      sent = message;
-      return { threadId: message.threadId, delivery: 'desktop' };
-    } },
-  }));
-  const response = await handle(request('turn.start', { threadId: 'target-thread', text: 'continue' }));
-  assert.deepEqual(sent, {
-    threadId: 'target-thread', text: 'continue', requestId: 'request-1',
-  });
-  assert.equal(response.data.delivery, 'desktop');
-  assert.equal(appServerCalls, 0);
-});
-
-test('active Desktop sessions preserve the explicit destination without a caller override', async () => {
-  let sent;
-  let appServerCalls = 0;
-  const handle = createRequestHandler(createDependencies({
-    codex: { startTurn: async () => { appServerCalls += 1; throw new Error('thread_active_writer_conflict'); } },
-    desktop: { sendMessage: async (message) => {
-      sent = message;
-      return { threadId: message.threadId, delivery: 'desktop' };
-    } },
-  }));
-  const response = await handle(request('turn.start', { threadId: 'target-thread', text: 'hello' }));
-  assert.deepEqual(sent, {
-    threadId: 'target-thread', text: 'hello', requestId: 'request-1',
-  });
-  assert.equal(response.ok, true);
-  assert.equal(response.data.delivery, 'desktop');
-  assert.equal(appServerCalls, 0);
 });
 
 test('Desktop absence never lets the bridge take over an existing session', async () => {

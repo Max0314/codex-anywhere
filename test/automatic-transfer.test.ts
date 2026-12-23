@@ -100,7 +100,8 @@ test('encrypted binary path works over old relay negotiation or new relay withou
     connector.clear();
   }
 });
-test('lost direct payload falls back once, does not reorder upload chunks or delay approvals', async () => {
+test('lost direct payload falls back once, does not reorder upload chunks or delay approvals', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
   const output: string[] = [],
     sent: Uint8Array[] = [];
   const fail = () => assert.fail('transport failed');
@@ -137,7 +138,10 @@ test('lost direct payload falls back once, does not reorder upload chunks or del
   right.accept({ action: 'file.upload.chunk', requestId: 'tail', payload: { data: 'AA==' } });
   right.accept({ action: 'approval.resolve', requestId: 'approve' });
   assert.deepEqual(output, ['approve']);
-  await new Promise((r) => setTimeout(r, 2200));
+  t.mock.timers.tick(1000);
+  assert.equal(left.counts.fallback, 0, 'give the direct path time to acknowledge');
+  t.mock.timers.tick(1200);
+  assert.deepEqual(output, ['approve', 'one', 'two', 'tail']);
   right.receive(sent[0], true);
   assert.deepEqual(output, ['approve', 'one', 'two', 'tail']);
   assert.equal(left.counts.fallback, 1);

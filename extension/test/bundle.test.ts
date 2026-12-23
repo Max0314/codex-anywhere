@@ -230,7 +230,17 @@ async function harness(t: test.TestContext) {
     pairUrl: `${origin}/#pair=${encodeBrowserPairingCredential(pairing.credential)}`, origin,
     local, session, badges, document, clicks: () => clicks, injections: () => injections,
     setHitTest: (callback: typeof hitTest) => { hitTest = callback; },
-    dropConnection: () => { for (const client of relay.clients.values()) client.close(1001, 'test disconnect'); },
+    async reconnect() {
+      const previous = sockets.length;
+      for (const client of relay.clients.values()) client.close(1001, 'test disconnect');
+      for (let attempt = 0; attempt < 100; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (sockets.length === previous) continue;
+        const status = (await send('status')).result;
+        if (status.connected && !status.connecting) return;
+      }
+      assert.fail('worker did not reconnect and finish restoring page grants');
+    },
     allowChildren: () => { sitePermission = true; }, denyChildren: () => { sitePermission = false; }, createdTabs: () => createdTabs,
     removedTabs, pages, zooms, zoomCalls, setTabFlags: (id: number, flags: Frame) => tabFlags.set(id, flags),
     injectedTabs, redirectNext: (url: string) => { nextRedirect = url; }, activeTab: () => activeTab,
@@ -444,7 +454,7 @@ test('built extension pairs over real WS/E2E, selects original Session, reads/cl
   assert.ok(h.badges.every((badge) => badge.tabId === 1 && badge.text !== 'READ'));
   await h.send('revoke');
   await assert.rejects(h.broker.execute('task-a', 'turn-1', { method: 'snapshot' }), /not_authorized/);
-  assert.equal(h.session.values.binding, undefined);
+  assert.equal(h.session.values.bindings.length, 0);
 });
 
 test('compiled zoom routes only to the authorized tab and requires fresh refs after native or manual zoom', async t => {
@@ -826,20 +836,15 @@ test('transport reconnect rotates the grant for the same Session and document, n
   await h.send('connect', { url: h.pairUrl });
   await h.send('grant', { threadId: 'task-a' });
   const original = h.session.values.bindings[0].grantId;
-  h.dropConnection();
-  for (let attempt = 0; attempt < 100; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const current = await h.send('status');
-    if (current.result.connected && !current.result.connecting && h.session.values.bindings[0]?.grantId !== original) break;
-  }
+  await h.reconnect();
   assert.notEqual(h.session.values.bindings[0].grantId, original);
   assert.equal(h.session.values.bindings[0].threadId, 'task-a');
   assert.equal(h.session.values.bindings[0].target.documentId, 'doc-a');
   assert.equal(h.clicks(), 0);
   assert.match(JSON.stringify(await h.broker.execute('task-a', 'turn-2', { method: 'snapshot' })), /Fixture page/);
-  await h.send('revoke'); h.dropConnection();
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  assert.equal(h.session.values.binding, undefined);
+  await h.send('revoke');
+  await h.reconnect();
+  assert.equal(h.session.values.bindings.length, 0);
   assert.equal(h.broker.status('task-a').authorized, false);
 });
 
@@ -935,13 +940,9 @@ test('one root adopts only AI-created same-origin child tabs, preserves them acr
   await assert.rejects(h.broker.execute('task-a', 'turn-1', { method: 'click', ref: fresh.nodes.find((node: Frame) => node.tag === 'button').ref }, opened.pageId), /browser_stale_element_read_again/);
   await assert.rejects(h.broker.execute('task-a', 'turn-1', { method: 'snapshot' }), /selection_required/);
   const originalIds = h.session.values.bindings.map((binding: Frame) => binding.grantId);
-  h.dropConnection();
-  for (let attempt = 0; attempt < 100; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const status = (await h.send('status')).result;
-    if (status.connected && !status.connecting && h.session.values.bindings.every((binding: Frame) => !originalIds.includes(binding.grantId))) break;
-  }
+  await h.reconnect();
   assert.equal(h.session.values.bindings.length, 2);
+  assert.ok(h.session.values.bindings.every((binding: Frame) => !originalIds.includes(binding.grantId)));
   assert.equal(h.createdTabs(), 1, 'reconnect must not replay tab creation');
   const child = h.broker.listPages('task-a', 'turn-2').pages.find((page) => page.kind === 'ai-opened')!;
   const childSnapshot: any = await h.broker.execute('task-a', 'turn-2', { method: 'snapshot' }, child.pageId);
