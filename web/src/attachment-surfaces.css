@@ -161,10 +161,28 @@ dialog.video-viewer.immersive>main {
 dialog.attachment-viewer[data-presentation] {
   padding:env(safe-area-inset-top) 0 0;color:var(--ui-text);background:var(--ui-bg)
 }
-dialog.attachment-viewer[data-presentation]>header {background:var(--ui-panel);color:var(--ui-text)}
-@media(max-width:460px) {
-  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready svg {display:block}
-  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready span {display:none}
+dialog.attachment-viewer[data-presentation]>header {
+  background:var(--ui-bg);color:var(--ui-text);border-color:var(--ui-border);flex:none;
+  padding:7px max(8px,env(safe-area-inset-right)) 7px max(14px,env(safe-area-inset-left));gap:6px
+}
+[data-presentation] .attachment-viewer-title {grid-template-columns:auto minmax(0,1fr);column-gap:10px;align-items:center}
+[data-presentation] .deck-file-icon {grid-row:span 2;width:32px;height:32px}
+[data-presentation] .attachment-viewer-title strong {font-weight:550}
+[data-presentation] .attachment-viewer-title small {font-size:12px}
+dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions {gap:2px}
+dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions :is(button,a) {
+  min-width:44px;background:transparent;color:var(--ui-text);padding:0 8px
+}
+dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions :is(button,a):active {background:var(--ui-hover)}
+dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready svg {display:block}
+dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .save-media.ready span {display:none}
+@media(max-width:540px) {
+  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .cite-media svg {display:block}
+  dialog.attachment-viewer[data-presentation] .markdown-lightbox-actions .cite-media span {display:none}
+}
+@media(max-width:360px) {
+  [data-presentation] .deck-file-icon {display:none}
+  [data-presentation] .attachment-viewer-title {grid-template-columns:minmax(0,1fr)}
 }
 .media-download {
   width:100%;min-width:0;color:var(--ui-text);font-size:13px;font-variant-numeric:tabular-nums;

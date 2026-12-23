@@ -174,6 +174,8 @@ In Windows Codex conversations, local CSV and TSV links use the worksheet layout
 
 Open a presentation from a conversation, the computer file picker or a draft attachment. The browser reads the file once per preview, up to 48 MiB. Swipe, tap a page number to jump or use the arrow buttons. PPTX, PPTM, PPSX and PPSM support a static view of text, common bitmap images and basic tables, with zoom and a text view. PPT, PPS and ODP provide slide text only. A local draft stays on the device during preview. The viewer uses no external conversion service and ignores macros and linked media. Save the original for animation, complex charts, full layout fidelity, encrypted or oversized files.
 
+In slide view, tap a thumbnail, swipe the slide or use the left and right arrow keys. The portrait text pane scrolls independently. Pinch or double-tap to zoom, drag to pan and double-tap again to fit the slide. Focus view hides the header and thumbnails. Use the collapse button or Escape to return. Only visible thumbnails are rendered and large images may appear only on the main slide.
+
 ## Browser session recovery
 
 An account browser whose WebSocket upgrade omits the session cookie can confirm that specific pending socket with a same-origin HTTPS POST. The request requires an authenticated session, matching account header, CSRF protection and a valid device signature over the socket challenge. It expires in 10 seconds, is consumed only once and never sends a login cookie to JavaScript or places it in a URL. The existing device binding, revocation checks and periodic session validation still apply. Ordinary connections use their original handshake.

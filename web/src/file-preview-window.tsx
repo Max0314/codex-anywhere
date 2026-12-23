@@ -400,14 +400,14 @@ export function FilePreviewWindow({
   const size = info ? (info.size < 1024 ? info.size + ' B' : formatBytes(info.size)) : '';
   return createPortal(
     <dialog
-      className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${isVideo ? ' video-viewer' : ''}${(html && immersive) || focusVideo ? ' immersive' : ''}`}
+      className={`markdown-lightbox attachment-viewer${mime ? ' media-viewer' : ''}${isVideo ? ' video-viewer' : ''}${((html || showSlides) && immersive) || focusVideo ? ' immersive' : ''}`}
       data-presentation={presentation ? true : undefined}
       ref={dialog}
       role="dialog"
       aria-label={t('文件预览', 'File preview')}
       onCancel={(event) => {
         event.preventDefault();
-        if (focusVideo) setImmersive(false);
+        if (focusVideo || (showSlides && immersive)) setImmersive(false);
         else onClose();
       }}
       onKeyDown={(event) => {
@@ -416,13 +416,19 @@ export function FilePreviewWindow({
     >
       <header>
         <div className="attachment-viewer-title">
+          {presentation && <svg className="deck-file-icon" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#d6502a" />
+            <path d="M6 7.5h20M8 8v12h16V8m-8 12v3m-4 2 4-2 4 2m-9-9 3-3 3 2 4-4"
+              fill="none" stroke="white" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>}
           <strong title={title}>{title}</strong>
-          {(fileType || size) && <small>{[fileType, size].filter(Boolean).join(' · ')}</small>}
+          {(fileType || size) && <small>{[presentation ? fileType?.split(' · ').at(-1) : fileType, size].filter(Boolean).join(' · ')}</small>}
         </div>
         <div className="markdown-lightbox-actions">
           {access?.cite && (
             <button
               className="cite-media"
+              aria-label={t('引用', 'Use')}
               type="button"
               onClick={() => {
                 access.cite?.(path);
@@ -430,7 +436,7 @@ export function FilePreviewWindow({
               }}
             >
               <MediaIcon kind="cite" />
-              {t('引用', 'Use')}
+              {presentation ? <span>{t('引用', 'Use')}</span> : t('引用', 'Use')}
             </button>
           )}
           {onBack && (
@@ -438,11 +444,13 @@ export function FilePreviewWindow({
               {t('返回', 'Back')}
             </button>
           )}
-          {shareable && file && <button type="button" onClick={() => {
+          {shareable && file && <button type="button" aria-label={t('分享','Share')} onClick={() => {
             void navigator.share({files:[file]}).catch(error => {
               if (error?.name !== 'AbortError') setNotice(t('系统分享不可用，请点保存文件。','Sharing unavailable. Use Save file.'));
             });
-          }}>{t('分享','Share')}</button>}
+          }}>{presentation ? <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15V3M7 8l5-5 5 5M6 11H4v10h16V11h-2" />
+          </svg> : t('分享','Share')}</button>}
           {file && fileUrl ? (
             <a
               href={fileUrl}
@@ -590,7 +598,7 @@ export function FilePreviewWindow({
         )}
         {showSlides && file && (
           <Suspense fallback={<div className="markdown-preview-state">{t('正在打开演示文稿…','Opening presentation…')}</div>}>
-            <PresentationPreview file={file} />
+            <PresentationPreview file={file} focus={immersive} setFocus={setImmersive} />
           </Suspense>
         )}
         {kind === 'file' && !mime && !showSlides && !(wordPreview && file && file.size <= WORD_LIMIT) && !busy && (

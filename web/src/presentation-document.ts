@@ -31,7 +31,7 @@ export type Slide = {
   background: string; items: SlideItem[]; text: string[]; images: Map<string, Blob>; partial: boolean;
 };
 export type Presentation = {
-  count: number; width: number; height: number; textOnly: boolean; page: (index: number) => Slide;
+  count: number; width: number; height: number; textOnly: boolean; page: (index: number, thumbnail?: boolean) => Slide;
 };
 
 function textDeck(count: number, getText: (index: number) => string[]): Presentation {
@@ -42,8 +42,8 @@ function textDeck(count: number, getText: (index: number) => string[]): Presenta
 
 // Select only the current page's parts. Never unpack the media folder or run
 // embedded code. A media-heavy deck can be much larger than one visible page.
-function parts(data: Uint8Array, wanted: Set<string>, images = false) {
-  let entries = 0, left = (images ? 24 : 8) * MiB;
+function parts(data: Uint8Array, wanted: Set<string>, images = false, thumbnail = false) {
+  let entries = 0, left = (thumbnail ? 1 : images ? 24 : 8) * MiB;
   const sizes = new Map<string, number>();
   const files = unzipSync(data, { filter(entry) {
     if (++entries > 6000) invalid();
@@ -157,7 +157,7 @@ function bitmap(bytes: Uint8Array) {
 }
 
 function renderSlide(data: Uint8Array, slide: Part, layout: Part | undefined, master: Part | undefined,
-  color: ReturnType<typeof colors>, scale: number, height: number): Slide {
+  color: ReturnType<typeof colors>, scale: number, height: number, thumbnail: boolean): Slide {
   const page: Slide = { background: '#ffffff', items: [], text: [], images: new Map(), partial: false };
   const images = new Set<string>();
   const readImage = (part: Part, node: Node) => {
@@ -268,7 +268,7 @@ function renderSlide(data: Uint8Array, slide: Part, layout: Part | undefined, ma
   walk(slide,tree(slide),0,0,scale,scale);
   if (images.size) {
     let files;
-    try { files = parts(data, images, true); }
+    try { files = parts(data, images, true, thumbnail); }
     catch { page.partial = true; return page; }
     for (const path of images) {
       const image = files[path] && bitmap(files[path]);
@@ -307,7 +307,7 @@ export function openPresentation(data: Uint8Array, name: string): Presentation {
   let previous: { part: string; layout?: Part; master?: Part; color: ReturnType<typeof colors>; partial: boolean } | undefined;
   return {
     count: slides.length, width: 960, height, textOnly: false,
-    page(index) {
+    page(index, thumbnail = false) {
       const path = slides[index];
       if (!path || !/^ppt\/slides\/[^/]+\.xml$/i.test(path)) return invalid();
       const slide = pagePart(data, path, 'sld');
@@ -322,7 +322,7 @@ export function openPresentation(data: Uint8Array, name: string): Presentation {
         } catch { partial = true; }
         previous = { part, layout, master, color: colors(theme?.root), partial };
       }
-      const page = renderSlide(data, slide, previous.layout, previous.master, previous.color, scale, height);
+      const page = renderSlide(data, slide, previous.layout, previous.master, previous.color, scale, height, thumbnail);
       page.partial ||= previous.partial;
       return page;
     },

@@ -1,76 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import { openPresentation, type Presentation, type Slide, type SlideItem } from './presentation-document';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { openPresentation, type Presentation } from './presentation-document';
+import { Filmstrip, SlideStage, type StageHandle } from './presentation-stage';
+import { swipeStep, type Point } from './presentation-gestures';
 import { t } from './i18n';
 import { MediaIcon } from './media-icon';
 import './presentation-preview.css';
 
-function Picture({ image }: { image: Blob }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const local = URL.createObjectURL(image);
-    setUrl(local);
-    return () => URL.revokeObjectURL(local);
-  }, [image]);
-  return url ? <img src={url} alt="" decoding="async" draggable={false} /> : null;
-}
+type Focus = { focus: boolean; setFocus: (focus: boolean) => void };
 
-function Item({ item, slide }: { item: SlideItem; slide: Slide }) {
-  const image = item.image && slide.images.get(item.image);
-  const table = item.rows;
-  return <div className="deck-item" style={{
-    left:item.x, top:item.y, width:item.w, height:item.h,
-    backgroundColor:item.fill, border: item.line ? '1px solid ' + item.line : undefined,
-    borderRadius: item.kind === 'ellipse' ? '50%' : item.kind === 'roundRect' ? 12 : 0,
-    transform:item.angle ? 'rotate(' + item.angle + 'deg)' : undefined,
-  }}>
-    {image && <Picture image={image} />}
-    {table && <table style={{fontSize:Math.min(18, Math.max(7, item.h / table.length * .55))}}>
-      <tbody>{table.map((row,i) => <tr key={i}>
-        {row.map((cell,j) => <td key={j}>{cell}</td>)}
-      </tr>)}</tbody>
-    </table>}
-    {!!item.paragraphs?.length && <div className="deck-copy" style={{
-      padding:item.padding, justifyContent:item.anchor === 'ctr' ? 'center' : item.anchor === 'b' ? 'flex-end' : 'flex-start',
-    }}>
-      {item.paragraphs.map((p,i) => <div key={i} style={{textAlign:p.align}}>
-        {p.runs.map((run,j) => <span key={j} style={{fontSize:run.font,color:run.color,
-          fontWeight:run.bold ? 700 : 400,fontStyle:run.italic ? 'italic' : 'normal'}}>{run.text}</span>)}
-      </div>)}
-    </div>}
-  </div>;
-}
-
-function Paper({ deck, slide, zoom }: { deck: Presentation; slide: Slide; zoom: number }) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState(0);
-  useEffect(() => {
-    const node = frame.current!;
-    const resize = () => setFit(Math.max(0, Math.min((node.clientWidth-24)/deck.width, (node.clientHeight-20)/deck.height)));
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [deck]);
-  useEffect(() => { frame.current!.scrollLeft = frame.current!.scrollTop = 0; }, [zoom]);
-  const scale = fit * zoom;
-  return <div className="deck-frame" ref={frame}>
-    <div className="deck-paper" style={{width:deck.width*scale, height:deck.height*scale}}>
-      <div className="deck-surface" style={{width:deck.width, height:deck.height, backgroundColor:slide.background,
-        transform:'scale(' + scale + ')'}}>
-        {slide.items.map((item,i) => <Item key={i} item={item} slide={slide} />)}
-      </div>
-    </div>
-  </div>;
-}
-
-export default function PresentationPreview({ file }: { file: File }) {
+export default function PresentationPreview({ file, ...focus }: { file: File } & Focus) {
   const [deck, setDeck] = useState<Presentation>();
-  const [slide, setSlide] = useState<Slide | null>();
-  const [index, setIndex] = useState(0);
   const [message, setMessage] = useState('');
-  const [zoom, setZoom] = useState(1);
-  const [reading, setReading] = useState(false);
-  const touch = useRef<{x:number; y:number} | null>(null);
   useEffect(() => {
     let closed = false;
     void file.arrayBuffer().then(buffer => {
@@ -83,75 +23,114 @@ export default function PresentationPreview({ file }: { file: File }) {
     });
     return () => { closed = true; };
   }, [file]);
-  useEffect(() => {
-    if (!deck) return;
-    const timer = setTimeout(() => {
-      try { setSlide(deck.page(index)); }
-      catch { setSlide(null); }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [deck, index]);
 
-  if (!deck) return <div className="markdown-preview-state" role="status">
+  return deck ? <Viewer deck={deck} {...focus} /> : <div className="markdown-preview-state" role="status">
     {message || t('正在打开演示文稿…','Opening presentation…')}
   </div>;
-  const jump = (page: number) => {
-    if (page < 0 || page >= deck.count || page === index) return;
-    setZoom(1);
-    setSlide(undefined);
-    setIndex(page);
-  };
+}
+
+function Viewer({ deck, focus, setFocus }: { deck: Presentation } & Focus) {
+  const [index, setIndex] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const viewer = useRef<HTMLElement>(null);
+  const stage = useRef<StageHandle>(null);
+  const touch = useRef<Point | null>(null);
+  const slide = useMemo(() => {
+    try { return deck.page(index); }
+    catch { return null; }
+  }, [deck,index]);
+  const pageOptions = useMemo(() => Array.from({length:deck.count}, (_,i) =>
+    <option value={i} key={i}>{i + 1}</option>), [deck]);
+
   const display = !!slide?.items.length && !deck.textOnly;
   const textOnly = !display || reading;
-  return <section className="deck-viewer" onKeyDown={event => {
-    if (event.target instanceof HTMLSelectElement || zoom > 1) return;
-    if (event.key === 'ArrowLeft') jump(index - 1);
-    if (event.key === 'ArrowRight') jump(index + 1);
-  }}>
-    <div className="deck-body" onTouchStart={event => {
-      const point = event.touches[0];
-      touch.current = zoom === 1 && event.touches.length === 1 ? {x:point.clientX, y:point.clientY} : null;
-    }} onTouchCancel={() => { touch.current = null; }} onTouchEnd={event => {
-      const start = touch.current;
-      touch.current = null;
-      if (!start || event.touches.length || !window.getSelection()?.isCollapsed) return;
-      const point = event.changedTouches[0];
-      const dx = point.clientX - start.x, dy = point.clientY - start.y;
-      if (Math.abs(dx) > Math.max(50, Math.abs(dy)*1.5)) jump(index + (dx < 0 ? 1 : -1));
-    }}>
-      {!slide ? <div role="status" className="markdown-preview-state">{slide === null ?
-        t('本页无法显示，可以继续翻页或保存原文件。','Page unavailable. Try another slide or save the original.') :
-        t('正在载入…','Loading…')}</div> : <>
-        {!textOnly && <Paper deck={deck} slide={slide} zoom={zoom} />}
-        {zoom === 1 && (textOnly || slide.text.length > 0) &&
-          <article key={index} className={'deck-text' + (textOnly ? ' expanded' : '')}>
-            <small>{t('本页文字','Slide text')}</small>
+  const jump = (page: number) => {
+    if (page < 0 || page >= deck.count || page === index) return;
+    setZoomed(false);
+    setIndex(page);
+  };
+  useEffect(() => {
+    // The file dialog initially holds focus, including before the first click.
+    const dialog = viewer.current?.closest('dialog');
+    function onKey(event: KeyboardEvent) {
+      if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey || zoomed) return;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        jump(index + (event.key === 'ArrowRight' ? 1 : -1));
+      }
+    }
+    dialog?.addEventListener('keydown', onKey);
+    return () => dialog?.removeEventListener('keydown', onKey);
+  }, [index,zoomed,deck]);
+
+  const mode = reading ? t('版式','Slide') : t('文字','Text');
+  const expand = focus ? t('退出沉浸','Exit focus') : t('沉浸查看','Focus view');
+  const zoom = zoomed ? t('适合屏幕','Fit slide') : t('放大','Zoom in');
+  return <section className="deck-viewer" ref={viewer} data-focus={focus || undefined}>
+    <div className="deck-body" data-reading={textOnly || undefined} data-split={!!slide?.text.length && !focus || undefined}>
+      {!slide ? <div role="status" className="markdown-preview-state">
+        {t('本页无法显示，可以继续翻页或保存原文件。','Page unavailable. Try another slide or save the original.')}
+      </div> : <>
+        {!textOnly && <SlideStage key={index} deck={deck} slide={slide} ref={stage}
+          onZoom={setZoomed} onStep={step => jump(index+step)} />}
+        {(textOnly || (!focus && slide.text.length > 0)) &&
+          <article key={'text-' + index} className={'deck-text' + (textOnly ? ' expanded' : '')}
+            onTouchStart={e => {
+              const p = e.touches[0];
+              touch.current = e.touches.length === 1 ? { x:p.clientX,y:p.clientY } : null;
+            }}
+            onTouchCancel={() => { touch.current = null; }}
+            onTouchEnd={e => {
+              const start = touch.current;
+              touch.current = null;
+              if (!start || e.touches.length || !window.getSelection()?.isCollapsed) return;
+              const p = e.changedTouches[0];
+              jump(index + swipeStep(p.clientX-start.x,p.clientY-start.y,e.currentTarget.clientWidth));
+            }}>
+            <small>{deck.textOnly ? t('文字预览','Text preview') : t('本页文字','Slide text')}</small>
             {slide.text.length ? slide.text.map((line, i) => <p key={i}>{line}</p>) :
               <p>{t('本页没有可提取的文字，请查看原文件。','No readable text. See the original.')}</p>}
           </article>}
-        {slide.partial && <small className="deck-hint">{deck.textOnly ?
-          t('文字预览 · 图片和排版请查看原文件','Text only · See the original for images and layout') :
-          t('部分内容需在原文件中查看','Some elements require the original file')}</small>}
       </>}
+      {!focus && !reading && !deck.textOnly && deck.count > 1 &&
+        <Filmstrip deck={deck} index={index} slide={slide} jump={jump} />}
+      {slide?.partial && !focus && <small className="deck-hint">{deck.textOnly ?
+        t('图片和排版请查看原文件','See the original for images and layout') :
+        t('部分内容需在原文件中查看','Some elements require the original file')}</small>}
     </div>
     <nav aria-label={t('幻灯片','Slides')}>
-      <button type="button" disabled={!index} aria-label={t('上一页','Previous slide')} onClick={() => jump(index-1)}>
-        <MediaIcon kind="chevron" />
-      </button>
-      <label><span aria-live="polite">{index + 1} / {deck.count}</span>
-        <select aria-label={t('跳转到','Go to slide')} value={index} onChange={e => jump(Number(e.target.value))}>
-          {Array.from({length:deck.count}, (_,i) => <option value={i} key={i}>{i + 1}</option>)}
-        </select>
-      </label>
-      <button type="button" disabled={index+1 === deck.count} aria-label={t('下一页','Next slide')} onClick={() => jump(index+1)}>
-        <MediaIcon kind="chevron" />
-      </button>
-      {!deck.textOnly && <div className="deck-actions">
-        <button type="button" disabled={!display || reading} aria-label={zoom === 1 ? t('放大','Zoom in') : t('适合屏幕','Fit slide')}
-          onClick={() => setZoom(zoom === 1 ? 2 : 1)}><MediaIcon kind={zoom === 1 ? 'expand' : 'shrink'} /></button>
-        <button type="button" aria-pressed={reading} disabled={!display} onClick={() => {
-          setZoom(1); setReading(value => !value);
-        }}>{reading ? t('版式','Slide') : t('文字','Text')}</button>
+      {!deck.textOnly && !focus && <button className="deck-mode" type="button" aria-pressed={reading}
+        disabled={!display && !reading} onClick={() => { setZoomed(false); setReading(!reading); }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">{reading ?
+          <path d="M3 5h18v14H3ZM6 9h12M6 13h7"/> : <path d="M3 7V5h12v2M9 5v14m-3 0h6m1-7v-1h8v1m-4-1v8m-2 0h4"/>}</svg>
+        <span>{mode}</span>
+      </button>}
+      <div className="deck-pager">
+        <button type="button" disabled={!index} aria-label={t('上一页','Previous slide')} onClick={() => jump(index-1)}>
+          <MediaIcon kind="chevron" />
+        </button>
+        <label data-long={deck.count >= 1000 || undefined}>
+          <span aria-live="polite" aria-atomic="true">{index+1}<span>{deck.count >= 1000 ? '/' : ' / '}{deck.count}</span></span>
+          {deck.count > 1 && <><MediaIcon kind="chevron" />
+            <select aria-label={t('跳转到','Go to slide')} value={index} onChange={e => {
+              jump(Number(e.target.value)); e.target.blur();
+            }}>{pageOptions}</select></>}
+        </label>
+        <button type="button" disabled={index+1 === deck.count} aria-label={t('下一页','Next slide')} onClick={() => jump(index+1)}>
+          <MediaIcon kind="chevron" />
+        </button>
+      </div>
+      {!deck.textOnly && !reading && <div className="deck-actions">
+        <button type="button" disabled={!display} aria-label={zoom} title={zoom} onClick={() => stage.current?.toggleZoom()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 5 5M7 10h6"/>{!zoomed && <path d="M10 7v6"/>}
+          </svg>
+        </button>
+        <button type="button" aria-label={expand} title={expand} aria-pressed={focus}
+          disabled={!display && !focus} onClick={() => setFocus(!focus)}>
+          <MediaIcon kind={focus ? 'shrink' : 'expand'} />
+        </button>
       </div>}
     </nav>
   </section>;

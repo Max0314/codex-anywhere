@@ -5,9 +5,35 @@ import { strToU8, zipSync } from 'fflate';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { openPresentation } from '../web/src/presentation-document.js';
+import { fitted, slideView, swipeStep, visiblePages } from '../web/src/presentation-gestures.js';
 import { attachmentFileType, presentationFileType, localFilePathFromHref } from '../web/src/file-utils.js';
 import { officeOutputPath, conversationFiles } from '../web/src/conversation-files.js';
 import { MessageMarkdown } from '../web/src/message-markdown.js';
+
+test('slide navigation tolerates small vertical drift without treating reading or taps as swipes', () => {
+  assert.equal(swipeStep(-75, 29, 390), 1);
+  assert.equal(swipeStep(55, -12, 320), -1);
+  assert.equal(swipeStep(12, 4, 320), 0);
+  assert.equal(swipeStep(70, 62, 390), 0);
+  assert.equal(swipeStep(-82, 35, 1024), 1);
+});
+
+test('pinch keeps the focal point stable and pan stays within visible slide edges', () => {
+  const paper = {width:360, height:200}, frame = {width:360, height:360};
+  const at = {x:80,y:10};
+  const zoomed = slideView(fitted,at,at,2,paper,frame);
+  assert.deepEqual(zoomed, {x:-80, y:-10, zoom:2});
+  assert.deepEqual(slideView(zoomed,at,{x:500,y:-400},1,paper,frame),{x:180,y:-20,zoom:2});
+  assert.deepEqual(slideView(zoomed,at,at,.4,paper,frame),fitted);
+  assert.equal(slideView(fitted,at,at,30,paper,frame).zoom,5);
+});
+
+test('thumbnail rail mounts only visible slides, including a partial last tile and overscroll', () => {
+  assert.deepEqual(visiblePages(-10,390,2000),[0,1,2,3]);
+  assert.deepEqual(visiblePages(40,390,2000),[0,1,2,3,4]);
+  assert.deepEqual(visiblePages(1997*96,390,2000),[1997,1998,1999]);
+  assert.deepEqual(visiblePages(40,0,2000),[]);
+});
 
 test('presentation paths route to a file card without automatic network reads', () => {
   for (const ext of ['PPT','pptx','PPTM','pps','ppsx','ppsm','odp']) {
@@ -73,6 +99,11 @@ test('presentation preview follows slide order and template positions, and ignor
   assert.equal(page.items[0].x, 10);
   assert.equal(page.items[0].w, 100);
   assert.deepEqual([...page.images.keys()], ['ppt/media/image1.png']);
+  const bigImage = new Uint8Array(1024*1024+1);
+  bigImage.set([137,80,78,71,13,10,26,10]);
+  const big = openPresentation(presentation({'ppt/media/image1.png':bigImage}), 'images.pptx');
+  assert.equal(big.page(0,true).images.size,0);
+  assert.equal(big.page(0).images.size,1);
   assert.equal(page.partial, true);
   assert.deepEqual(deck.page(1).text, ['last']);
   const missingLayout = presentation({ 'ppt/slideLayouts/slideLayout1.xml':strToU8('<bad/>') });
