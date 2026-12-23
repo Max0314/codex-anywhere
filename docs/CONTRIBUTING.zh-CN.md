@@ -8,7 +8,20 @@
 
 ## 开发与验证
 
-使用 Node.js 22.12+、npm、严格 TypeScript 和 SCSS。首次安装或依赖变化时运行 `npm ci`。按改动风险选择检查，复用有效结果，保留 CI 和发布检查。不提交生成的 `build/`、`dist/`。
+使用 Node.js 22.12+、npm、严格 TypeScript 和 SCSS。在仓库根目录运行以下两步。首次安装或切换到锁文件有变化的分支时都需要同步依赖。
+
+```sh
+npm ci
+npm ci --prefix scripts/optional-transport --ignore-scripts
+```
+
+根目录与 `scripts/optional-transport` 各有一份锁文件。即使运行时未启用直连，测试类型检查也会编译 WebRTC 工作线程。若提示找不到 `werift`，请检查第二步是否成功。不要把生成的 `build/` 和 `dist/` 提交到 Git。
+
+### GitHub CI
+
+[CI 工作流](../.github/workflows/ci.yml)在拉取请求和推送到 `main` 或 `codex/browser-agent` 时执行。Node.js 22 和 24 都运行 `npm run check`（类型、测试、文档和版本一致性）与 `npm run test:extension`。Node.js 24 还会构建 Docker 镜像。排查失败邮件时，在对应提交的运行记录里查看首个失败步骤。
+
+本地按[改动范围](#按改动范围验证)验证，复用仍有效的结果。合入后核对同一提交的 CI 结果。CI 只做验证，部署和安装包发布分别授权。
 
 ## 仓库结构
 

@@ -203,7 +203,7 @@ async function harness(t: test.TestContext) {
   const workerSource = await readFile('extension/dist/background.js', 'utf8');
   const startWorker = () => {
     const generation = ++workerGeneration;
-    const context = createContext({ chrome, URL, crypto, TextEncoder, TextDecoder, WebSocket: BrowserSocket, AbortController,
+    const context = createContext({ chrome, URL, crypto, performance, TextEncoder, TextDecoder, WebSocket: BrowserSocket, AbortController,
     setTimeout: (callback: () => void, delay: number) => setTimeout(() => { if (generation === workerGeneration) callback(); }, delay),
     clearTimeout, setInterval: (callback: () => void, delay: number) => { const timer = setInterval(callback, delay); intervals.add(timer); return timer; },
     clearInterval: (timer: ReturnType<typeof setInterval>) => { clearInterval(timer); intervals.delete(timer); },

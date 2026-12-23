@@ -1,52 +1,36 @@
-# 文档索引 · v0.4.5
+# Fribench 文档索引
 
-[English](README.md) | 简体中文
+[English](README.md) · [项目首页](../README.zh-CN.md) · [自托管配对版 v0.4.5](pairing.zh-CN.md)
 
-从 [Fribench 账户版](owner-deployment.md#fribench-account-mode)、[多引擎配置](owner-deployment.md#multi-engine-access)和[开发约定](CONTRIBUTING.zh-CN.md)开始。v0.4.5 的[发布与升级说明](release-0.4.5.zh-CN.md)适用于自托管配对版。
+## Fribench 账户版
 
-### Fribench 账户版
+| 要做什么 | 从这里开始 |
+| --- | --- |
+| 在手机上使用 | [登录、会话与文件](fribench.zh-CN.md) · [演示文稿](fribench.zh-CN.md#演示文稿) · [视频与下载](fribench.zh-CN.md#视频与下载) · [任务提醒](fribench.zh-CN.md#任务提醒与更新) |
+| 开发与排错 | [本地安装](CONTRIBUTING.zh-CN.md#开发与验证) · [GitHub CI](CONTRIBUTING.zh-CN.md#github-ci) · [按改动范围验证](CONTRIBUTING.zh-CN.md#按改动范围验证) |
+| 管理部署 | [账户与迁移](owner-deployment.md#fribench-account-mode) · [多引擎](owner-deployment.md#multi-engine-access) · [升级与恢复](owner-deployment.md#windows-connector-updates) · [发布验收](owner-deployment.md#candidate-validation-and-promotion) |
+| 排查连接 | [重新登录](owner-deployment.md#browser-session-recovery) · [电脑就绪状态](owner-deployment.md#recovery-and-codex-capability-checks) · [直连与管理员诊断](owner-deployment.md#automatic-file-transfer-and-optional-task-alerts) |
+| [安全](SECURITY.zh-CN.md) | 信任边界、文件访问、设备身份与事件处理 |
 
-在新建会话或已有会话中，可点草稿图片的缩略图或文件名预览、缩放和切换图片。引用的图片按需读取。
-
-点开会话或草稿里的演示文稿，或在电脑文件选择器中点「查看」，可预览不超过 48 MiB 的文件。左右滑动或点箭头翻页，点页码跳转。PPTX、PPTM、PPSX、PPSM 可放大查看静态版式、常见位图和简单表格，也可切换到文字阅读。PPT、PPS、ODP 支持按页阅读正文。翻页无需再次传输原文件，手机本地草稿也无需上传。预览在浏览器内完成，忽略宏和外链媒体。查看动画、复杂图表、完整排版或打开加密及超大文件，请下载原件。
-
-在版式预览中，竖屏可滑动缩略图并点选页面，正文可单独滚动。双击或双指缩放幻灯片，放大后拖动可查看细节，再次双击恢复整页。横屏点四角图标进入沉浸查看，点收起图标或按 Esc 返回。键盘左右方向键可翻页。缩略图按需生成，较大的图片可能仅在主画面显示。
-
-视频可以调节倍速和切换沉浸模式。播放器自动选择按需读取或网页内分段播放，一种方式失败会尝试另一种。支持 MediaSource 或 ManagedMediaSource 时，可在网页内按索引分段播放普通 MP4，也可直接读取分片 MP4。小米浏览器优先尝试网页内分段播放，流式播放时使用网页内的播放和拖动控件。只有最后的整文件预览缓冲限制为 96 MiB，分段播放和主动下载不受这个限制。播放仍依赖浏览器支持原始音视频编码。连续读取最多预取三块，快速下载触发限流时新连接器会等待后继续。
-
-在线播放时点下载箭头，播放与下载共用同一次文件读取。下载会复用已有数据，显示进度、速度和剩余时间估算。取消下载不影响播放，关闭预览后下载仍可在当前会话继续。下载完成后点“保存文件”交给系统保存。切换会话、电脑或关闭页面会结束本次传输。
-
-Fribench 账户版在连接恢复、网页回到前台和使用期间检查更新。发现新版会自动刷新，有未发草稿、待处理操作、预览或传输时会推迟。首次使用此功能前，已打开的旧页面需重新打开一次。
-
-部分手机浏览器在建立实时连接时不会携带登录 Cookie。网页会用同源 HTTPS 请求确认已登录的账号和浏览器设备，仅对当前连接生效。仍需验证登录状态和设备签名。若登录失效，请在普通浏览窗口重新登录。
-
-新版 Windows 连接器和 Web 同时支持时，文件、图片及影音数据会自动尝试局域网、IPv6 或 IPv4 直连。Cloudflare STUN 及重试时的 Google STUN 可见公网地址信息。聊天和审批仍走原加密通道。前台页面空闲时可提前建立连接，浏览器开启节省流量时跳过预热。下载和播放会优先复用直连，短时未连通就用加密中转，同时继续尝试直连。切网后按需重连，只补发尚未确认的数据。新版下载自动调整并发，视频按已缓冲时长预读。旧版仍可使用。仅管理员可在设备管理中按需查看网络诊断。在线标签页按电脑保留最近 24 小时内最多 12 条事件和 6 次视频预览摘要。摘要显示播放方式、首帧、传输均速、线路、卡顿和最近异常。服务器不保存，也不收集地址、文件名或会话内容。服务端设置 `BRIDGE_DIRECT=off` 可关闭直连，`BRIDGE_BULK=off` 可关闭全部新传输能力，重连生效。
-
-任务提醒默认关闭。iPhone 从主屏幕打开应用，点击会话标题旁的铃铛，可选择仅本次正在运行的 Codex 任务，或所有支持的电脑。单次提醒结束后自动取消，最长保留 24 小时。默认只显示电脑名和结束状态，标题可选。通知链接限本账号访问。系统设置、长时间离线和发送频率都会影响送达。邮件需绑定已验证的邮箱并启用经过审核的独立模板。详见[构建与部署说明](owner-deployment.md#automatic-file-transfer-and-optional-task-alerts)。
+## 可选浏览器扩展
 
 | 指南 | 内容 |
 | --- | --- |
-| [部署](deployment.zh-CN.md) | Relay、Windows/Desktop 与 Linux/headless Connector、配对、设备管理及排错 |
-| [安全](SECURITY.zh-CN.md) | 信任边界、文件访问、设备身份与事件处理 |
-| [参与贡献](CONTRIBUTING.zh-CN.md) | 仓库结构、检查和发布约定 |
 | [浏览器插件](../extension/README.zh-CN.md) | 可选实验插件的安装、侧栏聊天、页面授权、截图、缩放和限制 |
 | [浏览器架构](browser-agent.zh-CN.md) | MCP、可信调用者身份、加密路由与验收边界 |
 | [复合控件](../extension/docs/composite-controls.zh-CN.md) | 内嵌控件、原生鼠标校验与缩放截图回归 |
-| [v0.4.4 代码审视](code-review-0.4.4.zh-CN.md) | 已复现的问题、重构范围、验证和保留边界 |
-| [线上源码审查（英文）](code-review-2026-10-21.md) | 服务器未提交改动整理、并发、删除与图片预览 |
-| [更新日志](../CHANGELOG.zh-CN.md) | 已发布版本历史 |
 
-以下为历史记录，日期、版本、测试数量和部署说明均对应当时的执行情况：
+## 自托管配对版与历史记录
+
+v0.4.5 的[部署指南](deployment.zh-CN.md)、[发布与升级说明](release-0.4.5.zh-CN.md)和[更新日志](../CHANGELOG.zh-CN.md)适用于配对版。历史审查中的版本、测试数量和部署状态以当次记录为准。
 
 - [2026-09-04 浏览器部署验收](browser-rollout-2026-09-04.md)
 - [9 月架构审视（英文）](refactoring-2026-09.md)
 - [2026-09-09 插件审视](../extension/docs/refactor-2026-09-09.zh-CN.md)
-
 - [2026-10-03 代码审视](code-review-2026-10-03.zh-CN.md)
 - [2026-10-03 后台恢复与图片检查](history-recovery-review-2026-10-03.zh-CN.md)
-
-- [2026-10-16 review](code-review-2026-10-16.md) · [中文](code-review-2026-10-16.zh-CN.md)
-
-- [v0.4.2 review](code-review-2026-10-17.md) · [中文](code-review-2026-10-17.zh-CN.md)
-
-- [v0.4.3 review](code-review-0.4.3.md) · [中文](code-review-0.4.3.zh-CN.md)
+- [2026-10-16 代码审查](code-review-2026-10-16.md) · [中文](code-review-2026-10-16.zh-CN.md)
+- [v0.4.2 代码审查](code-review-2026-10-17.md) · [中文](code-review-2026-10-17.zh-CN.md)
+- [v0.4.3 代码审查](code-review-0.4.3.md) · [中文](code-review-0.4.3.zh-CN.md)
+- [v0.4.4 代码审视](code-review-0.4.4.zh-CN.md)
+- [线上源码审查（英文）](code-review-2026-10-21.md)

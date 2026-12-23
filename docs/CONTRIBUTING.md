@@ -8,7 +8,20 @@ The user sets feature priorities. When adapting to Codex, OpenCode or Claude Cod
 
 ## Development and verification
 
-Use Node.js 22.12+, npm, strict TypeScript and SCSS. Run `npm ci` for initial setup or dependency changes. Choose checks by risk, reuse valid results and retain CI and release checks. Keep generated `build/` and `dist/` out of Git.
+Use Node.js 22.12+, npm, strict TypeScript and SCSS. Run both commands from the repository root on first setup and after switching to a branch with changed lockfiles.
+
+```sh
+npm ci
+npm ci --prefix scripts/optional-transport --ignore-scripts
+```
+
+The root and `scripts/optional-transport` have separate lockfiles. Test type checking compiles the WebRTC worker even when direct transfer is disabled at runtime. If TypeScript cannot resolve `werift`, check the second installation step. Keep generated `build/` and `dist/` out of Git.
+
+### GitHub CI
+
+[CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main` or `codex/browser-agent`. Node.js 22 and 24 both run `npm run check` (types, tests, documentation and version consistency) and `npm run test:extension`. Node.js 24 also builds the Docker image. To investigate a failure email, open the run for that commit and check the first failing step.
+
+Choose local [checks by affected area](#checks-by-affected-area) and reuse valid results. After merging, verify CI on the exact commit. Deployment and package publication require separate authorization.
 
 ## Repository map
 
