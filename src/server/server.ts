@@ -111,6 +111,12 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const clients = new Map<string, AliveWebSocket>();
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClients = () => new Map([...clients].filter(([, socket]) => !owner || leases.has(socket) && owner.valid(leases.get(socket)!)));
+  const activeTarget = (socket?: AliveWebSocket) => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!owner) return socket;
+    const lease = leases.get(socket);
+    return lease && !lease.legacy && owner.valid(lease) ? socket : undefined;
+  };
   const activeConnectors = () => new Map([...connectors].filter(([, socket]) => !owner || leases.has(socket) && !leases.get(socket)!.legacy && owner.valid(leases.get(socket)!)));
   const notifyPeers=new WeakSet<AliveWebSocket>();
   const sampler=new NetworkSampler<AliveWebSocket>();
@@ -251,7 +257,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           if (!owner?.multiAccount || !Buffer.isBuffer(data)) throw Error('bulk_unavailable');
           const sub=leases.get(socket)!.device.sub;
           const {route,body}=message;
-          const target=meta.role==='client'?activeConnectors().get(connectorKey(sub,route)):activeClients().get(route);
+          const target=activeTarget(meta.role==='client'?connectors.get(connectorKey(sub,route)):clients.get(route));
           if(meta.role==='connector' && connectors.get(connectorKey(sub,meta.deviceId))!==socket)return;
           if(!target||leases.get(target)?.device.sub!==sub||target.readyState!==WebSocket.OPEN)return;
           if(target.bufferedAmount>12*1024*1024){target.close(1013,'bulk congestion');return;}
@@ -311,16 +317,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         }
         if (meta.role === 'client') {
           const sub = owner?.multiAccount ? leases.get(socket)!.device.sub : '';
-          routeClientMessage({ socket, meta, message, connectors: activeConnectors(), sub });
+          const deviceId = String(message.deviceId || 'personal-pc');
+          routeClientMessage({ socket, meta, message, deviceId, connector: activeTarget(connectors.get(connectorKey(sub, deviceId))) });
         } else {
           const sub = owner?.multiAccount ? leases.get(socket)!.device.sub : '';
           if (connectors.get(connectorKey(sub, meta.deviceId)) !== socket) return;
-          const active = activeClients();
-          if (sub) {
-            const recipient = active.get(String(message.clientId || ''));
-            if (!recipient || leases.get(recipient)?.device.sub !== sub) return;
-          }
-          routeConnectorMessage({ message, clients: active, meta });
+          const client = activeTarget(clients.get(String(message.clientId || '')));
+          if (!client || (sub && leases.get(client)?.device.sub !== sub)) return;
+          routeConnectorMessage({ message, client, meta });
         }
       } catch (error) {
         safeSend(socket, { type: 'error', error: publicError(error) });
@@ -616,15 +620,13 @@ function binaryRoute(data:Buffer):JsonObject {
   return {type:'binary',...unpack(data)};
 }
 
-function routeClientMessage({ socket, meta, message, connectors, sub }: {
+function routeClientMessage({ socket, meta, message, connector, deviceId }: {
   socket: AliveWebSocket;
   meta: Extract<SocketMeta, { role: 'client' }>;
   message: JsonObject;
-  connectors: Map<string, AliveWebSocket>;
-  sub: string;
+  connector?: AliveWebSocket;
+  deviceId: string;
 }) {
-  const deviceId = String(message.deviceId || 'personal-pc');
-  const connector = connectors.get(connectorKey(sub, deviceId));
   if (isSecureClientFrame(message.type)) {
     if (!connector) {
       safeSend(socket, { type: 'channel.error', error: 'connector_offline', deviceId });
@@ -652,15 +654,12 @@ function routeClientMessage({ socket, meta, message, connectors, sub }: {
   safeSend(socket, { type: 'error', requestId: message.requestId, error: 'secure_channel_required' });
 }
 
-function routeConnectorMessage({ message, clients, meta }: {
+function routeConnectorMessage({ message, client, meta }: {
   message: JsonObject;
-  clients: Map<string, AliveWebSocket>;
+  client: AliveWebSocket;
   meta: Extract<SocketMeta, { role: 'connector' }>;
 }) {
   if (isSecureConnectorFrame(message.type)) {
-    const clientId = String(message.clientId || '');
-    const client = clients.get(clientId);
-    if (!client) return;
     if (message.type === 'channel.accept') {
       const responder = message.accept?.transcript?.responder;
       if (responder?.id !== meta.device.id || responder?.publicKey !== meta.device.publicKey) return;

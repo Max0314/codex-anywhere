@@ -1,8 +1,8 @@
+import { ChunkBoundary } from './chunk-boundary';
 import type { VideoReading } from './network-meter';
 import {
   createContext,
   lazy,
-  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -494,9 +494,9 @@ export function FilePreviewWindow({
       <main className={html ? 'html-preview-container' : showSlides ? 'deck-preview-container' : undefined} aria-busy={Boolean(loading || busy)}>
         {kind === 'content' && children}
         {kind === 'pdf' && showPdf && file && (
-          <Suspense fallback={<div className="markdown-preview-state">{t('正在打开 PDF…', 'Opening PDF…')}</div>}>
+          <ChunkBoundary fallback={<div className="markdown-preview-state">{t('正在打开 PDF…', 'Opening PDF…')}</div>}>
             <PdfPreview key={file.name} file={file} />
-          </Suspense>
+          </ChunkBoundary>
         )}
         {kind === 'pdf' && !showPdf && !busy && !failure && (
           <div className="attachment-file-card">
@@ -592,14 +592,14 @@ export function FilePreviewWindow({
           </div>
         )}
         {wordPreview && file && file.size <= WORD_LIMIT && (
-          <Suspense fallback={<div className="markdown-preview-state">{t('正在打开文档…','Opening document…')}</div>}>
+          <ChunkBoundary fallback={<div className="markdown-preview-state">{t('正在打开文档…','Opening document…')}</div>}>
             <WordPreview file={file} />
-          </Suspense>
+          </ChunkBoundary>
         )}
         {showSlides && file && (
-          <Suspense fallback={<div className="markdown-preview-state">{t('正在打开演示文稿…','Opening presentation…')}</div>}>
+          <ChunkBoundary fallback={<div className="markdown-preview-state">{t('正在打开演示文稿…','Opening presentation…')}</div>}>
             <PresentationPreview file={file} focus={immersive} setFocus={setImmersive} />
-          </Suspense>
+          </ChunkBoundary>
         )}
         {kind === 'file' && !mime && !showSlides && !(wordPreview && file && file.size <= WORD_LIMIT) && !busy && (
           <div className="attachment-file-card">

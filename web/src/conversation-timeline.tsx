@@ -1,11 +1,12 @@
 import {
-  lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type RefObject, type UIEventHandler,
+  lazy, memo, useEffect, useMemo, useRef, useState, type RefObject, type UIEventHandler,
 } from 'react';
 import {
   resolveTimelineAttachment,
   type KnownAttachment,
   type TimelineItem,
 } from './history-utils';
+import { ChunkBoundary } from './chunk-boundary';
 import { t } from './i18n';
 import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
 import type { QuestionReply } from '../../src/shared/async-questions';
@@ -191,7 +192,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 : t('打开左上角菜单选择会话；新会话入口也已移入菜单。', 'Open the top-left menu to choose a session or start a new one.')}</p>
           </div>
         )}
-        <Suspense fallback={<div className="conversation-render-placeholder" aria-hidden="true" />}>
+        <ChunkBoundary fallback={<div className="conversation-render-placeholder" aria-hidden="true" />}>
           {resolvedItems.map(({ item, attachment }) => item.questions ? (
             <AsyncQuestionCard
               key={`${environmentId}:${threadId}:${item.questions.map((question) => question.id).join(':')}`}
@@ -223,7 +224,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               onReadWorkbook={onReadWorkbook}
             />
           ))}
-        </Suspense>
+        </ChunkBoundary>
       </div>
       </div>
       {olderHistoryAutoLoadEnabled && onLatest && <button className="jump-latest" type="button" onClick={onLatest}

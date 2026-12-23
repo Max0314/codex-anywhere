@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { retainPreviousAssets } from './web/retain-assets';
 import react from '@vitejs/plugin-react';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -34,6 +35,7 @@ export default defineConfig(({ command }) => ({
           }
         }
       }
+      retainPreviousAssets(resolve(options.dir!, 'assets'), resolve('web/.previous-assets'));
     },
   }, {
     name: 'pdf-preview-assets',

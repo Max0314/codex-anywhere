@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { localFileName, safeDownloadName } from './file-utils';
-import { downloadCanContinue, runResumableDownloadRequest, waitForDownloadReady, transferWait, transferWindow } from './download-resume';
+import { makeId } from './browser-compat';
+import { downloadCanContinue, runResumableDownloadRequest, waitForDownloadReady, transferWait, transferWindow, transferSlot } from './download-resume';
 import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
 import { DEFAULT_BRIDGE_REQUEST_TIMEOUT_MS, type BridgeRequest } from './bridge-request-manager';
 import { environmentShortName } from './execution-environments';
@@ -177,7 +178,7 @@ export function useFileTransfer({
       if (media) shared = media.begin();
       opened = media?.opened ?? await resilientRequest<OpenedDownload>(
         'file.download.open',
-        { path, confirmed: true },
+        { path, confirmed: true, transferSlot: transferSlot() },
       );
       validateDownloadCapability(opened);
       video?.bind(opened.downloadId);
@@ -223,7 +224,7 @@ export function useFileTransfer({
           if(pending.has(at)||(i && at>=opened.size))continue;
           const part=shared ? shared.chunk(at) : resilientRequest<DownloadFileChunk>('file.download.chunk', {
             downloadId: opened.downloadId,downloadToken:opened.downloadToken,offset:at,waitForSlot:true,
-          },windowed?crypto.randomUUID():undefined).then(chunk => new Blob([decodeDownloadChunk(chunk,at,size)]));
+          },windowed?makeId():undefined).then(chunk => new Blob([decodeDownloadChunk(chunk,at,size)]));
           void part.catch(()=>{});
           pending.set(at,part);
         }

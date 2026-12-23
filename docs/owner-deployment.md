@@ -54,9 +54,15 @@ The Web app keeps the current timeline while checking a resumed connection. It c
 
 After a Codex update, run `npm run build:node` and `node scripts/check-codex-compat.mjs` on the PC. The check lists runtime capabilities for Astra or the default model without opening a chat or sending a message. On Windows it distinguishes Desktop message controls from app-server capabilities. Exit 2 means no compatible Desktop input was detected. It does not verify actual delivery. The mode and speed panels can refresh the inventory. A removed mode can be cleared by following Desktop again.
 
+Late authorization responses cannot extend an expired lease. Expiry alone prompts a fresh connection, while confirmed revocations still block access. A lost image or history response expires independently of other requests. A failed upload body still stops its ordered channel. Pagination retains progress up to a failed read. Missing or denied images are retried on demand or after a short cooldown when visible again.
+
+For rolling Web deployments, stage the running container's public `/app/dist/assets/` contents in the new build context at `web/.previous-assets/` before building. Include `current-assets.json` when present. Vite retains only the preceding build's fingerprinted scripts, styles and compressed variants, without replacing current files. Verify a previous lazy chunk and the new entry over HTTPS. A failed import leaves the shell mounted. Visible pages check the entry every two minutes and on reconnection, with a reload guard for drafts, playback, transfers and pending actions.
+
+Windows Connector .27 accepts an optional tab slot for media and file downloads. A replacement affects only its own slot. Legacy clients share the original default slot. Owner checks, per-download tokens and the device rate budget remain in force. A ready tab stops after four consecutive failed attempts for a block. Time spent waiting for the foreground or reconnect does not consume attempts.
+
 ## Windows Connector updates
 
-On stable publication, the Bridge staggers automatic download requests on its existing five-second registry tick. It advances after the previous PC finishes staging or after 60 seconds, whichever comes first. Installation still waits for local idle time. Manual actions, reconnections and pause commands remain immediate.
+Stable publication, reconnects, resume and administrator refreshes share a queue for automatic updates. The Bridge advances on its existing registry tick after staging. After a minute one additional automatic download may overlap a slow one. Stale slots expire if a report is lost. Manual actions, minimum-version enforcement and pause commands take priority. Installation still waits for local idle time.
 
 Starting with Windows 0.5.0-fribench.25 the browser can advertise optional history support inside the encrypted bulk handshake. The Connector can use an existing direct path for larger successful session list and history responses. Requests and descriptors remain on the authenticated control channel. A lost acknowledgement triggers relay delivery of the same encrypted body. Earlier peers use the original response format. The browser bounds foreground sign-in verification to nine seconds and keeps the selected computer while rechecking its availability.
 

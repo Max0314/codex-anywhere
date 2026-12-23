@@ -1,3 +1,5 @@
+import { ChunkBoundary } from './chunk-boundary';
+import { watchConnection } from './connection-recovery';
 import { sessionReadError } from './session-read-error';
 import { ThreadFamily, useThreadFamily } from './thread-family';
 import { ThreadReferenceContext } from './thread-references';
@@ -5,7 +7,6 @@ import { followUpDraft } from './follow-up-draft';
 import { MessageEditDialog, type MessageEditPlan } from './message-edit-dialog';
 import {
   KeyboardEvent,
-  Suspense,
   lazy,
   useCallback,
   useEffect,
@@ -187,7 +188,6 @@ import type {
 
 const HISTORY_PAGE_SIZE = 6;
 const RECONNECT_MAX_DELAY_MS = 30_000;
-const CLIENT_HEARTBEAT_MS = 20_000;
 const CLIENT_STALE_AFTER_MS = 55_000;
 const SESSION_STATUS_REFRESH_MS = 6_000;
 const INITIAL_BOOTSTRAP_TIMEOUT_MS = 10_000;
@@ -731,7 +731,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   );
 
   const { attachmentUrls, imageFailures, rememberImage, retryImage, observeImage } = useTimelineImages(
-    `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch + resumeEpoch, request,
+    `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
   );
   const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
     const turn = timeline.find(item => item.attachment?.source === 'generated' && item.attachment.path === path)?.historyTurnId;
@@ -1501,7 +1501,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       reconnectAttemptRef.current = 0;
       scheduleReconnect(true);
     };
-    const handleOnline = () => reconnectNow();
     const handleOffline = () => {
       probe.cancel();
       setPresenceKnown(false);
@@ -1510,33 +1509,24 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setConnecting(false);
       setStatusText(t('等待网络恢复', 'Waiting for network'));
     };
-    let lastWake = 0;
-    const handleVisibility = (event: Event) => {
-      if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
-      if (document.visibilityState === 'hidden') {
-        probe.cancel();
-        lastWake = 0;
-      }
-      if (document.visibilityState === 'visible') {
-        if (Date.now() - lastWake < 500) return;
-        lastWake = Date.now();
-        reconnectNow();
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('pageshow', handleVisibility);
+    const stopWatching = watchConnection({
+      wake: reconnectNow,
+      offline: handleOffline,
+      suspend: () => probe.cancel(),
+      heartbeat: () => {
+        const socket = socketRef.current;
+        if (socket?.readyState === WebSocket.OPEN && socketAuthenticatedRef.current) {
+          pingSocket(socket, Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS);
+        }
+      },
+    });
     return () => {
+      stopWatching();
       reconnectWantedRef.current = false;
       probe.cancel();
       clearReconnectTimer();
       if (pairingTimeoutRef.current) clearTimeout(pairingTimeoutRef.current);
       pairingTimeoutRef.current = null;
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('pageshow', handleVisibility);
       const socket = socketRef.current;
       socketRef.current = null;
       secureChannelRef.current?.clear();
@@ -1547,25 +1537,15 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket, probe]);
 
   useEffect(() => {
-    const heartbeat = setInterval(() => {
-      const socket = socketRef.current;
-      if (!socket || socket.readyState !== WebSocket.OPEN || !socketAuthenticatedRef.current) return;
-      if (document.visibilityState === 'hidden') return;
-      pingSocket(socket, Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS);
-    }, CLIENT_HEARTBEAT_MS);
-    return () => clearInterval(heartbeat);
-  }, [pingSocket]);
-
-  useEffect(() => {
     if (!authenticated || !online) return;
     const refreshVisibleSessions = () => {
       if (document.visibilityState === 'visible') void refreshSessions();
     };
-    const timer = setInterval(refreshVisibleSessions, SESSION_STATUS_REFRESH_MS);
+    const timer = setInterval(refreshVisibleSessions, drawerOpen || !threadId ? SESSION_STATUS_REFRESH_MS : 18_000);
     return () => {
       clearInterval(timer);
     };
-  }, [authenticated, online, refreshSessions]);
+  }, [authenticated, online, refreshSessions, drawerOpen, threadId]);
 
   const loadHistory = useCallback(async (targetThreadId: string, cursor: string | null, requestVersion: number, firstPage?: HistoryPage, recover = false) => {
     if (requestVersion !== selectedRequestRef.current || threadIdRef.current !== targetThreadId) return;
@@ -1678,7 +1658,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       rememberQuestionReplies(page.questionReplies,page.skippedQuestionIds);
       rememberQuestionReplies(snapshot?.questionReplies,snapshot?.skippedQuestionIds);
       if (!publishedConversation && !recover) setNextCursor(page.nextCursor || null);
-      if (cursor) setOlderHistoryError(false);
+      if (cursor) setOlderHistoryError(!!older?.partialError);
       setInitialHistoryLoaded(true);
     } catch {
       if (!signal.aborted && selectedRequestRef.current === requestVersion && requestChannel === secureChannelRef.current) {
@@ -2705,7 +2685,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           <div className="login-status">{statusText}</div>
         </section>
         {pairingDialogOpen && (
-          <Suspense fallback={null}>
+          <ChunkBoundary fallback={null}>
             <PairingDialog
               open
               value={pairingInput}
@@ -2717,7 +2697,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
               onClose={() => stopPairing('', false)}
               onPair={pairBrowser}
             />
-          </Suspense>
+          </ChunkBoundary>
         )}
       </main>
     );
@@ -2759,10 +2739,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       />
 
       {deviceSheet}
-      {engines.selected ? <Suspense fallback={<p role="status">正在打开会话…</p>}><EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected}
+      {engines.selected ? <ChunkBoundary fallback={<p role="status">正在打开会话…</p>}><EngineWorkspace key={engineScope+engines.selected.instanceId} info={engines.selected}
         scope={engineScope} online={online} request={request} eventBus={engineBus}
         deviceName={environmentDisplayName(environmentId, environmentLabels)} chooseDevice={() => setDeviceChooser(true)}
-        back={() => setDrawerOpen(true)} /></Suspense> : nativeEngineDevice ? (
+        back={() => setDrawerOpen(true)} /></ChunkBoundary> : nativeEngineDevice ? (
           <section className="engine-work">
             <header><button onClick={() => setDrawerOpen(true)}>侧栏</button>
               <button type="button" className="owner-pc-trigger" aria-label="切换电脑" aria-haspopup="dialog" onClick={() => setDeviceChooser(true)}>

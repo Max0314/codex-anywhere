@@ -54,7 +54,7 @@ export class WindowsRollout {
   private changed = false;
   private baseline?: number;
   private releaseQueue = new Set<string>();
-  private downloading?: { id: string; until: number };
+  private downloading = new Map<string, { started: number; expires: number }>();
   online: (device: AccountDevice) => boolean = () => false;
   deliver: (device: AccountDevice, action: UpdateCommand) => boolean = () => false;
   constructor(
@@ -121,42 +121,62 @@ export class WindowsRollout {
     this.ready.add(id);
     this.state.devices[id] = { ...report, seen: Date.now() };
     this.changed = true;
-    if (this.downloading?.id === id && report.phase !== 'checking' && report.phase !== 'downloading') {
-      this.downloading = undefined;
-    }
+    // offline() discards the Connector policy. Even an old "downloading"
+    // hello needs a new command, otherwise the updater stays suspended.
     if (hello) {
-      this.releaseQueue.delete(id);
-      this.deliver(device, 'refresh');
+      this.downloading.delete(id);
       this.baseline ??= this.stable()?.releaseSeq ?? 0;
+      this.schedule(device);
+      this.advanceRelease();
+    } else if (report.phase === 'downloading') {
+      const now = Date.now();
+      this.downloading.set(id, { started: this.downloading.get(id)?.started ?? now, expires: now + 600_000 });
+    } else if (report.phase !== 'checking') {
+      this.downloading.delete(id);
     }
+  }
+  private schedule(device: AccountDevice) {
+    const id = key(device);
+    const report = this.state.devices[id];
+    this.releaseQueue.delete(id);
+    if (this.paused || report?.mode !== 'auto' || report.seq < this.state.minimum) {
+      this.deliver(device, 'refresh');
+      return;
+    }
+    const offered = this.offer(device.sub);
+    if (this.downloading.has(id) && (!offered || report.latest === offered.version)) return;
+    if (report.seq < (offered?.releaseSeq ?? 0)) this.releaseQueue.add(id);
+    else this.deliver(device, 'refresh');
   }
   private queueRelease() {
     this.releaseQueue.clear();
-    this.downloading = undefined;
     if (this.state.paused) return;
     for (const d of this.devices()) {
       const id = key(d);
       if (d.role !== 'connector' || d.revoked || !this.ready.has(id) || !this.online(d)) continue;
-      if (this.state.devices[id]?.mode === 'auto') this.releaseQueue.add(id);
-      else this.deliver(d, 'refresh');
+      this.schedule(d);
     }
   }
   // Use the existing registry tick. Release the next download after staging,
   // without waiting for installation or letting one slow PC block the rest.
   private advanceRelease() {
-    if (!this.releaseQueue.size || this.state.paused) return;
     const now = Date.now();
-    if (this.downloading && now < this.downloading.until) return;
+    for (const [id, slot] of this.downloading) {
+      if (now >= slot.expires) this.downloading.delete(id);
+    }
+    if (!this.releaseQueue.size || this.state.paused) return;
+    // A single slow transfer may overlap one other. A lost command without
+    // a download report stops holding up the queue after a minute.
+    if (this.downloading.size >= 2 || [...this.downloading.values()].some(slot => now - slot.started < 60_000)) return;
     for (const d of this.devices()) {
       const id = key(d);
-      if (!this.releaseQueue.delete(id) || d.revoked || d.role !== 'connector' ||
+      if (this.downloading.has(id) || !this.releaseQueue.delete(id) || d.revoked || d.role !== 'connector' ||
           !this.ready.has(id) || !this.online(d)) continue;
       if (this.deliver(d, 'refresh')) {
-        this.downloading = { id, until: now + 60_000 };
+        this.downloading.set(id, { started: now, expires: now + 60_000 });
         return;
       }
     }
-    this.releaseQueue.clear();
   }
   flush() {
     // Ops may replace stable.json after the new Bridge has accepted connections.
@@ -286,9 +306,10 @@ export class WindowsRollout {
       }
       for (const d of targets) {
         if (!this.ready.has(key(d)) || (action === 'pilot' && d.sub !== this.owner)) continue;
-        this.releaseQueue.delete(key(d));
-        this.deliver(d, 'refresh');
+        if (action === 'minimum') this.deliver(d, 'refresh');
+        else this.schedule(d);
       }
+      this.advanceRelease();
     } finally {
       this.changing = false;
     }

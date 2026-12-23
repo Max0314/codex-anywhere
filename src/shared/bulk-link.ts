@@ -279,12 +279,21 @@ export class BulkLink {
           if (!old) return;
           this.inbound.delete(id);
           this.buffered -= old.body?.length || 0;
-          if (old.meta) this.fail();
+          // A late response can outlive its request, including a successful retry.
+          // Uploads still fail closed because the next chunk depends on their order.
+          if (old.meta && old.frame?.type === 'response') {
+            this.retire(id);
+            this.deliver({ type: 'response', requestId: old.frame.requestId, ok: false, error: 'request_timeout' });
+          } else if (old.meta) this.fail();
         }, 30000),
       };
       this.inbound.set(id, item);
     }
     return item;
+  }
+  private retire(id: string) {
+    this.received.add(id);
+    if (this.received.size > 128) this.received.delete(this.received.values().next().value!);
   }
   receive = (packet: Uint8Array, direct = false) => {
     if (this.closed || packet.length < 39 || packet.length > MAX + 22) return;
@@ -314,8 +323,7 @@ export class BulkLink {
     clearTimeout(item.timer);
     this.inbound.delete(id);
     this.buffered -= size;
-    this.received.add(id);
-    if (this.received.size > 128) this.received.delete(this.received.values().next().value!);
+    this.retire(id);
     const frame = item.frame;
     const binary = this.onBody?.(bytes.length,!!item.direct,item.meta.retries || 0,frame);
     if (item.meta.history) frame.data = JSON.parse(dec.decode(bytes));

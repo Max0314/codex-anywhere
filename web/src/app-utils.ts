@@ -1,7 +1,7 @@
 import { dateLocale, t } from './i18n';
 import type { ExecutionState, FollowState, Session } from './app-types';
 
-export const makeId = () => crypto.randomUUID();
+export { makeId } from './browser-compat';
 
 export function presenceLabel(online: boolean, state: ExecutionState, fallback: string) {
   if (!online) return fallback || t('当前执行环境离线', 'Current environment offline');

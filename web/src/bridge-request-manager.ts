@@ -84,7 +84,8 @@ export class BridgeRequestManager {
         if (onAbort) options.signal?.removeEventListener('abort', onAbort);
       };
       // A replay must retain the original data even if the caller reuses its draft.
-      const frame: RequestFrame = { type: 'request', requestId, action, payload: structuredClone(payload) };
+      const copy = typeof structuredClone === 'function' ? structuredClone(payload) : JSON.parse(JSON.stringify(payload));
+      const frame: RequestFrame = { type: 'request', requestId, action, payload: copy };
       const pending: PendingRequest = {
         resolve: (value) => { cleanup(); resolve(value as T); },
         reject: (reason) => { cleanup(); reject(reason); },

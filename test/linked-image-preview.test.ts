@@ -112,8 +112,9 @@ test('retrying a conversation image leaves its siblings in flight and exposes on
     return {mimeType:'image/webp', data:'YQ=='};
   }) as BridgeRequest;
   const images = ['slow', 'missing'].map(path => ({path,name:path}));
+  let epoch = 1;
   function Harness() {
-    const {attachmentUrls,imageFailures,retryImage} = useTimelineImages('session',images,true,1,request);
+    const {attachmentUrls,imageFailures,retryImage} = useTimelineImages('session',images,true,epoch,request);
     return images.map(attachment => createElement(MessageBubble, {
       key:attachment.path, item:{id:attachment.path,kind:'assistant',text:'',attachment},
       imageSource:attachmentUrls[attachment.path], imageFailure:imageFailures[attachment.path],
@@ -130,6 +131,9 @@ test('retrying a conversation image leaves its siblings in flight and exposes on
     assert.equal(document.querySelectorAll('.message-image img').length, 1);
     await act(async () => finish());
     assert.equal(document.querySelectorAll('.message-image img').length, 2);
+    epoch++;
+    await act(async () => root.render(createElement(Harness)));
+    assert.deepEqual(calls, ['slow','missing','missing']);
   } finally {
     finish();
     await act(async () => root.unmount());

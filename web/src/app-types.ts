@@ -115,6 +115,7 @@ export type BridgeMessage = {
   payload?: Record<string, unknown>;
 };
 export type HistoryPage = {
+  fileSize?: number;
   questionReplies?: import('../../src/shared/async-questions').QuestionReply[];
   skippedQuestionIds?:string[];
   compactionStartedAt?: number | null;

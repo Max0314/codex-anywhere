@@ -36,6 +36,7 @@ type DownloadChunk = {
   data: string;
 };
 type DownloadSession = {
+  slot: string;
   seek?: boolean;
   id: string;
   token: string;
@@ -113,7 +114,7 @@ export class DownloadManager {
 
   async #open(payload: DownloadPayload, owner: string) {
     await this.#pruneExpired();
-    await this.#revokeClientSessions(owner, 'replaced');
+    const slot = typeof payload.transferSlot === 'string' && payload.transferSlot.length <= 64 ? payload.transferSlot : '';
 
     const requestedPath = resolveDownloadPath(payload?.path);
     const path = await canonicalDownloadPath(await ownerAttachmentPath(requestedPath));
@@ -128,6 +129,7 @@ export class DownloadManager {
     try {
       stats = await handle.stat();
       if (!stats.isFile()) throw new Error('download_not_a_file');
+      await this.#revokeClientSessions(owner, slot, 'replaced');
       if (this.closed) throw new Error('download_manager_closed');
     } catch (error) {
       await handle.close().catch(() => {});
@@ -140,6 +142,7 @@ export class DownloadManager {
       id: randomUUID(),
       token: randomBytes(32).toString('base64url'),
       clientId: owner,
+      slot,
       path,
       handle,
       name: fileName(path),
@@ -339,8 +342,10 @@ export class DownloadManager {
     }
   }
 
-  async #revokeClientSessions(clientId: string, reason: string) {
-    const previous = [...this.sessions.values()].filter((session) => session.clientId === clientId);
+  async #revokeClientSessions(clientId: string, slot: string, reason: string) {
+    const sessions = [...this.sessions.values()].filter(session => session.clientId === clientId);
+    const previous = sessions.filter(session => session.slot === slot);
+    if (!previous.length && sessions.length >= 8) throw new Error('download_in_progress');
     if (previous.some((session) => session.busy)) throw new Error('download_in_progress');
     await Promise.all(previous.map((session) => this.#finish(session, reason)));
   }

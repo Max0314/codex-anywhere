@@ -3,7 +3,7 @@ import type { BridgeRequest } from './bridge-request-manager';
 import type { DownloadedImage } from './app-types';
 import type { ImageAttachment } from './history-utils';
 import { isValidImagePayload } from './image-utils';
-import { previewFailure } from './image-preview-error';
+import { persistentPreviewFailure, previewFailure } from './image-preview-error';
 
 // Bound retained base64 data as well as row count. Keep visible thumbnails to
 // avoid a load/evict loop while the browser lays out a grid of images.
@@ -27,7 +27,7 @@ export function cachePreview(urls: Record<string, string>, path: string, url: st
 /** One queue per connection and conversation. New visible thumbnails can
  * use a free slot immediately, even while another request is retrying. */
 export function timelineImageQueue(
-  request: BridgeRequest, signal: AbortSignal, publish: (path: string, url: string, failure?: string) => void,
+  request: BridgeRequest, signal: AbortSignal, publish: (path: string, url: string, failure?: string, permanent?: boolean) => void,
   needed: (path: string) => boolean = () => true,
 ) {
   const pending = new Map<string, ImageAttachment>();
@@ -51,7 +51,7 @@ export function timelineImageQueue(
       } catch (error) {
         if (signal.aborted) return;
         if (!second && error instanceof Error && error.message === 'request_timeout') retry.set(path, image);
-        else publish(path, '', previewFailure(error));
+        else publish(path, '', previewFailure(error), persistentPreviewFailure(error));
       } finally { active.delete(path); }
     }
   }
@@ -70,6 +70,30 @@ export function loadTimelineImages(
   return timelineImageQueue(request, signal, publish, needed)(images);
 }
 
+// WebViews without IntersectionObserver still need to reload evicted previews
+// when scrolling back. Read layout only once per frame, in the fallback path.
+function legacyObserver(root: Element | null, nodes: Map<Element, (visible: boolean) => void>, schedule: () => void) {
+  let frame = 0;
+  const update = () => {
+    frame = 0;
+    const bounds = root?.getBoundingClientRect();
+    for (const [node, setVisible] of nodes) {
+      const rect = node.getBoundingClientRect();
+      setVisible(rect.bottom >= (bounds?.top ?? 0) - 240 && rect.top <= (bounds?.bottom ?? window.innerHeight) + 240);
+    }
+    schedule();
+  };
+  const observe = () => { if (!frame) frame = window.requestAnimationFrame(update); };
+  const target = root || window;
+  target.addEventListener('scroll', observe, { passive: true });
+  window.addEventListener('resize', observe);
+  return { observe, unobserve() {}, disconnect() {
+    if (frame) window.cancelAnimationFrame(frame);
+    target.removeEventListener('scroll', observe);
+    window.removeEventListener('resize', observe);
+  } };
+}
+
 export function useTimelineImages(
   scope: string, attachments: ImageAttachment[], online: boolean, epoch: number, request: BridgeRequest,
 ) {
@@ -81,10 +105,10 @@ export function useTimelineImages(
   if (demand.current.scope !== scope) demand.current = { scope, paths: new Map() };
   const schedule = useRef<(retryPath?: string) => void>(() => {});
   const retryImage = useCallback((path: string) => schedule.current(path), []);
-  const observer = useRef<IntersectionObserver | null>(null);
+  const observer = useRef<Pick<IntersectionObserver, 'observe'|'unobserve'|'disconnect'> | null>(null);
+  const unavailable = useMemo(() => new Map<string, number>(), [scope]);
   const observed = useRef(new Map<Element, (visible: boolean) => void>());
   const observeImage = useCallback((path: string, node: Element) => {
-    if (typeof IntersectionObserver === 'undefined') return;
     let inside = false;
     const requested = (visible: boolean) => {
       if (demand.current.scope !== scope || visible === inside) return;
@@ -95,12 +119,13 @@ export function useTimelineImages(
       else paths.delete(path);
     };
     if (!observer.current) {
-      observer.current = new IntersectionObserver(entries => {
-        for (const entry of entries) {
-          observed.current.get(entry.target)?.(entry.isIntersecting);
-        }
-        schedule.current();
-      }, { root: node.closest('.message-list'), rootMargin: '240px 0px' });
+      const root = node.closest('.message-list');
+      observer.current = typeof IntersectionObserver === 'undefined'
+        ? legacyObserver(root, observed.current, () => schedule.current())
+        : new IntersectionObserver(entries => {
+          for (const entry of entries) observed.current.get(entry.target)?.(entry.isIntersecting);
+          schedule.current();
+        }, { root, rootMargin: '240px 0px' });
     }
     observed.current.set(node, requested);
     observer.current.observe(node);
@@ -119,12 +144,16 @@ export function useTimelineImages(
     observer.current = null;
     observed.current.clear();
   }, []);
-  const key = JSON.stringify(attachments.map(({ path, source }) => ({ path, source })));
-  const stableAttachments: ImageAttachment[] = useMemo(() => JSON.parse(key), [key]);
-  const latest = useRef(stableAttachments);
-  latest.current = stableAttachments;
-  const rememberImage = useCallback((path: string, url: string, failure?: string) => {
+  const byPath = useMemo(() => new Map(attachments.map(item => [item.path, item])), [attachments]);
+  const latest = useRef(byPath);
+  latest.current = byPath;
+  const rememberImage = useCallback((path: string, url: string, failure?: string, permanent?: boolean) => {
     if (demand.current.scope !== scope) return;
+    unavailable.delete(path);
+    if (permanent) {
+      unavailable.set(path, Date.now() + 60_000);
+      if (unavailable.size > 48) unavailable.delete(unavailable.keys().next().value!);
+    }
     const visible = new Set(demand.current.paths.keys());
     setCache(current => {
       const urls = cachePreview(current.scope === scope ? current.urls : {}, path, url, visible);
@@ -133,19 +162,20 @@ export function useTimelineImages(
       if (failure) failures[path] = failure;
       return { scope, urls, failures };
     });
-  }, [scope]);
+  }, [scope, unavailable]);
   useEffect(() => {
     if (!online) return;
     const controller = new AbortController();
     const attempted = new Set<string>();
     const paths = demand.current.paths;
-    const eager = typeof IntersectionObserver === 'undefined';
-    const enqueue = timelineImageQueue(request, controller.signal, rememberImage, path => eager || paths.has(path));
+    const eager = () => typeof IntersectionObserver === 'undefined' && !observer.current && !window.requestAnimationFrame;
+    const enqueue = timelineImageQueue(request, controller.signal, rememberImage, path => eager() || paths.has(path));
     schedule.current = retryPath => {
       // Keep the queue and any other in-flight previews alive on manual retry.
       if (retryPath) {
-        const image = latest.current.find(item => item.path === retryPath);
-        if (!image || (!eager && !paths.has(retryPath))) return;
+        const image = latest.current.get(retryPath);
+        if (!image || (!eager() && !paths.has(retryPath))) return;
+        unavailable.delete(retryPath);
         setCache(current => {
           if (current.scope !== scope || current.urls[retryPath] !== '') return current;
           const urls = { ...current.urls }, failures = { ...current.failures };
@@ -156,13 +186,18 @@ export function useTimelineImages(
         void enqueue([image]);
         return;
       }
-      if (!eager) for (const path of attempted) if (!paths.has(path)) attempted.delete(path);
+      const all = eager();
+      if (!all) for (const path of attempted) if (!paths.has(path)) attempted.delete(path);
       const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
-      const batch = latest.current.filter(({path}) => {
-        if ((!eager && !paths.has(path)) || urls[path] || attempted.has(path)) return false;
+      const batch: ImageAttachment[] = [];
+      for (const path of all ? latest.current.keys() : paths.keys()) {
+        if (urls[path] || attempted.has(path)) continue;
+        if (urls[path] === '' && (unavailable.get(path) || 0) > Date.now()) continue;
+        const image = latest.current.get(path);
+        if (!image) continue;
         attempted.add(path);
-        return true;
-      });
+        batch.push(image);
+      }
       if (batch.length) void enqueue(batch);
     };
     schedule.current();
@@ -170,8 +205,8 @@ export function useTimelineImages(
       controller.abort();
       schedule.current = () => {};
     };
-  }, [scope, online, epoch, request, rememberImage]);
-  useEffect(() => { schedule.current(); }, [stableAttachments]);
+  }, [scope, online, epoch, request, rememberImage, unavailable]);
+  useEffect(() => { schedule.current(); }, [attachments]);
   return { attachmentUrls: cache.scope === scope ? cache.urls : {},
     imageFailures: cache.scope === scope ? cache.failures : {}, rememberImage, retryImage, observeImage };
 }

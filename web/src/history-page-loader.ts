@@ -1,3 +1,4 @@
+import { checkAbort } from './browser-compat';
 import type { HistoryPage } from './app-types';
 import type { BridgeRequest } from './bridge-request-manager';
 import { attachLatestAssistantFileChanges, historyItems, mergeHistorySnapshot, prependHistoryPage, type TimelineItem } from './history-utils';
@@ -14,10 +15,27 @@ export async function loadOlderHistory(
   const skipped: string[] = [];
   const pages: TimelineItem[][] = [];
   let merged = current;
+  type Result = Awaited<ReturnType<typeof loadHistoryPage>>;
+  let last: Result | undefined;
+  const finish = (result: Result, partialError?: Error) => {
+    const page = replies.length || skipped.length
+      ? { ...result.page, questionReplies: replies, skippedQuestionIds: skipped }
+      : result.page;
+    const mergeOlder = (view: TimelineItem[]) => view === current ? merged :
+      pages.reduce((rows, earlier) => prependHistoryPage(earlier, rows), view);
+    return { ...result, page, partialError, mergeOlder };
+  };
   for (;;) {
-    signal.throwIfAborted();
+    checkAbort(signal);
     seen.add(cursor);
-    const result = await loadHistoryPage(request, threadId, cursor, limit, undefined, undefined, signal);
+    let result: Result;
+    try {
+      result = await loadHistoryPage(request, threadId, cursor, limit, undefined, undefined, signal);
+    } catch (error) {
+      checkAbort(signal);
+      if (!last) throw error;
+      return finish(last, error instanceof Error ? error : Error('history_unavailable'));
+    }
     const { page, items } = result;
     const next = page.nextCursor;
     if (next && seen.has(next)) throw Error('history_cursor_stalled');
@@ -25,18 +43,10 @@ export async function loadOlderHistory(
     // Keep the extra text, but keep going so the reader sees an earlier row.
     pages.push(items);
     merged = prependHistoryPage(items, merged);
-    if (!next || seen.size >= 8 || performance.now() >= until || merged.length > current.length) {
-      if (replies.length || skipped.length) result.page = {
-        ...page,
-        questionReplies: [...(page.questionReplies || []), ...replies],
-        skippedQuestionIds: [...(page.skippedQuestionIds || []), ...skipped],
-      };
-      const mergeOlder = (view: TimelineItem[]) => view === current ? merged :
-        pages.reduce((rows, earlier) => prependHistoryPage(earlier, rows), view);
-      return { ...result, mergeOlder };
-    }
+    last = result;
     if (page.questionReplies) replies.unshift(...page.questionReplies);
     if (page.skippedQuestionIds) skipped.unshift(...page.skippedQuestionIds);
+    if (!next || seen.size >= 8 || performance.now() >= until || merged.length > current.length) return finish(result);
     cursor = next;
   }
 }
@@ -75,7 +85,7 @@ export async function loadHistoryPage(
   const results = await Promise.allSettled([
     (firstPage ? Promise.resolve(firstPage) : request<HistoryPage>('session.turns.list',
       { threadId, cursor, limit, mode: 'conversation' }, { signal, timeoutMs: 20_000 })).then(page => {
-      signal?.throwIfAborted();
+      checkAbort(signal);
       projected = project(page);
       if (!cursor) onConversation?.({ page, items: projected });
       return page;
@@ -90,7 +100,7 @@ export async function loadHistoryPage(
     }).catch(() => null),
   ]);
   clearTimeout(fallback);
-  signal?.throwIfAborted();
+  checkAbort(signal);
   const historyFailed = results[0].status === 'rejected';
   const live = results[1].status === 'fulfilled' ? results[1].value : null;
   const page = results[0].status === 'fulfilled' ? results[0].value : live;
@@ -121,13 +131,17 @@ export async function loadHistoryPage(
   // summary back into a running task just because the live read finished first.
   const newest = page.turns[0];
   const liveId = snapshot.activityId || snapshot.turns[0]?.id;
-  const completed = newest?.id === liveId && /^(completed|failed)$/.test(newest.status || '')
+  const pageId = page.activityId || newest?.id;
+  const laterRollout = page.source === 'rolloutPage' && snapshot.source === 'rolloutTail'
+    && page.fileSize !== undefined && snapshot.fileSize !== undefined && page.fileSize > snapshot.fileSize;
+  const completed = newest && pageId === liveId && /^(completed|failed)$/.test(newest.status || '')
     && snapshot.turns[0]?.status === 'inProgress';
-  const summaryHasNewerTurn = newest?.id !== liveId && page.turns.some((turn) => turn.id === liveId);
+  const summaryHasNewerTurn = pageId !== liveId && (page.turns.some(turn => turn.id === liveId)
+    || (laterRollout && !!page.activityId));
   return {
     historyFailed,
     page, snapshot: summaryHasNewerTurn ? page
-      : completed ? { ...snapshot, compactionStartedAt: null, turns: [{ ...snapshot.turns[0], status: newest.status }] } : snapshot,
+      : completed ? { ...snapshot, compactionStartedAt: null, turns: [{ ...snapshot.turns[0], status: newest.status }, ...snapshot.turns.slice(1)] } : snapshot,
     items: mergeHistorySnapshot(current, combined, turnIds, { partial: true }),
   };
 }

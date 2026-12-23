@@ -1,8 +1,15 @@
 import { t } from './i18n';
 
+export function persistentPreviewFailure(error: unknown) {
+  return error instanceof Error && /^(?:(?:local_image|generated_image|attachment)_(?:path_invalid|path_not_allowed|(?:preview_)?(?:not_found|too_large)|content_mismatch)$|(?:EPERM|EACCES)\b)/.test(error.message);
+}
+
 // Never render the connector's raw error, which can include a local path.
 export function previewFailure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
+  if (/^(?:local_image|generated_image|attachment)_path_invalid$/.test(code)) {
+    return t('图片路径无效，请在原电脑确认。', 'Check the image path on the original computer.');
+  }
   if (code === 'request_timeout') return t('图片加载超时，请重试。', 'Image load timed out. Try again.');
   if (/^(?:connector_offline|secure_channel_not_ready|连接未建立|连接已断开|Connection is not established|Connection closed)$/i.test(code)) {
     return t('电脑暂未连接，恢复后可重试。', 'The computer is offline. Retry when it reconnects.');

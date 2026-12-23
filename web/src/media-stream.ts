@@ -2,7 +2,7 @@ import type { BridgeRequest } from './bridge-request-manager';
 import type { OpenedDownload, DownloadFileChunk } from './app-types';
 import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
 import { mediaType } from './file-utils';
-import { runResumableDownloadRequest } from './download-resume';
+import { runResumableDownloadRequest, transferSlot } from './download-resume';
 
 export const mediaLimit = 96 * 1024 * 1024;
 const block = 384 * 1024;
@@ -194,6 +194,7 @@ export async function openStream(
     path,
     confirmed: true,
     media: true,
+    transferSlot: transferSlot(),
   });
   validateDownloadCapability(opened);
   const { downloadId, downloadToken, size } = opened;

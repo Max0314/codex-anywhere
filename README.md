@@ -12,6 +12,10 @@ Conversations, project files and provider credentials stay on the execution node
 
 On mobile, you can retry a timed-out sign-in check without losing the selected computer. Scrolling back skips overlapping pages. Each timed-out thumbnail gets one automatic retry. You can retry a single image without interrupting other previews. With the updated web app and Windows Connector 0.5.0-fribench.25 or later, an established direct link can carry larger session lists and history responses. Interrupted transfers resume over the encrypted relay.
 
+After a slow authorization renewal, the browser reconnects for fresh verification. Interrupted pagination keeps the last successful page. Missing or unreadable images can be retried manually without repeated fetches on scroll. With the updated Web app and Windows Connector .27 or later, different tabs can play or download independently.
+
+The Bridge staggers automatic downloads across reconnects and administrator refreshes. Manual updates and pause commands remain immediate. The Web app checks for new releases on reconnect and while visible. Refresh waits for drafts, pending actions, playback and transfers.
+
 ## Development and releases
 
 Use Node.js 22.12+ and npm. Run `npm ci` for initial setup and [choose tests by affected area](docs/CONTRIBUTING.md#checks-by-affected-area). Use `npm run check` for the full repository checks and `npm run build` for builds.

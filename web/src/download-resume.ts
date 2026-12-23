@@ -1,3 +1,9 @@
+import { makeId } from './browser-compat';
+
+// A browser device identity is shared between tabs. Keep replacements local to this page.
+let slot: string | undefined;
+export const transferSlot = () => slot ??= makeId();
+
 // The budget includes the file-open round trip. Thumbnails never wait.
 export function transferWait(bytes: number, download: boolean) {
   if (bytes < 256 * 1024) return 0;
@@ -25,7 +31,7 @@ type WaitForDownloadOptions = {
   signal: AbortSignal;
   isReady: () => boolean;
   onPause?: () => void;
-  wait?: (signal: AbortSignal) => Promise<void>;
+  wait?: (signal: AbortSignal, delay?: number) => Promise<void>;
 };
 
 type ResumableDownloadRequestOptions<T> = WaitForDownloadOptions & {
@@ -60,6 +66,7 @@ export async function runResumableDownloadRequest<T>({
   wait = waitForResumeCheck,
 }: ResumableDownloadRequestOptions<T>) {
   let recovering = false;
+  let failures = 0;
   while (true) {
     if (!isReady()) recovering = true;
     await waitForDownloadReady({ signal, isReady, onPause, wait });
@@ -74,7 +81,8 @@ export async function runResumableDownloadRequest<T>({
       if (!isRetryableDownloadInterruption(error)) throw error;
       onPause?.();
       recovering = true;
-      await wait(signal);
+      if (isReady() && ++failures >= 4) throw error;
+      await wait(signal, 400 * 2 ** Math.max(0, failures - 1));
     }
   }
 }
@@ -85,7 +93,7 @@ export function isRetryableDownloadInterruption(error: unknown) {
     .test(message.trim());
 }
 
-function waitForResumeCheck(signal: AbortSignal) {
+function waitForResumeCheck(signal: AbortSignal, delay = 400) {
   return new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
@@ -102,6 +110,6 @@ function waitForResumeCheck(signal: AbortSignal) {
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    timer = setTimeout(finish, 400);
+    timer = setTimeout(finish, delay);
   });
 }

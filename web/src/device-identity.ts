@@ -1,3 +1,4 @@
+import { checkAbort } from './browser-compat';
 import {
   createDeviceAuthProof,
   createDeviceIdentity,
@@ -25,7 +26,7 @@ export type BrowserAccount = { key: string; migrateLegacy: boolean; identity: De
 const accountIdentities = new Map<string, Promise<DeviceIdentity>>();
 
 export function prepareAccountIdentity(key: string, migrateLegacy: boolean, signal?: AbortSignal): Promise<DeviceIdentity> {
-  signal?.throwIfAborted();
+  checkAbort(signal);
   const pending = accountIdentities.get(key);
   if (pending) return pending;
   const open = new Promise<DeviceIdentity>((resolve, reject) => {

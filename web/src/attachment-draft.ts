@@ -1,5 +1,6 @@
 import { useCallback, useState, type SetStateAction } from 'react';
 import { MAX_UPLOAD_BYTES } from '../../src/shared/file-upload';
+import { makeId } from './browser-compat';
 import { isUploadImage } from './image-utils';
 import { t } from './i18n';
 
@@ -49,11 +50,11 @@ export function useAttachmentDraft(key = '') {
   }, [setDraft]);
   const add = useCallback((files: File[]) => {
     if (!files.length) return;
-    const choices = files.map(file => ({ id: crypto.randomUUID(), file }));
+    const choices = files.map(file => ({ id: makeId(), file }));
     setDraft(current => appendAttachments(current.items, choices));
   }, [setDraft]);
   const cite = useCallback((files: ConversationFile[]) => {
-    const choices = files.map(file => ({ id: crypto.randomUUID(), file, reference: true as const }));
+    const choices = files.map(file => ({ id: makeId(), file, reference: true as const }));
     setDraft(current => appendAttachments(current.items, choices));
   }, [setDraft]);
   const remove = useCallback((id: string) => setItems(items => items.filter(item => item.id !== id)), [setItems]);

@@ -327,22 +327,15 @@ export function mergeHistorySnapshot(
   const crossSourceMatches = matchCrossSourceMessages(current, latest);
   const optimisticUserMatches = matchOptimisticUsers(current, latest, crossSourceMatches);
   const matchedOptimisticUserIds = new Set([...optimisticUserMatches.values()].map(item => item.id));
-  const persistedIdentities = new Map<string, TimelineItem[]>();
+  const persistedIdentities = snapshotIndex(current);
   const claimedIds = new Set<string>();
   const occupiedIds = new Set([...current, ...latest].map((item) => item.id));
-  for (const item of current) {
-    const identity = persistedSnapshotIdentity(item);
-    if (!identity) continue;
-    const matches = persistedIdentities.get(identity) || [];
-    matches.push(item);
-    persistedIdentities.set(identity, matches);
-  }
   const hydratedLatest = latest.map((item, index) => {
     // Rollout offsets and live-tail indexes change on each read. Keep the DOM
     // identity of the same persisted message, including its loaded image.
     const candidates = persistedIdentities.get(persistedSnapshotIdentity(item));
-    while (candidates?.length && claimedIds.has(candidates[0].id)) candidates.shift();
-    let persisted = item.compaction || item.compactionProgress ? undefined : candidates?.shift();
+    let persisted = item.compaction || item.compactionProgress ? undefined :
+      candidates?.find(previous => !claimedIds.has(previous.id) && compatibleTurns(previous, item));
     const crossSource = crossSourceMatches.get(index);
     if (!persisted && crossSource && !claimedIds.has(crossSource.id)) persisted = crossSource;
     if (!persisted && options.partial) {
@@ -397,9 +390,7 @@ export function mergeHistorySnapshot(
     return hydrated;
   });
   const persistedItems = new Set(hydratedLatest.map(messageIdentity));
-  const persistedSnapshotItems = new Set(hydratedLatest
-    .map(persistedSnapshotIdentity)
-    .filter(Boolean));
+  const persistedSnapshotItems = snapshotIndex(hydratedLatest);
   const persistedProgressByTurn = new Map<string, string[]>();
   for (const item of hydratedLatest) {
     if (item.kind !== 'progress' || !item.historyTurnId) continue;
@@ -466,7 +457,7 @@ export function mergeHistorySnapshot(
     && !carriedProgressIds.has(item.id)
     && !duplicateFinalProgressIds.has(item.id)
     && !coveredTransientProgressIds.has(item.id)
-    && !(persistedSnapshotIdentity(item) && persistedSnapshotItems.has(persistedSnapshotIdentity(item)))
+    && !persistedSnapshotItems.get(persistedSnapshotIdentity(item))?.some(next => compatibleTurns(item, next))
     && !(item.historyTurnId && latestTurnIds.has(item.historyTurnId) && !item.transient)
     && !(introducesNewTurn && item.transient && item.kind === 'assistant')
     && !(item.transient && (item.kind === 'user'
@@ -535,8 +526,25 @@ function timelineTime(item: TimelineItem) {
   return Number.isFinite(time) ? time : null;
 }
 
+function compatibleTurns(a: TimelineItem, b: TimelineItem) {
+  const left = a.historyTurnId, right = b.historyTurnId;
+  return !left || !right || left === right || /^(tail|rollout):/.test(left) || /^(tail|rollout):/.test(right);
+}
+
+function snapshotIndex(items: TimelineItem[]) {
+  const rows = new Map<string, TimelineItem[]>();
+  for (const item of items) {
+    const key = persistedSnapshotIdentity(item);
+    if (!key) continue;
+    const matches = rows.get(key);
+    if (matches) matches.push(item);
+    else rows.set(key, [item]);
+  }
+  return rows;
+}
+
 function samePersistedMessage(previous: TimelineItem, next: TimelineItem) {
-  if (previous.transient || next.transient || messageIdentity(previous) !== messageIdentity(next)) return false;
+  if (previous.transient || next.transient || !compatibleTurns(previous, next) || messageIdentity(previous) !== messageIdentity(next)) return false;
   const before = timelineTime(previous);
   const after = timelineTime(next);
   if (before != null && after != null) return before === after
@@ -548,6 +556,7 @@ function samePersistedMessage(previous: TimelineItem, next: TimelineItem) {
 export function prependHistoryPage(older: TimelineItem[], current: TimelineItem[]) {
   if (!older.length) return current;
   const ids = new Set(current.map((item) => item.id));
+  if (older.every(item => ids.has(item.id))) return current;
   const crossSourceMatches = matchCrossSourceMessages(current, older);
   const expand = (items: TimelineItem[]) => items.flatMap((owner) => (
     owner.progressParts?.length && plainProgress(owner)
@@ -555,9 +564,9 @@ export function prependHistoryPage(older: TimelineItem[], current: TimelineItem[
       : [{ item: owner, owner }]
   ));
   const saved = expand(current);
-  const snapshots = new Set(saved.map(({ item }) => persistedSnapshotIdentity(item)).filter(Boolean));
+  const snapshots = snapshotIndex(saved.map(({ item }) => item));
   const incoming = expand(older.filter((item, index) => !ids.has(item.id) && !crossSourceMatches.has(index)))
-    .filter(({ item }) => !(persistedSnapshotIdentity(item) && snapshots.has(persistedSnapshotIdentity(item))));
+    .filter(({ item }) => !snapshots.get(persistedSnapshotIdentity(item))?.some(previous => compatibleTurns(previous, item)));
   if (!incoming.length) return current;
   // A live tail can reach further back than the initial history page. Insert
   // overlapping pages chronologically instead of placing every row before it.
@@ -611,9 +620,11 @@ function matchCrossSourceMessages(current: TimelineItem[], latest: TimelineItem[
     && item.historyTurnId && !/^(tail|rollout):/.test(item.historyTurnId)
     && (item.kind === 'user' || item.kind === 'assistant')
     ? `${item.historyTurnId}\0${messageIdentity(item)}\0${JSON.stringify(item.contexts || [])}` : '';
+  const turns = new Set(latest.map(item => item.historyTurnId));
   const group = (items: TimelineItem[]) => {
     const groups = new Map<string, number[]>();
     items.forEach((item, index) => {
+      if (!turns.has(item.historyTurnId)) return;
       const identity = key(item);
       if (!identity) return;
       const indexes = groups.get(identity) || [];
@@ -658,22 +669,34 @@ function matchOptimisticUsers(current: TimelineItem[], latest: TimelineItem[], c
   return matches;
 }
 
+// Projected rows are immutable once published. Keep normalized keys only
+// for the lifetime of a row, without holding old conversations in memory.
+const messageKeys = new WeakMap<TimelineItem, string>();
+const snapshotKeys = new WeakMap<TimelineItem, string>();
 function messageIdentity(item: TimelineItem) {
-  return `${messageContentIdentity(item)}\0${item.attachment?.path || ''}\0${item.visualization?.path || ''}`;
+  const cached = messageKeys.get(item);
+  if (cached) return cached;
+  const key = `${messageContentIdentity(item)}\0${item.attachment?.path || ''}\0${item.visualization?.path || ''}`;
+  messageKeys.set(item, key);
+  return key;
 }
 
 function persistedSnapshotIdentity(item: TimelineItem) {
   if (item.transient || item.completedAt == null) return '';
+  const cached = snapshotKeys.get(item);
+  if (cached) return cached;
   const rawTime = item.completedAt;
   const completedAt = typeof rawTime === 'number'
     ? (rawTime < 10_000_000_000 ? rawTime * 1_000 : rawTime)
     : Date.parse(String(rawTime));
   if (!Number.isFinite(completedAt)) return '';
-  return [
+  const key = [
     messageIdentity(item),
     String(completedAt),
     JSON.stringify(item.contexts || []),
   ].join('\0');
+  snapshotKeys.set(item, key);
+  return key;
 }
 
 function messageContentIdentity(item: TimelineItem) {
@@ -702,6 +725,7 @@ export function attachmentRegistryKey(
   return `${environmentId}\0${threadId}\0${canonicalMessageText(text)}`;
 }
 
+const attachmentKeys = new WeakMap<TimelineItem, { scope: string; key: string; legacy?: string }>();
 export function resolveTimelineAttachment(
   item: TimelineItem,
   threadId: string | null,
@@ -709,11 +733,17 @@ export function resolveTimelineAttachment(
   environmentId = 'personal-pc',
 ) {
   if (item.attachment) return item.attachment;
-  if (!threadId) return undefined;
-  return knownAttachments[attachmentRegistryKey(threadId, item.text, environmentId)]
-    || (environmentId === 'personal-pc'
-      ? knownAttachments[`${threadId}\0${canonicalMessageText(item.text)}`]
-      : undefined);
+  // Only outgoing messages are registered. An assistant quoting a prompt
+  // must not inherit its attachment.
+  if (!threadId || item.kind !== 'user') return undefined;
+  const scope = `${environmentId}\0${threadId}\0`;
+  let keys = attachmentKeys.get(item);
+  if (!keys || keys.scope !== scope) {
+    const text = canonicalMessageText(item.text);
+    keys = { scope, key: scope + text, legacy: environmentId === 'personal-pc' ? threadId + '\0' + text : undefined };
+    attachmentKeys.set(item, keys);
+  }
+  return knownAttachments[keys.key] || (keys.legacy ? knownAttachments[keys.legacy] : undefined);
 }
 
 type AttachmentAccount = { key: string; migrateLegacy: boolean };

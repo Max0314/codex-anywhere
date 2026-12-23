@@ -2,6 +2,7 @@ import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type UploadedFile } from '../../s
 import { fileToBase64, isUploadImage, prepareImageFile, type UploadedImage } from './image-utils';
 import type { BridgeRequest, BridgeRequestOptions } from './bridge-request-manager';
 import { isRetryableDownloadInterruption } from './download-resume';
+import { makeId } from './browser-compat';
 import type { ConversationFile, DraftAttachment } from './attachment-draft';
 import type { PendingAttachment } from './app-types';
 import type { ImageUploadState } from './image-upload-progress';
@@ -32,7 +33,7 @@ async function uploadRequest<T>(
   checkpoint: UploadCheckpoint, current: () => boolean, connection: UploadConnection,
   paused: () => void, options?: BridgeRequestOptions,
 ): Promise<T> {
-  const requestId = checkpoint.requestId ??= crypto.randomUUID();
+  const requestId = checkpoint.requestId ??= makeId();
   const until = Date.now() + 120_000;
   while (current() && !connection.signal?.aborted) {
     try {
@@ -86,7 +87,7 @@ export async function uploadFile(
         next=Math.min(file.size,offset+UPLOAD_CHUNK_BYTES);
         const data=await fileToBase64(new File([file.slice(offset,next)],file.name));
         check();
-        const part=parts.get(offset)??{offset,requestId:crypto.randomUUID()};
+        const part=parts.get(offset)??{offset,requestId:makeId()};
         parts.set(offset,part);
         // Only retire the id once every preceding write was also acknowledged.
         const flight=uploadRequest<{nextOffset:number}>(request,'file.upload.chunk',{uploadId,offset,data},

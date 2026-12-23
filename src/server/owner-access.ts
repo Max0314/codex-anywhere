@@ -79,6 +79,8 @@ export class OwnerAccess {
   readonly rollout: WindowsRollout;
   readonly notices: TaskNotices;
   private state: State;
+  private indexedDevices?: Device[];
+  private deviceIndex?: Map<string, Device>;
   private intents = new Map<string, Intent>();
   private counts = new Map<string, { start: number; count: number }>();
   private checks = new Map<string, Promise<any>>();
@@ -406,16 +408,17 @@ export class OwnerAccess {
     };
   }
   valid(lease: OwnerLease) {
+    return Date.now() < lease.expires && this.authorized(lease);
+  }
+  private authorized(lease: OwnerLease) {
+    // persist replaces the snapshot. Only index device lookups, never cache a decision.
+    if (this.indexedDevices !== this.state.devices) {
+      this.indexedDevices = this.state.devices;
+      this.deviceIndex = new Map(this.indexedDevices.map(d => [d.role + ":" + d.id, d]));
+    }
+    const current = this.deviceIndex!.get(lease.device.role + ":" + lease.device.id);
     if (lease.legacy)
-      return (
-        Date.now() < lease.expires &&
-        !this.state.devices.some(
-          (d) => d.role === "connector" && d.id === lease.device.id,
-        )
-      );
-    const current = this.state.devices.find(
-      (d) => d.id === lease.device.id && d.role === lease.device.role,
-    );
+      return !current;
     return (
       Boolean(
         current && !current.revoked && current.sub === lease.device.sub && this.admits(current.sub) && current.revision === lease.revision,
@@ -423,8 +426,7 @@ export class OwnerAccess {
       !lease.device.revoked &&
       lease.device.revision === lease.revision &&
       (!lease.sessionHash ||
-        !this.state.sessions[lease.sessionHash]?.revoked) &&
-      Date.now() < lease.expires
+        !this.state.sessions[lease.sessionHash]?.revoked)
     );
   }
   async renew(lease: OwnerLease) {
@@ -447,7 +449,8 @@ export class OwnerAccess {
       )
         fail(403, "connector_authorization_expired");
     }
-    if (!this.valid(lease)) fail(403, "authorization_changed");
+    if (!this.authorized(lease)) fail(403, "authorization_changed");
+    if (Date.now() >= lease.expires) fail(503, "lease_expired");
     lease.expires = Date.now() + (lease.sessionHash ? 5000 : 30000);
   }
   releaseGrant(lease: OwnerLease, target?: string, channel?: string) {

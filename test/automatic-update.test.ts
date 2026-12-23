@@ -151,7 +151,7 @@ test('a stable manifest replacement notifies a connected device exactly once', a
     rmSync(dir, { recursive: true, force: true });
   }
 });
-test('a stable push paces automatic downloads and keeps reconnect, manual actions and pause immediate', async t => {
+test('stable pushes, reconnects and refreshes share pacing, manual actions and pause stay immediate', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1000 });
   const dir = mkdtempSync(join(tmpdir(), 'rollout-pacing-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -180,9 +180,19 @@ test('a stable push paces automatic downloads and keeps reconnect, manual action
   assert.deepEqual(sent, ['a/refresh','b/refresh']);
   await rollout.action('member', {action:'install',id:'c'});
   rollout.receive(devices[3],report,true);
+  assert.deepEqual(sent, ['a/refresh','b/refresh','c/install']);
+  t.mock.timers.tick(60_000);
+  rollout.flush();
+  assert.deepEqual(sent, ['a/refresh','b/refresh','c/install','d/refresh']);
+  rollout.receive(devices[3], {...report,phase:'downloading'}, false);
+  t.mock.timers.tick(60_000);
+  rollout.flush();
+  rollout.receive(devices[4], {...report,phase:'downloading'}, false);
+  await rollout.action('owner', {action:'refresh'});
   t.mock.timers.tick(60_000);
   rollout.flush();
   assert.deepEqual(sent, ['a/refresh','b/refresh','c/install','d/refresh','e/refresh']);
+  for (const device of devices.slice(3)) rollout.receive(device, {...report,phase:'waiting'}, false);
   sent.length = 0;
   publish(3);
   assert.deepEqual(sent,['a/refresh']);
@@ -191,6 +201,17 @@ test('a stable push paces automatic downloads and keeps reconnect, manual action
   t.mock.timers.tick(60_000);
   rollout.flush();
   assert.equal(sent.length, 6);
+  for (const pc of devices) rollout.receive(pc, {...report, phase:'paused'}, false);
+  sent.length = 0;
+  await rollout.action('owner', {action:'resume'});
+  assert.deepEqual(sent, ['a/refresh']);
+  rollout.receive(devices[0], {...report, phase:'downloading'}, true);
+  assert.deepEqual(sent, ['a/refresh', 'a/refresh']);
+  rollout.receive(devices[1], {...report, phase:'downloading'}, true);
+  assert.equal(sent.length, 2);
+  rollout.receive(devices[0], {...report,phase:'waiting'}, false);
+  rollout.flush();
+  assert.equal(sent.at(-1), 'b/refresh');
 });
 test('idle window restarts during transfers and checks again before authorizing the installer', async () => {
   const { u, state } = fixture();

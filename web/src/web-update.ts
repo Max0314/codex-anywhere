@@ -70,16 +70,24 @@ export function useWebUpdate(enabled: boolean, epoch: number, hasWork: () => boo
       } catch { /* The next foreground or connection event retries. */ }
       finally { clearTimeout(timeout); active = undefined; }
     };
-    check.current = probe;
+    const checkNow = () => {
+      if (performance.now() - lastCheck > 3000) lastCheck = -Infinity;
+      void probe();
+    };
+    check.current = checkNow;
+    window.addEventListener('ca:chunk-failed', checkNow);
+    window.addEventListener('vite:preloadError', checkNow);
     const events = ['pointerdown', 'keydown', 'input', 'scroll'];
     for (const name of events) document.addEventListener(name, activity, {capture:true, passive:true});
     document.addEventListener('visibilitychange', probe);
     window.addEventListener('pageshow', probe);
     window.addEventListener('online', probe);
-    const interval = setInterval(probe, 600_000);
+    const interval = setInterval(probe, 120_000);
     return () => {
       stopped = true;
       check.current = undefined;
+      window.removeEventListener('ca:chunk-failed', checkNow);
+      window.removeEventListener('vite:preloadError', checkNow);
       active?.abort();
       clearTimeout(retry);
       clearInterval(interval);
