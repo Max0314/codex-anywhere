@@ -737,7 +737,12 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const { attachmentUrls, imageFailures, rememberImage, retryImage, observeImage } = useTimelineImages(
     `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
   );
+  // A streaming text update must not invalidate the preview callback on every
+  // Markdown bubble. Resolve the gallery from the latest list only on a tap.
+  const gallerySource = useRef({ timeline, attachmentUrls });
+  useLayoutEffect(() => { gallerySource.current = { timeline, attachmentUrls }; }, [timeline, attachmentUrls]);
   const openMessageImages = useCallback<OpenMessageImages>((images, path) => {
+    const { timeline, attachmentUrls } = gallerySource.current;
     const turn = timeline.find(item => item.attachment?.source === 'generated' && item.attachment.path === path)?.historyTurnId;
     const generated = turn ? timeline.flatMap(item => item.historyTurnId === turn && item.attachment?.source === 'generated'
       ? [{ ...item.attachment, preview: attachmentUrls[item.attachment.path] }] : []) : [];
@@ -750,7 +755,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         readOriginal: signal => readImageOriginal(image.path, signal),
       })),
     });
-  }, [attachmentUrls, imageScope, readImageOriginal, readPreviewImage, timeline]);
+  }, [imageScope, readImageOriginal, readPreviewImage]);
 
   const refreshSessions = useCallback(async () => {
     const refresh = { environment: environmentIdRef.current, channel: secureChannelRef.current };
