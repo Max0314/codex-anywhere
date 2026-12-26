@@ -3,13 +3,13 @@ import test from 'node:test';
 import { ConversationScroll } from '../web/src/conversation-scroll.js';
 import { mergeHistorySnapshot, prependHistoryPage, type TimelineItem } from '../web/src/history-utils.js';
 
-function viewport() {
+function viewport(elastic = false) {
   let top = 0;
   const rows = [{ id: 'a', y: 0, height: 300 }, { id: 'b', y: 300, height: 300 }, { id: 'c', y: 600, height: 400 }];
   const root = {
     clientHeight: 500, scrollHeight: 1000,
     get scrollTop() { return top; },
-    set scrollTop(value: number) { top = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); },
+    set scrollTop(value: number) { top = Math.max(elastic ? -100 : 0, Math.min(value, this.scrollHeight - this.clientHeight)); },
     getBoundingClientRect: () => ({ top: 100 }),
     querySelectorAll: () => rows.map((row) => ({
       dataset: { timelineId: row.id },
@@ -137,6 +137,33 @@ test('a commit before the scroll event keeps compositor movement and only adds t
   root.scrollTop -= 20;
   controller.restore(root);
   assert.equal(root.scrollTop, 490, 'momentum between commits is preserved');
+});
+
+test('a live update before the first scroll event preserves the swipe and its direction', () => {
+  const { root, controller } = viewport();
+  controller.restore(root);
+  root.scrollTop -= 95;
+  root.scrollHeight += 140;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 405);
+  assert.equal(controller.onScroll(root), true);
+  assert.equal(controller.towardHistory, true);
+  assert.equal(controller.onScroll(root), false);
+  root.scrollTop += 24;
+  assert.equal(controller.onScroll(root), true);
+  assert.equal(controller.towardHistory, false);
+  assert.equal(controller.following, false);
+});
+
+test('an elastic overscroll at the top does not become a permanent page offset', () => {
+  const { root, controller, rows } = viewport(true);
+  controller.pause(root);
+  root.scrollTop = -75;
+  controller.onScroll(root);
+  rows.forEach(row => { row.y += 450; });
+  root.scrollHeight += 450;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 450);
 });
 
 test('passive wheel input after native movement still exposes navigation exactly once', () => {

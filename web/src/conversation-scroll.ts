@@ -23,6 +23,7 @@ function readingIndex(parts: NodeListOf<HTMLElement>, top: number) {
 /** Own scroll corrections so layout changes cannot masquerade as user scrolling. */
 export class ConversationScroll {
   following = true;
+  towardHistory = false;
   forceBottom = false;
   private anchors: Anchor[] = [];
   private lastTop: number | null = null;
@@ -36,6 +37,7 @@ export class ConversationScroll {
 
   reset() {
     this.following = true;
+    this.towardHistory = false;
     this.forceBottom = false;
     this.anchors = [];
     this.lastTop = null;
@@ -109,6 +111,7 @@ export class ConversationScroll {
     // Do not consume the scroll event that exposes the jump button and pagination.
     if (input && this.lastTop !== null && this.lastTop - root.scrollTop >= 1 && !this.clamped(root)) {
       this.pendingScroll = true;
+      this.towardHistory = true;
     }
     this.inputPrepared = input && !this.pendingScroll;
     this.following = false;
@@ -126,6 +129,9 @@ export class ConversationScroll {
     const pending = this.pendingScroll;
     this.pendingScroll = false;
     if (!pending && this.lastTop !== null && Math.abs(root.scrollTop - this.lastTop) < 1) return false;
+    if (this.lastTop !== null && Math.abs(root.scrollTop - this.lastTop) >= 1) {
+      this.towardHistory = root.scrollTop < this.lastTop;
+    }
     this.inputPrepared = false;
     const resized = this.height !== root.scrollHeight || this.windowHeight !== root.clientHeight;
     if (!pending && resized) {
@@ -171,6 +177,12 @@ export class ConversationScroll {
     // moving the conversation. In that case keep following the live edge.
     if (this.inputPrepared && this.lastTop === root.scrollTop) this.following = true;
     this.inputPrepared = false;
+    // Native scrolling may already have left the live edge before the first
+    // scroll event. A simultaneous update must not snap it back to the bottom.
+    if (this.following && !this.forceBottom && !waking && this.lastTop !== null &&
+        this.windowHeight === root.clientHeight && this.lastTop - root.scrollTop >= 1 && !this.clamped(root)) {
+      this.following = false;
+    }
     if (this.forceBottom || this.following) {
       this.forceBottom = false;
       this.following = true;
@@ -187,12 +199,14 @@ export class ConversationScroll {
         const rect = node.getBoundingClientRect();
         if (rect.bottom <= rect.top) continue;
         const delta = rect.top - top - anchor.offset + moved;
-        if (Math.abs(delta) >= 1) root.scrollTop += delta;
+        // A rubber-band offset above the first row isn't part of the history.
+        if (Math.abs(delta) >= 1) root.scrollTop = Math.max(0, root.scrollTop) + delta;
         break;
       }
       // Never replace a good anchor with a temporary shorter snapshot.
       if (Math.abs(moved) >= 1) {
         this.pendingScroll = true;
+        this.towardHistory = moved < 0;
         this.capture(root, true);
         return;
       }

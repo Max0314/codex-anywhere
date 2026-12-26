@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDate,
   isSessionRunning,
@@ -61,15 +61,25 @@ export const SessionSidebar = memo(function SessionSidebar({
   onClose,
   onSelect,
 }: SessionSidebarProps) {
+  const list = useRef<HTMLElement>(null);
+  const [readingOrder, setReadingOrder] = useState<Map<string, number> | null>(null);
+  useLayoutEffect(() => {
+    setReadingOrder(null);
+    if (list.current) list.current.scrollTop = 0;
+  }, [environmentId, engineSelected, search]);
+
   const visibleSessions = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     const matches = query
       ? sessions.filter((session) => `${session.title} ${sessionProjectName(session.cwd, session.project)} ${session.cwd || ''} ${session.preview || ''}`
         .toLocaleLowerCase().includes(query))
       : sessions;
-    return [...matches]
-      .sort((left, right) => sessionUpdatedAt(right.updatedAt) - sessionUpdatedAt(left.updatedAt));
-  }, [search, sessions]);
+    // Keep status and titles fresh without moving cards under the reader's finger.
+    return [...matches].sort((left, right) => {
+      const rank = readingOrder && (readingOrder.get(left.id) ?? readingOrder.size) - (readingOrder.get(right.id) ?? readingOrder.size);
+      return rank || sessionUpdatedAt(right.updatedAt) - sessionUpdatedAt(left.updatedAt);
+    });
+  }, [readingOrder, search, sessions]);
 
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`} aria-label={t('会话列表', 'Session list')}>
@@ -118,7 +128,13 @@ export const SessionSidebar = memo(function SessionSidebar({
         </label>
       )}
       <div className="session-status-legend"><span><i />进行中</span><span><i />完成未读</span></div>
-      <nav className="session-list">
+      <nav className="session-list" ref={list} onScroll={event => {
+        if (event.currentTarget.scrollTop <= 1) {
+          if (readingOrder) setReadingOrder(null);
+        } else if (!readingOrder) {
+          setReadingOrder(new Map(visibleSessions.map((session, index) => [session.id, index])));
+        }
+      }}>
         {visibleSessions.map((session) => {
           const sessionRunning = isSessionRunning(session.status)
             || attention[session.id] === 'running'

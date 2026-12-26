@@ -636,6 +636,8 @@ test('automatic message following tolerates a small mobile bottom offset', () =>
 
 test('older history loads only near the top with another page available', () => {
   assert.equal(shouldLoadOlderHistory({ scrollTop: 80 }, 'next', true, false), true);
+  assert.equal(shouldLoadOlderHistory({ scrollTop: 540, clientHeight: 650 }, 'next', true, false), true);
+  assert.equal(shouldLoadOlderHistory({ scrollTop: 980, clientHeight: 1500 }, 'next', true, false), false);
   assert.equal(shouldLoadOlderHistory({ scrollTop: 220 }, 'next', true, false), false);
   assert.equal(shouldLoadOlderHistory({ scrollTop: 80 }, null, true, false), false);
   assert.equal(shouldLoadOlderHistory({ scrollTop: 80 }, 'next', false, false), false);
@@ -648,15 +650,9 @@ test('top-scroll pagination waits for browsing away from the latest edge without
   assert.doesNotMatch(appSource, /currentScrollTop < previousScrollTop/);
 });
 
-test('older history offers one automatic request, a busy state and a manual retry on empty pages', async t => {
+function timelineTestRoot(t: import('node:test').TestContext) {
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
-  let intersect: (() => void) | undefined;
-  class Observer {
-    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-    observe() { intersect = () => this.callback([{ isIntersecting: true }]); }
-    disconnect() { intersect = undefined; }
-  }
-  for (const [key, value] of Object.entries({ window, document, IntersectionObserver: Observer, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [key, value] of Object.entries({ window, document, IS_REACT_ACT_ENVIRONMENT: true })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, value });
     t.after(() => {
@@ -665,6 +661,41 @@ test('older history offers one automatic request, a busy state and a manual retr
     });
   }
   const root = createRoot(document.getElementById('root')!);
+  return { root, document, window };
+}
+
+test('session refresh keeps cards in place while reading, then restores recency at the top', async t => {
+  const { root, document, window } = timelineTestRoot(t);
+  const render = (time: number, search = '') => act(async () => {
+    root.render(createElement(SessionSidebar, {
+      open: true, environmentId: 'pc', environmentIds: ['pc'], onlineEnvironmentIds: ['pc'],
+      sessions: [{id: 'a', title: 'A', updatedAt: 20}, {id: 'b', title: 'B', updatedAt: time}],
+      selectedThreadId: 'a', executionState: 'idle', attention: {}, search, searchOpen: !!search,
+      onSearchOpenChange() {}, onSearchChange() {}, onEnvironmentChange() {}, onNewSession() {}, onClose() {}, onSelect() {},
+    }));
+  });
+  const scroll = (top: number) => act(async () => {
+    const list = document.querySelector<HTMLElement>('.session-list')!;
+    list.scrollTop = top;
+    list.dispatchEvent(new window.Event('scroll'));
+  });
+  const titles = () => Array.from(document.querySelectorAll('.session-title'), node => node.textContent);
+  try {
+    await render(10);
+    await scroll(140);
+    await render(30);
+    assert.deepEqual(titles(), ['A', 'B']);
+    await scroll(0);
+    assert.deepEqual(titles(), ['B', 'A']);
+    await scroll(100);
+    await render(30, 'A');
+    assert.deepEqual(titles(), ['A']);
+    assert.equal(document.querySelector<HTMLElement>('.session-list')!.scrollTop, 0);
+  } finally { await act(async () => root.unmount()); }
+});
+
+test('empty older pages wait for movement or manual retry instead of chaining batches', async t => {
+  const { root, document } = timelineTestRoot(t);
   const messageListRef = { current: null };
   let requests = 0;
   const render = (auto: boolean, loading = false, failed = false) => act(async () => {
@@ -684,18 +715,17 @@ test('older history offers one automatic request, a busy state and a manual retr
     assert.ok(document.querySelector('.empty-conversation'));
     assert.equal(document.querySelector('.history-skeleton'), null);
     assert.ok(button());
-    assert.equal(intersect, undefined);
     Object.defineProperties(messageListRef.current!, { clientHeight: { value: 400 }, scrollHeight: { value: 800 }, scrollTop: { value: 0 } });
     await render(true);
-    intersect!();
-    intersect!();
+    assert.equal(requests, 0);
+    await act(async () => button().click());
     assert.equal(requests, 1);
     await render(true, true);
-    assert.equal(intersect, undefined);
     assert.equal(button().getAttribute('aria-busy'), 'true');
     assert.ok(button().disabled && button().querySelector('.load-older-spinner'));
+    await render(true);
+    assert.equal(requests, 1, 'remaining near the top does not automatically start another batch');
     await render(true, false, true);
-    assert.equal(intersect, undefined);
     assert.match(button().textContent!, /重试|retry/i);
     assert.equal(button().disabled, false);
     await act(async () => button().click());

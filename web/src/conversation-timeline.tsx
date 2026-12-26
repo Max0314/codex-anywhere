@@ -1,5 +1,5 @@
 import {
-  lazy, memo, useEffect, useMemo, useRef, useState, type RefObject, type UIEventHandler,
+  lazy, memo, useEffect, useMemo, useState, type RefObject, type UIEventHandler,
 } from 'react';
 import {
   resolveTimelineAttachment,
@@ -105,7 +105,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onReadPreviewImage,
   onReadWorkbook,
 }: ConversationTimelineProps) {
-  const olderHistorySentinelRef = useRef<HTMLButtonElement | null>(null);
   const questionAnswers = useMemo(() => new Map([...timeline.flatMap((item) => (
     item.kind === 'user' && (!item.transient || item.completedAt)
       ? (item.questionReplies || []).map((reply) => [reply.questionItemId, reply.answer] as const) : []
@@ -120,26 +119,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   const awaitingVisibleHistory = Boolean(
     threadId && !timeline.length && historyLoading,
   );
-  useEffect(() => {
-    const root = messageListRef.current;
-    const sentinel = olderHistorySentinelRef.current;
-    if (!root || !sentinel || !threadId || !initialHistoryLoaded || !nextCursor
-      || !olderHistoryAutoLoadEnabled
-      || historyLoading || olderHistoryError || typeof IntersectionObserver === 'undefined') return undefined;
-    let requested = false;
-    const observer = new IntersectionObserver((entries) => {
-      if (!requested && root.clientHeight > 0 && root.scrollHeight - root.clientHeight - root.scrollTop > 2
-        && entries.some((entry) => entry.isIntersecting)) {
-        requested = true;
-        onLoadOlder();
-      }
-    }, { root, rootMargin: '160px 0px 0px', threshold: 0 });
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [
-    historyLoading, initialHistoryLoaded, messageListRef, nextCursor, olderHistoryAutoLoadEnabled,
-    olderHistoryError, onLoadOlder, threadId,
-  ]);
 
   const [dismissed, setDismissed]=useState<string[]>([]);
   useEffect(()=>setDismissed([]),[environmentId,threadId]);
@@ -158,7 +137,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         </button>}
         {threadId && initialHistoryLoaded && nextCursor && (
           <button
-            ref={olderHistorySentinelRef}
             className={`load-older${historyLoading ? ' loading' : ''}${olderHistoryError ? ' failed' : ''}`}
             disabled={historyLoading}
             aria-busy={historyLoading}

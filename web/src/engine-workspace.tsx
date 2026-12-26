@@ -567,13 +567,13 @@ export function EngineWorkspace({
                 disabled={busy}
                 onClick={() =>
                   void act(async () => {
+                    if (history.current && viewport.following) viewport.pause(history.current);
+                    setBrowsing(true);
                     const page = await call<Snapshot>("read", {
                       sessionId: id,
                       cursor: olderPage ? olderPage.cursor : snap.nextCursor,
                     });
-                    if (currentId.current === id) {
-                      if (history.current) viewport.pause(history.current);
-                      setBrowsing(true);
+                    if (sameView()) {
                       setEarlier((v) => [...page.items, ...v]);
                       setOlderPage({ cursor: page.nextCursor });
                     }

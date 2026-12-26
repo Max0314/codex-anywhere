@@ -536,7 +536,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       historyTurnId: turnId || activeTurnIdRef.current || undefined,
       completedAt: Date.now(),
     };
-    if (viewport.following) viewport.forceBottom = true;
     setTimeline((current) => appendTimelineNotice(current, item));
     return item.id;
   }, []);
@@ -565,7 +564,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
 
   const appendStream = useCallback((kind: TimelineKind, text: string, sourceItemId = '') => {
     if (!text) return;
-    if (viewport.following) viewport.forceBottom = true;
     const current = streamItemRef.current;
     if (current?.kind === kind) {
       const normalizedSourceItemId = sourceItemId.trim();
@@ -590,7 +588,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const content = parseAssistantMessage(text);
     const visibleText = content.text;
     if (!visibleText) return;
-    if (viewport.following) viewport.forceBottom = true;
     const current = streamItemRef.current;
     const completedAt = Date.now();
     streamItemRef.current = null;
@@ -865,7 +862,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         if (previous >= 0) return items.map((item, i) => i === previous ? { ...item, sourceItemId, text: fullText } : item);
         return [...items, { id: makeId(), kind, text: fullText, sourceItemId, transient: true, historyTurnId: String(payload.turnId || '') }];
       });
-      if (viewport.following) viewport.forceBottom = true;
       return;
     }
     if (message.type === 'auth.pairing') {
@@ -1042,7 +1038,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setTimeline(current => startedAt
         ? startTimelineCompaction(current, String(payload.turnId), startedAt)
         : finishTimelineCompaction(current, String(payload.turnId), Date.now()));
-      if (viewport.following) viewport.forceBottom = true;
     } else if (message.event === 'turn.delta') {
       setLiveActivity('responding');
       appendStream(
@@ -1075,7 +1070,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       const questions = normalizeAsyncQuestions(payload.questions);
       if (!questions) return;
       streamItemRef.current = null;
-      if (viewport.following) viewport.forceBottom = true;
       setTimeline((current) => current.some((item) => item.questions?.[0]?.id === questions[0].id)
         ? current : [...current, {
           id: `questions:${questions[0].id}`, kind: 'assistant', questions,
@@ -1108,7 +1102,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           activity: 'waiting',
           startedAt: current.startedAt || Date.now(),
         }));
-        if (viewport.following) viewport.forceBottom = true;
       }
     } else if (message.event === 'approval.resolved' || message.event === 'approval.cleared') {
       setApproval(current => current?.approvalId === payload.approvalId ? null : current);
@@ -1627,7 +1620,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       if (older) {
         pagedBack.current = true;
-        if (messageListRef.current && !viewport.following) viewport.capture(messageListRef.current);
         setTimeline(older.mergeOlder);
       }
       else {
@@ -1783,7 +1775,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           setExecutionState((current) => current === 'running' || current === 'waiting' ? 'completed' : current);
         }
 
-        if (viewport.following && (historyChanged || page.compactionStartedAt)) viewport.forceBottom = true;
         const latestTurnIds = new Set(latestItems
           .map((item) => item.historyTurnId)
           .filter((turnId): turnId is string => Boolean(turnId)));
@@ -2081,7 +2072,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (!online || !threadId || !nextCursor || olderHistoryLoadingRef.current !== null) return;
     const version = selectedRequestRef.current;
     olderHistoryLoadingRef.current = version;
-    if (messageListRef.current) viewport.pause(messageListRef.current);
+    if (messageListRef.current && viewport.following) viewport.pause(messageListRef.current);
     void loadHistory(threadId, nextCursor, version)
       .finally(() => { if (olderHistoryLoadingRef.current === version) olderHistoryLoadingRef.current = null; });
   }, [loadHistory, nextCursor, threadId, online, viewport]);
@@ -2090,8 +2081,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     const element = messageListRef.current;
     if (!element) return;
     if (!viewport.onScroll(element)) return;
-    const browsingOlder = element.scrollHeight - element.scrollTop - element.clientHeight > 2;
+    const browsingOlder = !viewport.following;
     setOlderHistoryAutoLoadEnabled(browsingOlder);
+    // Only real upward movement can start another batch. A new cursor alone
+    // must not re-trigger a still-visible load button after overlapping pages.
+    if (!viewport.towardHistory) return;
     if (browsingOlder && !olderHistoryError && shouldLoadOlderHistory(
       element, nextCursor, initialHistoryLoaded, historyLoading,
     )) loadOlder();
@@ -2530,7 +2524,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             ownedTurnThreadId: ownedTurnThreadIdRef.current,
             state: 'waiting', activity: 'waiting', startedAt: current.startedAt || Date.now(),
           }));
-          if (!previous && viewport.following) viewport.forceBottom = true;
         } else if (result.activeTurn !== undefined && (result.activeTurn !== null || ownedTurnThreadIdRef.current === threadId)) {
           setApproval(null);
           const restored = restoreOwnedTurn(result.activeTurn, threadId,

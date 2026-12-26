@@ -257,11 +257,11 @@ export function isNearScrollBottom(
 }
 
 export function shouldLoadOlderHistory(
-  metrics: Pick<HTMLElement, 'scrollTop'>,
+  metrics: Pick<HTMLElement, 'scrollTop'> & Partial<Pick<HTMLElement, 'clientHeight'>>,
   nextCursor: string | null,
   initialHistoryLoaded: boolean,
   historyLoading: boolean,
-  threshold = 160,
+  threshold = Math.max(160, Math.min(900, metrics.clientHeight || 0)),
 ) {
   return Boolean(nextCursor) && initialHistoryLoaded && !historyLoading && metrics.scrollTop <= threshold;
 }
