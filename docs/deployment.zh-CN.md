@@ -288,6 +288,9 @@ Desktop 会话位于执行目录之外的 worktree 或其他文件夹时，也�
 保留完整正文，原始推理与工具输出不进入消息列表。本地文件不可读时回退到 app-server 摘要，摘要可能
 缺少过程细节。
 
+在 Codex、Claude 和 OpenCode 会话中，向上翻阅时可以继续接收新输出。加载更早记录或图片时，
+页面会尽量保持正在阅读的段落位置。向下箭头上的小圆点表示有新回复。点击箭头或滑到底部即可恢复自动跟随。
+
 ```bash
 ./scripts/relay.sh status
 ./scripts/relay.sh devices

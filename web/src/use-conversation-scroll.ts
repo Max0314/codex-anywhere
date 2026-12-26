@@ -3,7 +3,7 @@ import { ConversationScroll } from './conversation-scroll';
 
 export function useConversationScroll(
   rootRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>,
-  scope: string, bootstrapPending: boolean, timeline: unknown,
+  scope: string, bootstrapPending: boolean, timeline: unknown, earlier?: unknown,
 ) {
   const controllerRef = useRef<ConversationScroll | null>(null);
   const controller = controllerRef.current ??= new ConversationScroll();
@@ -12,22 +12,29 @@ export function useConversationScroll(
   // diagrams and composer resizing without a second, stale animation-frame jump.
   useLayoutEffect(() => {
     if (rootRef.current) controller.restore(rootRef.current);
-  }, [bootstrapPending, controller, rootRef, scope, timeline]);
+  }, [bootstrapPending, controller, rootRef, scope, timeline, earlier]);
   useEffect(() => {
     const root = rootRef.current;
     const content = contentRef.current;
     if (!root || !content) return undefined;
-    const pauseOnWheel = (event: WheelEvent) => { if (controller.following && event.deltaY < 0) controller.pause(root); };
-    const pauseOnKey = (event: KeyboardEvent) => {
-      if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) controller.pause(root);
+    const pauseOnWheel = (event: WheelEvent) => {
+      if (controller.following && !event.ctrlKey && -event.deltaY > Math.abs(event.deltaX)) controller.pause(root, true);
     };
-    let touchY: number | null = null;
-    const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? null; };
+    const pauseOnKey = (event: KeyboardEvent) => {
+      if (controller.following && !event.defaultPrevented &&
+          !(event.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]') &&
+          ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) controller.pause(root, true);
+    };
+    let origin: Touch | undefined;
+    const touchStart = (event: TouchEvent) => { origin = event.touches.length === 1 ? event.touches[0] : undefined; };
     const touchMove = (event: TouchEvent) => {
-      const next = event.touches[0]?.clientY;
-      if (next == null || touchY == null) return;
-      if (controller.following && next - touchY > 2) controller.pause(root);
-      touchY = next;
+      if (!origin || event.touches.length !== 1) return;
+      const next = event.touches[0];
+      const dy = next.clientY - origin.clientY, dx = Math.abs(next.clientX - origin.clientX);
+      if (Math.max(dx, Math.abs(dy)) < 3) return;
+      if (dx > Math.abs(dy)) { origin = undefined; return; }
+      if (controller.following && dy > 0 && !event.defaultPrevented) controller.pause(root, true);
+      origin = next;
     };
     const visibility = () => {
       if (document.visibilityState === 'hidden') controller.suspend(root);
@@ -36,7 +43,7 @@ export function useConversationScroll(
     const pageHide = () => controller.suspend(root);
     const pageShow = (event: PageTransitionEvent) => { if (event.persisted && document.visibilityState === 'visible') controller.resume(root); };
     const observer = typeof ResizeObserver === 'undefined' ? null
-      : new ResizeObserver(() => controller.restore(root));
+      : new ResizeObserver(() => controller.resize(root));
     observer?.observe(root);
     observer?.observe(content);
     root.addEventListener('wheel', pauseOnWheel, { passive: true });

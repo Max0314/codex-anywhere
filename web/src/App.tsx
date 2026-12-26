@@ -508,12 +508,13 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const addTimeline = useCallback((
     kind: TimelineKind,
     text: string,
-    scroll = true,
+    scroll = kind === 'user',
     transient = false,
     attachment?: ImageAttachment,
   ) => {
     const item = { id: makeId(), kind, text, transient, attachment };
     if (scroll) {
+      setOlderHistoryAutoLoadEnabled(false);
       viewport.following = true;
       viewport.forceBottom = true;
     }
@@ -3040,7 +3041,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
           initialHistoryLoaded={initialHistoryLoaded}
           onRetryHistory={!sessionHelp && headError && online && threadId && !historyLoading && !headPending
             ? () => {
-              if (!pagedBack.current) jumpToLatest();
+              if (!pagedBack.current && viewport.following) jumpToLatest();
               void loadHistory(threadId, null, selectedRequestRef.current, undefined, initialHistoryLoaded);
             } : undefined}
           nextCursor={nextCursor}

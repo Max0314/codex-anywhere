@@ -3,6 +3,8 @@ import { clearPending, engineDraftKey, readPending, settleEngineDraft, type Pend
 import { fileToBase64, prepareImageFile } from "./image-utils";
 import { ImageViewer, type ImageViewerEntry } from "./image-save-dialog";
 import { EngineImage } from "./engine-image";
+import { useConversationScroll } from "./use-conversation-scroll";
+import { JumpLatest } from "./jump-latest";
 import { MessageMarkdown } from "./message-markdown";
 import { TimelineNoticeMarker } from "./message-bubble";
 import { ThreadReferenceContext } from "./thread-references";
@@ -95,9 +97,8 @@ export function EngineWorkspace({
   const activeActions = useRef(new Set<string>());
   const [listOpen, setListOpen] = useState(!id);
   const history = useRef<HTMLDivElement>(null);
-  const lastView = useRef("");
-  const followLatest = useRef(true);
-  const prependHeight = useRef(0);
+  const historyContent = useRef<HTMLDivElement>(null);
+  const [browsing, setBrowsing] = useState(false);
   const [earlier, setEarlier] = useState<Snapshot["items"]>([]);
   const [olderPage, setOlderPage] = useState<{ cursor?: string } | null>(null);
   const live = useRef(true),
@@ -123,18 +124,24 @@ export function EngineWorkspace({
   const currentView = useRef({ key, listOpen });
   currentView.current = { key, listOpen };
   const sameView = () => live.current && currentView.current.key === key && currentView.current.listOpen === listOpen;
+  const reading = !listOpen && !!id && snap?.session.id === id;
+  const viewport = useConversationScroll(history, historyContent, reading ? key : "", !reading, snap?.items, earlier);
   useLayoutEffect(() => {
     const panel = history.current;
-    if (!panel || !snap || snap.session.id !== id || listOpen) return;
-    if (lastView.current !== key) {
-      const saved = sessionStorage.getItem(key + ".scroll");
-      panel.scrollTop = saved === null ? panel.scrollHeight : Number(saved);
-      lastView.current = key;
-    } else if (prependHeight.current) {
-      panel.scrollTop += panel.scrollHeight - prependHeight.current;
-    } else if (followLatest.current) panel.scrollTop = panel.scrollHeight;
-    prependHeight.current = 0;
-  }, [snap, earlier, listOpen, id, key]);
+    setBrowsing(false);
+    if (!panel || !reading) return;
+    const saved = sessionStorage.getItem(key + ".scroll");
+    if (saved !== null && Number(saved) < panel.scrollHeight - panel.clientHeight - 2) {
+      panel.scrollTop = Number(saved);
+      viewport.pause(panel);
+      setBrowsing(true);
+    }
+  }, [reading, key, viewport]);
+  const latest = () => {
+    if (history.current) viewport.latest(history.current);
+    sessionStorage.removeItem(key + ".scroll");
+    setBrowsing(false);
+  };
   const pendingKey = key + ".pending";
   const unresolved = readPending(sessionStorage, pendingKey);
   const legacyKey = "bridge.op." + JSON.stringify([scope, info.instanceId]);
@@ -256,8 +263,6 @@ export function EngineWorkspace({
   }, [id, call, eventBus, online, info.instanceId, refresh]);
   const open = (session: string) => {
     sessionStorage.setItem(viewKey, session);
-    lastView.current = "";
-    prependHeight.current = 0;
     setId(session);
     setEarlier([]);
     setOlderPage(null);
@@ -366,8 +371,10 @@ export function EngineWorkspace({
         destination = engineDraftKey(scope, info.instanceId, result.sessionId);
         if (sameView()) open(result.sessionId);
       }
-    } else
+    } else {
+      latest();
       await write("send", { ...target, ...(await message({ sessionId: id })) }, submission);
+    }
     settleEngineDraft(sessionStorage, key, submittedEdit, destination);
     sessionStorage.removeItem(key + ".provisional");
     if (sameView()) setPhoto(undefined);
@@ -399,7 +406,6 @@ export function EngineWorkspace({
         <button
           onClick={() => {
             setListOpen(true);
-            lastView.current = "";
             sessionStorage.removeItem(viewKey);
             setCreating(false);
           }}
@@ -507,11 +513,15 @@ export function EngineWorkspace({
         </div>
       ) : (
         <>
+          <div className="conversation-history engine-reader">
           <div className="engine-history" ref={history} onScroll={event => {
             const panel = event.currentTarget;
-            followLatest.current = panel.scrollHeight - panel.clientHeight - panel.scrollTop < 32;
-            if (snap && id) sessionStorage.setItem(key + ".scroll", String(panel.scrollTop));
+            if (!reading) return;
+            if (viewport.onScroll(panel)) setBrowsing(!viewport.following);
+            if (viewport.following) sessionStorage.removeItem(key + ".scroll");
+            else sessionStorage.setItem(key + ".scroll", String(panel.scrollTop));
           }}>
+            <div ref={historyContent}>
             {creating ? (
               <label>
                 项目目录
@@ -541,7 +551,8 @@ export function EngineWorkspace({
                       cursor: olderPage ? olderPage.cursor : snap.nextCursor,
                     });
                     if (currentId.current === id) {
-                      prependHeight.current = history.current?.scrollHeight || 0;
+                      if (history.current) viewport.pause(history.current);
+                      setBrowsing(true);
                       setEarlier((v) => [...page.items, ...v]);
                       setOlderPage({ cursor: page.nextCursor });
                     }
@@ -561,7 +572,7 @@ export function EngineWorkspace({
                   [...earlier, ...snap.items].map((m) => [m.id, m]),
                 ).values(),
               ].filter(m => info.engine !== "codex" || m.role !== "user" || m.image || !hiddenInternalContext({ kind:"user", text:m.text })).map((m) => (
-                <article key={m.id} data-role={m.role}>
+                <article key={m.id} data-role={m.role} data-timeline-id={m.notice ? undefined : m.id}>
                   {m.notice ? <TimelineNoticeMarker item={{ id:m.id, kind:"system", text:"", notice:m.notice }} />
                     : m.role === "assistant" ? <div className="markdown-body"><MessageMarkdown text={m.text}
                       threadReferences={info.engine === "codex"} streaming={Boolean(snap.runId)} /></div> : m.text}
@@ -620,6 +631,9 @@ export function EngineWorkspace({
               </button>
             )}
             {snap?.runId && !snap.canStop && <small>如需停止，请在电脑端操作。</small>}
+            </div>
+          </div>
+          {browsing && reading && <JumpLatest key={key} items={snap.items} onLatest={latest} />}
           </div>
           {creating || snap?.canSend ? (
             <form

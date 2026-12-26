@@ -38,7 +38,7 @@ The Web app keeps the current timeline while checking a resumed connection. It c
 
 Late authorization responses cannot extend an expired lease. Expiry alone prompts a fresh connection, while confirmed revocations still block access. A lost image or history response expires independently of other requests. A failed upload body still stops its ordered channel. Pagination retains progress up to a failed read. Missing or denied images are retried on demand or after a short cooldown when visible again.
 
-On mobile wake the Web app verifies the account while retaining the conversation layout. It probes an open socket before replacing it, restores the selected conversation subscription on reconnect, and keeps a reading anchor when older messages arrive. The down arrow returns to live follow.
+On mobile wake the Web app verifies the account while retaining the conversation layout. It probes an open socket before replacing it and restores the selected conversation subscription on reconnect. In Codex, Claude and OpenCode, scroll up to read earlier text while output continues. The view tracks the visible passage as older messages and images load. A dot on the down arrow indicates new assistant output. Tap the arrow or scroll to the bottom to resume following.
 
 After a Codex update, run `npm run build:node` and `node scripts/check-codex-compat.mjs` on the PC. The check lists runtime capabilities for Astra or the default model without opening a chat or sending a message. On Windows it distinguishes Desktop message controls from app-server capabilities. Exit 2 means no compatible Desktop input was detected. It does not verify actual delivery. The mode and speed panels can refresh the inventory. A removed mode can be cleared by following Desktop again.
 

@@ -119,6 +119,95 @@ test('upward input cancels a pending bottom correction and session reset discard
   assert.equal(root.scrollTop, 500);
 });
 
+test('a commit before the scroll event keeps compositor movement and only adds the layout delta', () => {
+  const { root, controller, rows } = viewport();
+  root.scrollTop = 400;
+  controller.pause(root);
+  root.scrollTop -= 70;
+  rows.forEach(row => { row.y += 180; });
+  root.scrollHeight += 180;
+  controller.restore(root);
+  controller.resize(root);
+  assert.equal(root.scrollTop, 510);
+  root.scrollHeight += 50;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 510);
+  assert.equal(controller.onScroll(root), true, 'the original swipe still reaches history pagination');
+  assert.equal(controller.onScroll(root), false);
+  root.scrollTop -= 20;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 490, 'momentum between commits is preserved');
+});
+
+test('passive wheel input after native movement still exposes navigation exactly once', () => {
+  const { root, controller } = viewport();
+  controller.restore(root);
+  root.scrollTop -= 110;
+  controller.pause(root, true);
+  assert.equal(controller.onScroll(root), true);
+  assert.equal(controller.following, false);
+  assert.equal(controller.onScroll(root), false);
+  controller.latest(root);
+  assert.equal(controller.onScroll(root), false);
+  controller.pause(root, true);
+  root.scrollHeight += 40;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 540, 'a gesture consumed by a child must not permanently stop following');
+});
+
+test('a transient shorter snapshot cannot replace the reading anchor or resume following', () => {
+  const { root, controller } = viewport();
+  root.scrollTop = 420;
+  controller.pause(root);
+  root.scrollHeight = 800;
+  root.scrollTop = 300;
+  assert.equal(controller.onScroll(root), false);
+  assert.equal(controller.following, false);
+  controller.restore(root);
+  root.scrollHeight = 1000;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 420);
+  root.scrollHeight = 800;
+  root.scrollTop = 300;
+  controller.restore(root);
+  root.scrollTop = 240;
+  controller.onScroll(root);
+  root.scrollHeight = 1000;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 240, 'new input overrides the preserved position');
+});
+
+test('a nested paragraph beats its list container even when total height is unchanged', () => {
+  const { root, controller } = viewport();
+  let y = 350, reads = 0, scans = 0;
+  const part = (tagName: string, start: () => number, end: number) => ({
+    tagName, isConnected: true, textContent: tagName,
+    getBoundingClientRect() { reads++; return { top: 100 + start() - root.scrollTop, bottom: 100 + end - root.scrollTop }; },
+  });
+  const parts = [part('LI', () => 0, 1000), part('P', () => 0, 350), part('P', () => y, 680)];
+  const row = {
+    dataset: { timelineId: 'list' }, isConnected: true, contains: () => true,
+    getBoundingClientRect: () => ({ top: 100 - root.scrollTop, bottom: 1100 - root.scrollTop }),
+    querySelectorAll: () => { scans++; return parts; },
+  };
+  root.contains = () => true;
+  root.querySelectorAll = (() => [row]) as unknown as HTMLElement['querySelectorAll'];
+  root.scrollTop = 390;
+  controller.pause(root);
+  y += 96;
+  controller.restore(root);
+  assert.equal(root.scrollTop, 486);
+  reads = 0;
+  for (let i = 0; i < 10; i++) {
+    root.scrollHeight += 30;
+    controller.restore(root);
+    controller.resize(root);
+  }
+  assert.equal(root.scrollTop, 486);
+  assert.equal(scans, 1, 'retained passage needs no markup scan on tail updates');
+  assert.equal(reads, 10, 'observer does not repeat the commit measurement');
+});
+
 test('persisted image DOM identities survive moving rollout offsets and overlapping pagination', () => {
   const old: TimelineItem = { id: 'page:1', historyTurnId: 'rollout:1', kind: 'assistant', text: '',
     attachment: { name: 'image.png', path: 'C:/image.png' }, completedAt: 1_800_000_000_000 };

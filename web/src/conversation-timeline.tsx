@@ -7,6 +7,7 @@ import {
   type TimelineItem,
 } from './history-utils';
 import { ChunkBoundary } from './chunk-boundary';
+import { JumpLatest } from './jump-latest';
 import { t } from './i18n';
 import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
 import type { QuestionReply } from '../../src/shared/async-questions';
@@ -227,10 +228,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         </ChunkBoundary>
       </div>
       </div>
-      {olderHistoryAutoLoadEnabled && onLatest && <button className="jump-latest" type="button" onClick={onLatest}
-        aria-label={t('回到最新消息', 'Jump to latest')} title={t('回到最新消息', 'Jump to latest')}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
-      </button>}
+      {olderHistoryAutoLoadEnabled && onLatest &&
+        <JumpLatest key={`${environmentId}:${threadId}`} items={timeline} onLatest={onLatest} />}
     </div>
   );
 });

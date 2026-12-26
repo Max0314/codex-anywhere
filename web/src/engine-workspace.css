@@ -21,7 +21,7 @@ dialog.engine-picker-options {
 .engine-picker-options button:disabled { opacity: .6; cursor: default; }
 .engine-picker-options small { display: block; margin-top: 3px; color: var(--ui-muted, #888); font-size: 11px; }
 .engine-picker-check { color: var(--ui-link, #7baaff); }
-.engine-work button:where(:not(.owner-pc-trigger, .account-quota *)),
+.engine-work button:where(:not(.owner-pc-trigger, .account-quota *, .jump-latest)),
 .engine-work input,
 .engine-work textarea {
   font: inherit;
@@ -66,6 +66,9 @@ dialog.engine-picker-options {
   cursor: default;
   opacity: 0.55;
 }
+.engine-reader { flex: 1; }
+.engine-history { overflow-anchor: none; }
+.engine-history > div { display: flow-root; }
 .engine-history,
 .engine-list {
   flex: 1;
