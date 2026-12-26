@@ -6,10 +6,10 @@ import { ThreadReferenceContext } from './thread-references';
 import { followUpDraft } from './follow-up-draft';
 import { MessageEditDialog, type MessageEditPlan } from './message-edit-dialog';
 import {
-  KeyboardEvent,
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,7 +43,8 @@ import { AttachmentTray } from './attachment-tray';
 import { AttachmentPicker } from './attachment-picker';
 import { AsyncQuestionCard } from './async-question-card';
 import { asReference } from './conversation-files';
-import { useComposerLayout } from './composer-layout';
+import { MessageComposer, CreateSessionButton } from './message-composer';
+import { createTextDraft } from './text-draft';
 import { useFileTransfer } from './file-transfer';
 import { useWebUpdate } from './web-update';
 import { ImageViewer, type ImageViewerEntry, type OpenMessageImages } from './image-save-dialog';
@@ -304,7 +305,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [drawerOpen, setDrawerOpen] = useState(false);
   const swipeRoot = useCallback((shell: HTMLElement | null) => shell ? attachDrawerSwipe(shell, setDrawerOpen) : undefined, []);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt] = useState(createTextDraft);
   const [picker,setPicker] = useState<'current'|'new'>();
   const { items: attachments, add: addAttachments, cite, remove: removeAttachment, setItems: setAttachments, setItemsFor: setAttachmentsFor,
     error: attachmentError, setError: setAttachmentError, hasDraft: hasAttachments } = useAttachmentDraft(draftKey(environmentId, threadId));
@@ -357,7 +358,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const [restoreError, setRestoreError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<{ session: Session; environmentId: string } | null>(null);
   const deletedSessionsRef = useRef(new Map<string, Set<string>>());
-  const [newSessionPrompt, setNewSessionPrompt] = useState('');
+  const [newSessionPrompt] = useState(createTextDraft);
   const [firstOptions,setFirstOptions] = useState<{model:string;plan:boolean;persistent:boolean}>();
   const [firstMode,setFirstMode] = useState('');
   const [newEditor,setNewEditor] = useState(false);
@@ -369,8 +370,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setPicker(undefined);
     setNewEditor(false);
     setNewSessionDialogOpen(false);
+    newSessionPrompt.set('');
     setNewAttachments([]);
-  }, [setNewAttachments]);
+  }, [newSessionPrompt, setNewAttachments]);
   const [newSessionError, setNewSessionError] = useState('');
   const [connectionEpoch, setConnectionEpoch] = useState(0);
   const [resumeEpoch, setResumeEpoch] = useState(0);
@@ -639,7 +641,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const fileAccess = { scope: imageScope, progress: fileDownload, readFile: readViewerFile,
     readDetails: readFileDetails, cancel: cancelFileDownload };
   const { readVisualization, readTextFile, readTurnDiff, readPreviewImage } = useFilePreviews(request, threadId, imageScope);
-  const { expanded, setExpanded, multiline } = useComposerLayout(composerInput,prompt,imageScope);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => setExpanded(false), [imageScope]);
   useEffect(()=>setPicker(undefined),[imageScope,online]);
   useEffect(()=>{
     if (!newEditor || !newSessionDialogOpen) return;
@@ -1820,9 +1823,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     }
     const previousKey = draftKey(environmentIdRef.current, threadIdRef.current);
     if (!switchingPc) {
-      if (prompt) textDrafts.current.set(previousKey, prompt); else textDrafts.current.delete(previousKey);
+      if (prompt.get()) textDrafts.current.set(previousKey, prompt.get()); else textDrafts.current.delete(previousKey);
     }
-    setPrompt(textDrafts.current.get(draftKey(environmentIdRef.current, nextThreadId)) || '');
+    prompt.set(textDrafts.current.get(draftKey(environmentIdRef.current, nextThreadId)) || '');
     pauseUpload();
     cancelFileDownload();
     selectedRequestRef.current += 1;
@@ -1888,7 +1891,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     ownedTurnThreadIdRef.current = null;
     setOnline(false);
     const previousKey = draftKey(environmentIdRef.current, threadIdRef.current);
-    if (prompt) textDrafts.current.set(previousKey, prompt); else textDrafts.current.delete(previousKey);
+    if (prompt.get()) textDrafts.current.set(previousKey, prompt.get()); else textDrafts.current.delete(previousKey);
     setEnvironmentId(nextEnvironmentId);
     environmentIdRef.current = nextEnvironmentId;
     storeSelectedEnvironmentId(nextEnvironmentId);
@@ -1938,7 +1941,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setNewEditor(false);
     const savedMode = normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current));
     setNewSessionPermissionMode(savedMode === 'full' && !connectorStatus?.capabilities.fullAccess ? 'ask' : savedMode);
-    setNewSessionPrompt('');
+    newSessionPrompt.set('');
     setNewAttachments([]);
     setNewSessionError('');
     setSearchOpen(false);
@@ -1965,7 +1968,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     setSessions((current) => current.filter((session) => session.id !== target.id));
     updateSessionAttention((current) => { const next = { ...current }; delete next[target.id]; return next; });
     if (threadIdRef.current === target.id) {
-      setPrompt(''); setAttachments([]); setRenameDialogOpen(false);
+      prompt.set(''); setAttachments([]); setRenameDialogOpen(false);
       selectSession(null);
     }
   }, [archiveTarget, request, selectSession, updateSessionAttention]);
@@ -2026,7 +2029,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       return next;
     });
     if (threadIdRef.current === id) {
-      setPrompt('');
+      prompt.set('');
       setAttachments([]);
       setRenameDialogOpen(false);
       selectSession(null);
@@ -2100,7 +2103,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       return;
     }
     const projectCwd = newSessionCwd.trim();
-    const text = newSessionPrompt.trim();
+    const text = newSessionPrompt.get().trim();
     if (!projectCwd) {
       setNewSessionError(t('请选择或填写项目目录。', 'Choose or enter a project directory.'));
       return;
@@ -2112,9 +2115,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     storeEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current, newSessionPermissionMode);
     selectSession(null);
     setCreatingNewSession(true);
-    setPrompt(text);
+    prompt.set(text);
     setAttachmentsFor(draftKey(environmentIdRef.current, null), newAttachments);
-    setNewSessionPrompt('');
     setNewSessionError('');
     closeNewSessionDialog();
     newSessionAutoSendRef.current = true;
@@ -2124,7 +2126,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     if (!connectorOnlineRef.current || !secureChannelRef.current?.isReady() || navigator.onLine === false) return;
     // A question response is independent of the message/attachment draft.
     if (questionReplies && (!threadId || threadId !== threadIdRef.current)) return;
-    const text = questionReplies ? buildQuestionReply(questionReplies) : prompt.trim();
+    const text = questionReplies ? buildQuestionReply(questionReplies) : prompt.get().trim();
     const batch = questionReplies ? [] : attachments;
     const targetThreadId = threadIdRef.current;
     const sendKey = JSON.stringify([environmentIdRef.current, targetThreadId || NEW_TURN_KEY]);
@@ -2207,7 +2209,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       endUpload();
       if (!questionReplies) {
         setExpanded(false);
-        setPrompt('');
+        prompt.set('');
         setAttachments([]);
         composerCleared = true;
       }
@@ -2334,7 +2336,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         setTimeline((current) => current.filter((item) => item.id !== optimisticItemId));
       }
       if (composerCleared) {
-        setPrompt((current) => current.trim() ? current : text);
+        if (!prompt.get().trim()) prompt.set(text);
         if (batch.length) setAttachments(items => items.length ? items : batch);
       }
       if (error instanceof Error && error.message === 'turn_cancelled') {
@@ -2586,7 +2588,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   ) || Boolean(desktopState?.canStop);
   const executionActive = executionState === 'running' || executionState === 'waiting';
   useWebUpdate(!!account, connectionEpoch, () => {
-    if (prompt || newSessionPrompt || hasAttachments() || hasNewAttachments() || fileDownload || uploading ||
+    if (prompt.get() || newSessionPrompt.get() || hasAttachments() || hasNewAttachments() || fileDownload || uploading ||
         sendingRef.current.size || messageDelivery?.status === 'sending' || creatingNewSession || editTarget ||
         editingMessage || picker || imageGallery || approval || answeringApproval || newSessionDialogOpen ||
         renameDialogOpen || archiveTarget || executionActive || drawerOpen || (threadId && !viewport.following))
@@ -2812,7 +2814,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                   ref={newInput}
                   autoFocus
                   rows={4}
-                  value={newSessionPrompt}
+                  defaultValue={newSessionPrompt.get()}
                   onPaste={(event) => {
                     const files = clipboardFiles(event.clipboardData);
                     if (!files.length) return;
@@ -2821,11 +2823,11 @@ export default function App({ initialPairingInput = null, account }: { initialPa
                     addNewAttachments(files);
                   }}
                   onChange={(event) => {
-                    setNewSessionPrompt(event.target.value);
-                    setNewSessionError('');
+                    newSessionPrompt.set(event.target.value);
+                    if (newSessionError) setNewSessionError('');
                   }}
                   onKeyDown={(event) => {
-                    if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter') submitNewSession();
+                    if (!event.nativeEvent.isComposing && event.keyCode !== 229 && (event.ctrlKey || event.metaKey) && event.key === 'Enter') submitNewSession();
                   }}
                   placeholder={t('告诉 Codex 要做什么…', 'Tell Codex what to do…')}
                 />
@@ -2863,14 +2865,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             </div>
             <footer className="new-session-dialog-actions">
               <button type="button" onClick={() => closeNewSessionDialog()}>{t('取消', 'Cancel')}</button>
-              <button
-                className="primary-action"
-                type="button"
-                disabled={!online || uploading || !newSessionCwd.trim() || (!newSessionPrompt.trim() && !newAttachments.length)}
-                onClick={submitNewSession}
-              >
-                {t('创建并发送', 'Create and send')}
-              </button>
+              <CreateSessionButton draft={newSessionPrompt} hasAttachments={!!newAttachments.length}
+                disabled={!online || uploading || !newSessionCwd.trim()} onClick={submitNewSession} />
             </footer>
           </section>
         </div>
@@ -3144,90 +3140,19 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             add={picker==='new'?addNewAttachments:addAttachments} cite={picker==='new'?citeNew:cite}
             canBrowse={connectorStatus?.capabilities.fileBrowse} cwd={activeSession?.cwd} older={nextCursor}
             close={()=>setPicker(undefined)} /></AttachmentAccess.Provider>}
-        {(threadId || creatingNewSession) && <footer className={`composer-wrap${expanded?' composer-expanded':''}`}>
-          {expanded && <div className="editor-heading"><button type="button" onClick={()=>setExpanded(false)}>{t('收起','Collapse')}</button>
-            <span>{prompt.length.toLocaleString()} {t('字','characters')}</span>
-            <button type="button" onClick={()=>setExpanded(false)}>{t('完成','Done')}</button></div>}
+        {(threadId || creatingNewSession) && <MessageComposer
+          draft={prompt} composerInput={composerInput} expanded={expanded} setExpanded={setExpanded}
+          online={online} existing={!!threadId} hasDestination={!!threadId || !!newSessionCwd.trim()}
+          running={running} uploading={uploading} steeringAvailable={steeringAvailable}
+          directDesktopDeliveryAvailable={directDesktopDeliveryAvailable} attachmentCount={attachments.length}
+          suggestedDraft={!executionActive && !approval ? suggestedDraft : null}
+          pick={() => setPicker('current')} addAttachments={addAttachments} send={() => void sendTurn()}>
           <AttachmentTray key={imageScope} preview={fileAccess} items={attachments} urls={attachmentUrls} remove={discardAttachment} error={attachmentError}
             editor={composerInput} access={{ readPreviewImage, readViewerFile, readImageOriginal }}
             disabled={uploading || running} progress={uploading && uploadProgress
               ? { ...uploadProgress, phase: online ? uploadProgress.phase : 'paused' } : null}
             onPause={uploading ? pauseUpload : undefined} />
-          {online && !executionActive && !approval && !prompt && !attachments.length && suggestedDraft &&
-            <div className="follow-up-draft">
-              {suggestedDraft.implement && <button type="button" onClick={() => {
-                setPrompt(suggestedDraft.implement!);
-                composerInput.current?.focus();
-              }}>{t('按建议实施', 'Implement suggestion')}</button>}
-              <button type="button" onClick={() => {
-                setPrompt(suggestedDraft.analyze);
-                composerInput.current?.focus();
-              }}>{suggestedDraft.options ? t('比较方案', 'Compare options') : t('进一步分析', 'Analyze further')}</button>
-            </div>}
-          <div className="composer">
-            <button
-              className="attach-button"
-              type="button"
-              onClick={() => setPicker('current')}
-              disabled={!online || running || uploading || attachments.length >= MAX_ATTACHMENTS}
-              aria-label={t('添加附件', 'Add attachment')}
-              title={t(`最多 ${MAX_ATTACHMENTS} 个附件，单个文件最大 100 MiB`, `Up to ${MAX_ATTACHMENTS} attachments, 100 MiB per file`)}
-            >＋</button>
-            <textarea
-              rows={1}
-              ref={composerInput}
-              aria-label={t('消息','Message')}
-              value={prompt}
-              onPaste={(event) => {
-                if (!online || running || uploading) return;
-                const files = clipboardFiles(event.clipboardData);
-                if (!files.length) return;
-                event.preventDefault();
-                addAttachments(files);
-              }}
-              onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === 'Escape' && expanded) { event.preventDefault(); setExpanded(false); return; }
-                if (event.key !== 'Enter') return;
-                if (event.ctrlKey || event.metaKey) { event.preventDefault(); void sendTurn(); }
-              }}
-              placeholder={uploading
-                ? t('正在上传附件…', 'Uploading attachment…')
-                : steeringAvailable
-                  ? t('向当前任务追加指令…', 'Steer the current run…')
-                  : directDesktopDeliveryAvailable
-                    ? t('直接发送到当前任务…', 'Send to the current run…')
-                  : online ? t('发送给当前 Codex…', 'Send to the current Codex…') : t('离线，可继续编辑草稿…', 'Offline. Continue drafting…')}
-              disabled={uploading || (!online && !threadId)}
-            />
-            <div className="composer-actions">
-              {!expanded && multiline && <button type="button" className="expand-composer" aria-label={t('全屏编辑','Expand editor')}
-                onMouseDown={e=>e.preventDefault()} onClick={()=>{setExpanded(true); composerInput.current?.focus({preventScroll:true});}}>⤢</button>}
-              <button
-                  className={`send-button${uploading ? ' uploading' : ''}`}
-                  disabled={
-                    !online
-                    || uploading
-                    || (running && (!steeringAvailable || attachments.length > 0))
-                    || (!prompt.trim() && !attachments.length)
-                    || (!threadId && !newSessionCwd.trim())
-                  }
-                  onClick={() => void sendTurn()}
-                  aria-label={uploading
-                    ? t('正在发送附件', 'Sending attachment')
-                    : steeringAvailable
-                      ? t('追加指令', 'Steer')
-                      : t('发送', 'Send')}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 16 7-16 7 3-7-3-7Zm3 7h13" /></svg>
-              </button>
-            </div>
-          </div>
-          <small>{steeringAvailable
-            ? t('运行中可继续追加文字指令', 'You can steer this run with another text instruction')
-            : t('Ctrl/⌘+V 粘贴图片 · Ctrl/⌘+Enter 发送', 'Ctrl/⌘+V to paste an image · Ctrl/⌘+Enter to send')}</small>
-        </footer>}
+        </MessageComposer>}
       </section></>}
     </main>
   );

@@ -1583,6 +1583,7 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   &:focus-within { border-color: #4777db; box-shadow: 0 0 0 3px rgba(55, 111, 232, .12); }
   textarea {
     width: 100%; min-width: 0; min-height: 38px; max-height: 160px; padding: 8px 0; resize: vertical; border: 0; color: var(--c-eef2f8, #eef2f8); background: transparent; line-height: 1.45;
+    .composer-wrap:not(.composer-expanded) & { field-sizing: content; }
     &:focus { box-shadow: none; }
   }
 }

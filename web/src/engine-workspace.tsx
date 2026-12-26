@@ -65,6 +65,28 @@ function ClaudeSubagent({ sessionId, agentId, index, request, online, openImage 
   </details>;
 }
 let epochSequence = Date.now();
+
+// Keep the existing per-session edit receipt, but only redraw the input when it changes.
+function EngineMessageInput({ draftKey, disabled, hasPhoto }: {
+  draftKey: string; disabled: boolean; hasPhoto: boolean;
+}) {
+  const [, redraw] = useReducer((value: number) => value + 1, 0);
+  const text = sessionStorage.getItem(draftKey) || "";
+  return <>
+    <textarea
+      aria-label="消息"
+      value={text}
+      onChange={event => {
+        sessionStorage.setItem(draftKey, event.target.value);
+        sessionStorage.setItem(draftKey + ".edit", newOperationId());
+        redraw();
+      }}
+      placeholder="给当前会话发送消息…"
+    />
+    <button disabled={disabled || (!text.trim() && !hasPhoto)}>发送</button>
+  </>;
+}
+
 export function EngineWorkspace({
   info,
   request,
@@ -119,7 +141,6 @@ export function EngineWorkspace({
     call<T>("quota", {}, options), [call]);
   const quotaKey = quotaCacheKey(scope, info.instanceId);
   const key = engineDraftKey(scope, info.instanceId, id);
-  const text = sessionStorage.getItem(key) || "";
   const busy = activeActions.current.has(key);
   const currentView = useRef({ key, listOpen });
   currentView.current = { key, listOpen };
@@ -320,8 +341,8 @@ export function EngineWorkspace({
     setPhoto(undefined);
   }, [key]);
   const send = async () => {
-    if ((!text.trim() && !photo) || unresolved) return;
-    const value = text;
+    const value = sessionStorage.getItem(key) || "";
+    if ((!value.trim() && !photo) || unresolved) return;
     const submittedEdit = sessionStorage.getItem(key + ".edit") || "";
     const submission = { submittedEdit, newSession: creating };
     let destination = key;
@@ -661,27 +682,8 @@ export function EngineWorkspace({
                   ×
                 </button>
               )}
-              <textarea
-                aria-label="消息"
-                value={text}
-                onChange={(e) => {
-                  sessionStorage.setItem(key, e.target.value);
-                  sessionStorage.setItem(key + ".edit", newOperationId());
-                  redraw();
-                }}
-                placeholder="给当前会话发送消息…"
-              />
-              <button
-                disabled={
-                  busy ||
-                  !online ||
-                  !info.writable ||
-                  !!unresolved ||
-                  (!text.trim() && !photo)
-                }
-              >
-                发送
-              </button>
+              <EngineMessageInput key={key} draftKey={key} hasPhoto={!!photo}
+                disabled={busy || !online || !info.writable || !!unresolved} />
             </form>
           ) : (
             snap?.canFork && (
