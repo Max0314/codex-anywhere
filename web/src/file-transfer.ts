@@ -4,7 +4,7 @@ import { makeId } from './browser-compat';
 import { downloadCanContinue, runResumableDownloadRequest, waitForDownloadReady, transferWait, transferWindow, transferSlot } from './download-resume';
 import { decodeDownloadChunk, validateDownloadCapability } from './download-validation';
 import { DEFAULT_BRIDGE_REQUEST_TIMEOUT_MS, type BridgeRequest } from './bridge-request-manager';
-import { environmentShortName } from './execution-environments';
+import { environmentShortName, type EnvironmentLabels } from './execution-environments';
 import { t } from './i18n';
 import type { FileDownloadState, OpenedDownload, DownloadFileChunk } from './app-types';
 import { imageFileFromDownload } from './image-save';
@@ -19,6 +19,7 @@ type FileTransferOptions = {
   online: boolean;
   request: BridgeRequest;
   environmentIdRef: RefObject<string>;
+  environmentLabelsRef: RefObject<EnvironmentLabels>;
   selectedRequestRef: RefObject<number>;
   connectorOnlineRef: RefObject<boolean>;
   secureChannelRef: RefObject<Pick<import('./secure-channel-client').BrowserSecureChannel,
@@ -34,7 +35,7 @@ type ReadOptions = {
 };
 
 export function useFileTransfer({
-  online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
+  online, request, environmentIdRef, environmentLabelsRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
 }: FileTransferOptions) {
   const [fileDownload, setFileDownload] = useState<FileDownloadState | null>(null);
   const fileDownloadRef = useRef(false);
@@ -112,7 +113,7 @@ export function useFileTransfer({
     }
     const sourceEnvironmentId = environmentIdRef.current;
     const selectionVersion = selectedRequestRef.current;
-    const sourceName = environmentShortName(environmentIdRef.current);
+    const sourceName = environmentShortName(sourceEnvironmentId, environmentLabelsRef.current);
     if (destination === 'download' && !media && !window.confirm(t(
       `从${sourceName}下载 ${localFileName(path)}？`, `Download ${localFileName(path)} from ${sourceName}?`,
     ))) return;

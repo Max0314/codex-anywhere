@@ -612,14 +612,65 @@ function MessageBubbleComponent({
   if (hiddenInternalContext(item)) return null;
   if (item.kind === 'system' && (item.compaction || item.compactionProgress)) return <ContextCompactionMarker item={item} />;
   if (item.kind === 'system' && item.notice) return <TimelineNoticeMarker item={item} onOpenImages={onOpenImages} />;
+  // A link has the same preview and explicit save actions in progress and final messages.
+  const previews = (localGallery || filePreview) && <>
+    {localGallery && <ImageViewer key={localGallery.path}
+      images={localGallery.images.map(({ path, name, preview }) => ({
+        key: path, name, preview,
+        readPreview: onReadPreviewImage ? () => onReadPreviewImage(path) : undefined,
+        downloadFile: () => onDownloadFile(path),
+      }))}
+      initialIndex={localGallery.images.findIndex(image => image.path === localGallery.path)}
+      onClose={() => setLocalGallery(null)} />}
+    {filePreview && <FilePreviewWindow
+        key={filePreview.path} path={filePreview.path} name={filePreview.name}
+        kind={filePreview.kind === 'pdf' || filePreview.kind === 'file' ? filePreview.kind : 'content'}
+        fileType={attachmentFileType(filePreview.path)?.label}
+        html={isHtmlFilePath(filePreview.path)} loading={filePreview.status === 'loading'}
+        onClose={closeFilePreview} onDownload={() => onDownloadFile(filePreview.path)}
+        onBack={filePreviewHistory.length ? () => {
+          workbookTransfer.current?.abort();
+          filePreviewRequestRef.current += 1;
+          setFilePreview(filePreviewHistory.at(-1)!);
+          setFilePreviewHistory(history => history.slice(0, -1));
+        } : undefined}>
+          {filePreview.status === 'ready' && filePreview.sheets && <SpreadsheetPreview key={filePreview.path} sheets={filePreview.sheets} />}
+          {filePreview.status === 'loading' && (
+            <div className="markdown-preview-state">{t('正在读取文件…', 'Loading file…')}</div>
+          )}
+          {filePreview.status === 'failed' && (
+            <div className="markdown-preview-state failed">
+              <span>{filePreview.error || t('预览失败，仍可下载文件。', 'Preview failed; the file can still be downloaded.')}</span>
+              <button type="button" onClick={() => void openLocalFile(filePreview.path)}>
+                {t('重试', 'Retry')}
+              </button>
+            </div>
+          )}
+          {filePreview.status === 'ready' && filePreview.kind === 'markdown' && (
+            <TextReader content={filePreview.content} label="Markdown"><article className="message assistant markdown-preview-content">
+              <MessageMarkdown filePreview text={filePreview.content} basePath={filePreview.path} onReadTextFile={onReadTextFile} onDownloadFile={openFromPreview} onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
+            </article></TextReader>
+          )}
+          {filePreview.status === 'ready' && (filePreview.kind === 'text' || filePreview.kind === 'code') && (
+            isHtmlFilePath(filePreview.path)
+              ? <HtmlPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} path={filePreview.path}
+                onReadImage={onReadPreviewImage} onOpen={openFromPreview} />
+              : isSvgFilePath(filePreview.path)
+              ? <SvgPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} />
+              : <CodePreview content={filePreview.content} language={filePreview.language} />
+          )}
+      </FilePreviewWindow>}
+  </>;
   if (item.kind === 'progress' && !item.attachment && !item.visualization) {
     return (
       <details data-timeline-id={item.id} className={`progress-card${active ? ' live' : ''}`} open>
         <summary>{t('处理过程', 'Process')}</summary>
-        <div className="progress-markdown">
-          <MessageMarkdown text={item.text} onReadTextFile={onReadTextFile} onDownloadFile={onDownloadFile} />
+        <div ref={messageContent} className="progress-markdown">
+          <MessageMarkdown text={item.text} onReadTextFile={onReadTextFile} onDownloadFile={openLocalFile}
+            onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
         </div>
         {transferNotice}
+        {previews}
       </details>
     );
   }
@@ -687,14 +738,6 @@ function MessageBubbleComponent({
             </div>
           </section>
         )}
-        {localGallery && <ImageViewer key={localGallery.path}
-          images={localGallery.images.map(({ path, name, preview }) => ({
-            key: path, name, preview,
-            readPreview: onReadPreviewImage ? () => onReadPreviewImage(path) : undefined,
-            downloadFile: () => onDownloadFile(path),
-          }))}
-          initialIndex={localGallery.images.findIndex(image => image.path === localGallery.path)}
-          onClose={() => setLocalGallery(null)} />}
         {visualizationOpen && visualizationSource && item.visualization && (
           <div
             className="visualization-lightbox"
@@ -716,44 +759,7 @@ function MessageBubbleComponent({
             />
           </div>
         )}
-        {filePreview && <FilePreviewWindow
-            key={filePreview.path} path={filePreview.path} name={filePreview.name}
-            kind={filePreview.kind === 'pdf' || filePreview.kind === 'file' ? filePreview.kind : 'content'}
-            fileType={attachmentFileType(filePreview.path)?.label}
-            html={isHtmlFilePath(filePreview.path)} loading={filePreview.status === 'loading'}
-            onClose={closeFilePreview} onDownload={() => onDownloadFile(filePreview.path)}
-            onBack={filePreviewHistory.length ? () => {
-              workbookTransfer.current?.abort();
-              filePreviewRequestRef.current += 1;
-              setFilePreview(filePreviewHistory.at(-1)!);
-              setFilePreviewHistory(history => history.slice(0, -1));
-            } : undefined}>
-              {filePreview.status === 'ready' && filePreview.sheets && <SpreadsheetPreview key={filePreview.path} sheets={filePreview.sheets} />}
-              {filePreview.status === 'loading' && (
-                <div className="markdown-preview-state">{t('正在读取文件…', 'Loading file…')}</div>
-              )}
-              {filePreview.status === 'failed' && (
-                <div className="markdown-preview-state failed">
-                  <span>{filePreview.error || t('预览失败，仍可下载文件。', 'Preview failed; the file can still be downloaded.')}</span>
-                  <button type="button" onClick={() => void openLocalFile(filePreview.path)}>
-                    {t('重试', 'Retry')}
-                  </button>
-                </div>
-              )}
-              {filePreview.status === 'ready' && filePreview.kind === 'markdown' && (
-                <TextReader content={filePreview.content} label="Markdown"><article className="message assistant markdown-preview-content">
-                  <MessageMarkdown filePreview text={filePreview.content} basePath={filePreview.path} onReadTextFile={onReadTextFile} onDownloadFile={openFromPreview} onPreviewImage={onReadPreviewImage ? openLocalFile : undefined} />
-                </article></TextReader>
-              )}
-              {filePreview.status === 'ready' && (filePreview.kind === 'text' || filePreview.kind === 'code') && (
-                isHtmlFilePath(filePreview.path)
-                  ? <HtmlPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} path={filePreview.path}
-                    onReadImage={onReadPreviewImage} onOpen={openFromPreview} />
-                  : isSvgFilePath(filePreview.path)
-                  ? <SvgPreview key={filePreview.path} source={filePreview.content} name={filePreview.name} />
-                  : <CodePreview content={filePreview.content} language={filePreview.language} />
-              )}
-          </FilePreviewWindow>}
+        {previews}
       </div>
       {copyable && (
         <MessageMetadata

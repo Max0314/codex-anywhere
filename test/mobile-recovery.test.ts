@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AccessCheck } from '../web/src/access-check.js';
+import { AccessCheck, readAccess } from '../web/src/access-check.js';
 import { prepareAccountIdentity } from '../web/src/device-identity.js';
 import { ConnectionProbe, computerState, watchBrowserLogin } from '../web/src/connection-probe.js';
 import { cachePreview, timelineImageQueue } from '../web/src/timeline-images.js';
@@ -23,6 +23,44 @@ test('foreground verification supersedes a poll and coalesces later wakes and po
   t.mock.timers.tick(12000);
   assert.ok(checks.begin(false, false, fail));
   checks.cancel();
+});
+
+test('foreground access retries a stalled body once within the same deadline and honors denial', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const checks = new AccessCheck();
+  const attempt = checks.begin(true, false, () => assert.fail('unexpected expiration'))!;
+  const signals: AbortSignal[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const signal = init.signal!;
+    signals.push(signal);
+    if (signals.length === 1) return { ok: true, json: () => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('stalled body')));
+    }) };
+    return Response.json({ error: 'device_revoked' }, { status: 403 });
+  });
+  const result = readAccess(attempt.signal, true, true);
+  await Promise.resolve();
+  t.mock.timers.tick(2999);
+  assert.equal(signals.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal((await result).revoked, true);
+  assert.ok(signals[0].aborted);
+  assert.equal(signals[1], attempt.signal);
+  attempt.finish();
+  assert.equal((await readAccess(attempt.signal, true, true)).response.status, 403);
+  assert.equal(signals.length, 3);
+});
+
+test('foreground access cancels without retry on hide and never retries a normal poll', async t => {
+  const calls = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
+    new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new TypeError('cancelled')))));
+  for (const restoring of [true, false]) {
+    const controller = new AbortController();
+    const request = readAccess(controller.signal, true, restoring);
+    controller.abort();
+    await assert.rejects(request, /cancelled/);
+  }
+  assert.equal(calls.mock.callCount(), 2);
 });
 
 test('a suspended identity database can be retried without caching the abandoned open', async t => {
@@ -152,6 +190,43 @@ test('wake joins the heartbeat, refreshes only on receipt and coalesces rapid sw
   assert.equal(probe.received(socket, 1000), 'alive');
   probe.start(socket, true, fail);
   assert.equal(probe.received(socket, 5010), 'resume');
+});
+
+test('long wake verifies only the selected PC, ignores relay traffic and cancels a stale request before replay', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const probe = new ConnectionProbe(), socket = {} as WebSocket;
+  const calls: string[] = [];
+  const retry = () => calls.push('retry');
+  const signals: AbortSignal[] = [];
+  const replies: (() => void)[] = [];
+  const verify = () => probe.verifyComputer(socket, signal => new Promise<void>(resolve => {
+    signals.push(signal);
+    replies.push(resolve);
+  }), state => calls.push(state), retry);
+  probe.start(socket, false, retry);
+  verify();
+  verify();
+  assert.equal(signals.length, 1);
+  assert.equal(probe.received(socket), undefined);
+  t.mock.timers.tick(1999);
+  assert.ok(probe.waking);
+  t.mock.timers.tick(1);
+  assert.ok(signals[0].aborted);
+  assert.deepEqual(calls, ['retry']);
+  verify();
+  replies[0]();
+  await Promise.resolve();
+  assert.ok(probe.waking);
+  replies[1]();
+  await Promise.resolve();
+  assert.equal(probe.waking, false);
+  verify();
+  probe.cancel();
+  assert.ok(signals[2].aborted);
+  replies[2]();
+  await Promise.resolve();
+  t.mock.timers.tick(5000);
+  assert.deepEqual(calls, ['retry', 'resume']);
 });
 
 test('replacement, suspension and late packets never reconnect a healthy socket', t => {

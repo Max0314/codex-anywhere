@@ -14,26 +14,44 @@ export function computerState(known: boolean, present: boolean, connected: boole
 // A suspended timer belongs to one socket. A wake-up can join a heartbeat
 // probe, but neither its timeout nor a late pong may affect a replacement.
 export class ConnectionProbe {
-  private pending?: { socket: WebSocket; wake: boolean; timer: ReturnType<typeof setTimeout> };
+  private pending?: { socket: WebSocket; wake: boolean; timer: ReturnType<typeof setTimeout>; computer?: AbortController };
   private lastWake?: number;
 
-  start(socket: WebSocket, wake: boolean, timeout: () => void, delay = 4500) {
-    if (this.pending?.socket === socket) {
+  get waking() { return this.pending?.wake === true; }
+
+  start(socket: WebSocket, wake: boolean, timeout: () => void, delay = 4500, computer?: AbortController) {
+    if (this.pending?.socket === socket && (!computer || this.pending.computer)) {
       this.pending.wake ||= wake;
       return false;
     }
     this.cancel();
     const timer = setTimeout(() => {
       if (this.pending?.timer !== timer) return;
-      this.pending = undefined;
+      this.cancel();
       timeout();
     }, delay);
-    this.pending = { socket, wake, timer };
+    this.pending = { socket, wake, timer, computer };
     return true;
   }
 
-  received(socket: WebSocket, now = Date.now()) {
-    if (this.pending?.socket !== socket) return;
+  // A relay pong (or another PC's presence update) cannot acknowledge a
+  // round trip to the selected PC. Discard the read before any reconnect replay.
+  verifyComputer(socket: WebSocket, read: (signal: AbortSignal) => Promise<unknown>,
+    ready: (state: 'alive' | 'resume') => void, retry: () => void) {
+    const computer = new AbortController();
+    if (!this.start(socket, true, retry, 2000, computer)) return;
+    void read(computer.signal).then(() => {
+      const state = this.received(socket, Date.now(), computer);
+      if (state) ready(state);
+    }, () => {
+      if (computer.signal.aborted) return;
+      this.cancel();
+      retry();
+    });
+  }
+
+  received(socket: WebSocket, now = Date.now(), computer?: AbortController) {
+    if (this.pending?.socket !== socket || this.pending.computer !== computer) return;
     const wake = this.pending.wake;
     this.cancel();
     if (!wake || (this.lastWake !== undefined && now - this.lastWake < 3000)) return 'alive';
@@ -42,7 +60,11 @@ export class ConnectionProbe {
   }
 
   cancel() {
-    if (this.pending) clearTimeout(this.pending.timer);
+    const pending = this.pending;
     this.pending = undefined;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.computer?.abort();
+    }
   }
 }

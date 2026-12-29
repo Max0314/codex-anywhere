@@ -160,7 +160,7 @@ test('5,000 rows, overlapping pages and same-time repeats in separate native tur
 });
 
 test('background wake and reconnect events coalesce, cleanup stops heartbeat', t => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
   const win = new EventTarget(), doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
   for (const [name, value] of Object.entries({ window: win, document: doc })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -168,20 +168,26 @@ test('background wake and reconnect events coalesce, cleanup stops heartbeat', t
     t.after(() => { if (old) Object.defineProperty(globalThis, name, old); else Reflect.deleteProperty(globalThis, name); });
   }
   const calls: string[] = [];
-  const cleanup = watchConnection({ wake: () => calls.push('wake'), suspend: () => calls.push('suspend'),
+  const cleanup = watchConnection({ wake: stale => calls.push(stale ? 'verify' : 'wake'), suspend: () => calls.push('suspend'),
     offline: () => calls.push('offline'), heartbeat: () => calls.push('ping') });
   doc.dispatchEvent(new Event('visibilitychange'));
   t.mock.timers.tick(20_000);
   doc.visibilityState = 'visible';
   doc.dispatchEvent(new Event('visibilitychange'));
   win.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  doc.visibilityState = 'hidden';
+  win.dispatchEvent(new Event('pagehide'));
+  t.mock.timers.tick(120_000);
+  doc.visibilityState = 'visible';
+  win.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  doc.dispatchEvent(new Event('visibilitychange'));
   win.dispatchEvent(new Event('offline'));
   win.dispatchEvent(new Event('online'));
   t.mock.timers.tick(20_000);
   cleanup();
   t.mock.timers.tick(20_000);
   win.dispatchEvent(new Event('offline'));
-  assert.deepEqual(calls, ['suspend', 'wake', 'offline', 'wake', 'ping']);
+  assert.deepEqual(calls, ['suspend', 'wake', 'suspend', 'verify', 'offline', 'verify', 'ping']);
 });
 
 test('legacy browser abort and replay snapshot need no recent convenience APIs', async t => {

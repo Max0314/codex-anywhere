@@ -421,7 +421,9 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const newSessionAutoSendRef = useRef(false);
   const pendingNewRequestRef = useRef<string | null>(null);
   const sendingRef = useRef(new Set<string>());
-  const sessionRefreshInFlightRef = useRef<{ environment: string; channel: BrowserSecureChannel | null } | null>(null);
+  const sessionRefreshInFlightRef = useRef<{
+    environment: string; channel: BrowserSecureChannel | null; started: number; controller: AbortController;
+  } | null>(null);
   const olderHistoryLoadingRef = useRef<number | null>(null);
   const historyReadRef = useRef(0);
   const historyReads = useMemo(() => new HistoryReads(), []);
@@ -632,7 +634,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   };
 
   const { fileDownload, downloadLocalFile, cancelFileDownload, readImageOriginal, readViewerFile, readFileDetails, saveMedia } = useFileTransfer({
-    online, request, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
+    online, request, environmentIdRef, environmentLabelsRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
   });
   const imageScope = JSON.stringify([environmentId, threadId, selectedRequestRef.current]);
   const fileAccess = { scope: imageScope, progress: fileDownload, readFile: readViewerFile,
@@ -731,7 +733,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     [sessions, threadId, openedSession],
   );
 
-  const { attachmentUrls, imageFailures, rememberImage, retryImage, observeImage } = useTimelineImages(
+  const { attachmentUrls, imageFailures, rememberImage, retryImage, retryVisibleImages, observeImage } = useTimelineImages(
     `${environmentId}:${threadId}:${selectedRequestRef.current}`, timelineAttachments, online, connectionEpoch, request,
   );
   // A streaming text update must not invalidate the preview callback on every
@@ -754,13 +756,16 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     });
   }, [imageScope, readImageOriginal, readPreviewImage]);
 
-  const refreshSessions = useCallback(async () => {
-    const refresh = { environment: environmentIdRef.current, channel: secureChannelRef.current };
-    if (sessionRefreshInFlightRef.current?.environment === refresh.environment
-      && sessionRefreshInFlightRef.current?.channel === refresh.channel) return [];
+  const refreshSessions = useCallback(async (resuming = false) => {
+    const environment = environmentIdRef.current, channel = secureChannelRef.current;
+    const prior = sessionRefreshInFlightRef.current;
+    if (prior?.environment === environment && prior.channel === channel
+        && (!resuming || Date.now() - prior.started < 10_000)) return [];
+    prior?.controller.abort();
+    const refresh = { environment, channel, started: Date.now(), controller: new AbortController() };
     sessionRefreshInFlightRef.current = refresh;
     try {
-      const data = await request<{ sessions: Session[]; desktopStatuses?: SessionStatusSnapshot | null }>('sessions.list', {});
+      const data = await request<{ sessions: Session[]; desktopStatuses?: SessionStatusSnapshot | null }>('sessions.list', {}, { signal: refresh.controller.signal });
       if (sessionRefreshInFlightRef.current !== refresh || environmentIdRef.current !== refresh.environment
         || secureChannelRef.current !== refresh.channel) return [];
       sessionStatusesRef.current.accept(data.desktopStatuses);
@@ -800,6 +805,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
   const beginSecureChannel = useCallback((routeDeviceId = environmentIdRef.current) => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    probe.cancel();
     historyReads.cancel();
     secureChannelRef.current?.clear();
     sessionStatusesRef.current = new SessionStatusOverlay();
@@ -819,6 +825,8 @@ export default function App({ initialPairingInput = null, account }: { initialPa
         setConnectionEpoch((current) => current + 1);
         setOnline(true);
         setStatusText(environmentOnlineLabel(routeDeviceId, environmentLabelsRef.current));
+        // A fresh list is requested below. Never replay a previous channel's list as well.
+        sessionRefreshInFlightRef.current?.controller.abort();
         replayPendingRequests();
         if (threadIdRef.current && window.__CODEX_ANYWHERE_CONFIG__?.owner) {
           void request('session.subscribe', { threadId: threadIdRef.current, selectionEpoch: selectedRequestRef.current }).catch(() => undefined);
@@ -835,7 +843,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     });
     secureChannelRef.current = channel;
     return channel.start();
-  }, [refreshSessions, replayPendingRequests, request, historyReads]);
+  }, [refreshSessions, replayPendingRequests, request, historyReads, probe]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
     if(message.type==='event' && (message.event==='engine.policy.changed' || message.event==='engine.inventory.changed')){setResumeEpoch(n=>n+1);return;}
@@ -920,7 +928,6 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       relayRequestsRef.current!.handle({ ...message, type: 'response' });
       return;
     }
-    if (message.type === 'pong') return;
     if (requestManagerRef.current!.handle(message)) return;
     if (message.type === 'presence') {
       setPresenceKnown(true);
@@ -1212,6 +1219,20 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     || Boolean(pairingCredentialRef.current)
   ), []);
 
+  const confirmConnection = useCallback((recovery: 'alive' | 'resume') => {
+    if (!socketAuthenticatedRef.current) return;
+    setPresenceKnown(true);
+    if (!connectorOnlineRef.current || !secureChannelRef.current?.isReady()) return;
+    setOnline(true);
+    setStatusText(environmentOnlineLabel(environmentIdRef.current, environmentLabelsRef.current));
+    if (recovery === 'resume') {
+      setResumeEpoch(current => current + 1);
+      retryVisibleImages();
+      void refreshSessions(true);
+      void approvalPollRef.current?.refresh();
+    }
+  }, [refreshSessions, retryVisibleImages]);
+
   const openSocket = useCallback((replaceExisting = false) => {
     if (!reconnectWantedRef.current || !hasAuthenticationMaterial()) return;
     setPresenceKnown(false);
@@ -1270,16 +1291,10 @@ export default function App({ initialPairingInput = null, account }: { initialPa
             sendWebSocketFrame(socket,{type:'relay.network.sample',challenge:message.challenge,...channel.sample()});
           return;
         }
-        const recovery = probe.received(socket);
-        if (recovery && socketAuthenticatedRef.current) setPresenceKnown(true);
-        if (recovery && socketAuthenticatedRef.current && connectorOnlineRef.current && secureChannelRef.current?.isReady()) {
-          setOnline(true);
-          setStatusText(environmentOnlineLabel(environmentIdRef.current, environmentLabelsRef.current));
-          if (recovery === 'resume') {
-            setResumeEpoch(current => current + 1);
-            void refreshSessions();
-            void approvalPollRef.current?.refresh();
-          }
+        if (message.type === 'pong') {
+          const recovery = probe.received(socket);
+          if (recovery) confirmConnection(recovery);
+          return;
         }
         if (message.type === 'auth.challenge') {
           const protocol = requireCurrentProtocol(message.protocol, Boolean(window.__CODEX_ANYWHERE_CONFIG__?.owner));
@@ -1332,6 +1347,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       }
       const replayPending = reconnectWantedRef.current
         && ![4003, 4401, 4403, 4406, 4407, 4429].includes(event.code);
+      const waking = probe.waking && document.visibilityState === 'visible';
       probe.cancel();
       historyReads.cancel();
       socketRef.current = null;
@@ -1407,14 +1423,14 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       setStatusText(navigator.onLine === false
         ? t('等待网络恢复', 'Waiting for network')
         : t('连接中断，准备重连…', 'Connection lost. Reconnecting…'));
-      scheduleReconnectRef.current();
+      scheduleReconnectRef.current(waking);
     });
     socket.addEventListener('error', () => {
       if (socketRef.current === socket) setStatusText(t('连接失败', 'Connection failed'));
     });
   }, [
     clearReconnectTimer, finishInitialBootstrap, hasAuthenticationMaterial,
-    rejectPendingRequests, stopPairing, updateExecution, probe, refreshSessions, historyReads,
+    rejectPendingRequests, stopPairing, updateExecution, probe, confirmConnection, historyReads,
   ]);
 
   const scheduleReconnect = useCallback((immediate = false) => {
@@ -1492,11 +1508,24 @@ export default function App({ initialPairingInput = null, account }: { initialPa
     reconnectWantedRef.current = hasAuthenticationMaterial();
     if (reconnectWantedRef.current) scheduleReconnect(true);
 
-    const reconnectNow = () => {
+    const reconnectNow = (stale: boolean) => {
       if (!reconnectWantedRef.current) return;
       const socket = socketRef.current;
       if (socket?.readyState === WebSocket.OPEN && socketAuthenticatedRef.current) {
-        pingSocket(socket, true, true);
+        const channel = secureChannelRef.current;
+        const threadId = threadIdRef.current;
+        if ((stale || Date.now() - lastServerActivityRef.current > CLIENT_STALE_AFTER_MS)
+          && window.__CODEX_ANYWHERE_CONFIG__?.owner && threadId && channel?.isReady()) {
+          // Reassert the current selection without asking Codex to read any history.
+          probe.verifyComputer(socket, signal => request('session.subscribe',
+            { threadId, selectionEpoch: selectedRequestRef.current }, { signal, timeoutMs: null }),
+            state => { if (secureChannelRef.current === channel) confirmConnection(state); },
+            () => {
+              if (secureChannelRef.current === channel && document.visibilityState === 'visible') scheduleReconnect(true);
+            });
+        } else {
+          pingSocket(socket, true, true);
+        }
         return;
       }
       if (socket && [0,1].includes(socket.readyState) && Date.now()-lastServerActivityRef.current<10_000) return;
@@ -1536,7 +1565,7 @@ export default function App({ initialPairingInput = null, account }: { initialPa
       socket?.close(1000, 'page closed');
       rejectPendingRequests(t('页面已关闭', 'Page closed'));
     };
-  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket, probe]);
+  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect, pingSocket, probe, request, confirmConnection]);
 
   useEffect(() => {
     if (!authenticated || !online) return;

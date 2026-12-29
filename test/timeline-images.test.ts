@@ -6,7 +6,7 @@ import { parseHTML } from 'linkedom';
 import { useTimelineImages } from '../web/src/timeline-images.js';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
 
-test('image hook retries failures on reconnect/wake while retaining successful images and isolating sessions', async () => {
+for (const recovery of ['wake', 'reconnect']) test(`image hook retries failures on ${recovery} while keeping successful images and isolating sessions`, async () => {
   const globals = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const saved = globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -36,13 +36,17 @@ test('image hook retries failures on reconnect/wake while retaining successful i
     assert.equal(result!.attachmentUrls['/failed.png'], '');
     await render('one', true, 1);
     assert.equal(calls.length, 3, 'one timeout retry, no rerender loop');
-    await render('one', false, 1);
     fail = false;
-    await render('one', true, 2);
+    if (recovery === 'wake') {
+      await act(async () => result!.retryVisibleImages());
+    } else {
+      await render('one', false, 1);
+      await render('one', true, 2);
+    }
     assert.deepEqual(calls, ['/ok.png', '/failed.png', '/failed.png', '/failed.png']);
     assert.ok(result!.attachmentUrls['/failed.png']);
-    await act(async () => document.dispatchEvent(new window.Event('visibilitychange')));
-    assert.equal(calls.length, 4, 'wake retains successful image bytes');
+    await act(async () => result!.retryVisibleImages());
+    assert.equal(calls.length, 4, 'reconnect and wake retain successful image bytes');
     await render('two', false, 2);
     assert.deepEqual(result!.attachmentUrls, {}, 'another session cannot display the first session cache');
     await render('two', true, 2);
@@ -98,6 +102,7 @@ test('history images request only thumbnails near the viewport and keep the exis
     await act(async () => intersection(figures.map((target, index) => ({ target, isIntersecting: index > 0 }))));
     assert.deepEqual(calls, ['/2.png', '/3.png', '/4.png']);
     await act(async () => settle[0]());
+    await act(async () => result!.retryVisibleImages());
     assert.deepEqual(calls, ['/2.png', '/3.png', '/4.png', '/5.png']);
     await act(async () => settle.slice(1).forEach(resolve => resolve()));
     assert.equal(result!.attachmentUrls['/1.png'], undefined);

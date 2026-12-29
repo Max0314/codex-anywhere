@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { prepareAccountIdentity, type BrowserAccount } from './device-identity';
 import { BrandIcon } from './brand-icon';
-import { AccessCheck } from './access-check';
+import { AccessCheck, readAccess } from './access-check';
 
 type Recovery = {receivedAt:number;completed:number|null;healthy:number|null;phase:string;state:string;action:string;route:string;connector:string};
 const recoveryText:Record<string,string>={ok:'正常',network:'外网连接异常',routing:'分流异常',connector:'远控异常',login:'需要登录',model:'模型请求异常',budget:'等待下一次模型复测',subscription:'订阅待检查',desktop:'桌面待检查',monitor:'巡检异常',unknown:'待核实',web:'网页探测异常',
@@ -92,11 +92,10 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
       setRestoreFailed(false);
     }
     try {
-      const r = await fetch("/api/access", { cache: "no-store", signal });
+      const { response: r, profile, revoked } = await readAccess(signal, accountMode, onRestore);
       if (signal.aborted) return;
       if (r.ok) {
         if (accountMode) {
-          const profile = await r.json();
           if (!/^[a-zA-Z0-9_-]{43}$/.test(profile.accountKey)) throw Error('account_invalid');
           if (signal.aborted) return;
           setAdmin(profile.updateAdmin===true);
@@ -124,7 +123,7 @@ export function OwnerShell({ children }: { children: (account?: BrowserAccount) 
         apply('ready');
       }
       else if(r.status === 401) apply('login');
-      else if(r.status === 403){ const detail = await r.json().catch(() => ({})); if (!signal.aborted) apply(detail.error === 'device_revoked' ? 'revoked' : 'denied'); }
+      else if (r.status === 403) apply(revoked ? 'revoked' : 'denied');
       else unavailable();
     } catch {
       if (!signal.aborted) unavailable();

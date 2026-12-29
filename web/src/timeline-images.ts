@@ -103,8 +103,9 @@ export function useTimelineImages(
   cacheRef.current = cache;
   const demand = useRef({ scope, paths: new Map<string, number>() });
   if (demand.current.scope !== scope) demand.current = { scope, paths: new Map() };
-  const schedule = useRef<(retryPath?: string) => void>(() => {});
+  const schedule = useRef<(retryPath?: string, retryFailures?: boolean) => void>(() => {});
   const retryImage = useCallback((path: string) => schedule.current(path), []);
+  const retryVisibleImages = useCallback(() => schedule.current(undefined, true), []);
   const observer = useRef<Pick<IntersectionObserver, 'observe'|'unobserve'|'disconnect'> | null>(null);
   const unavailable = useMemo(() => new Map<string, number>(), [scope]);
   const observed = useRef(new Map<Element, (visible: boolean) => void>());
@@ -170,7 +171,7 @@ export function useTimelineImages(
     const paths = demand.current.paths;
     const eager = () => typeof IntersectionObserver === 'undefined' && !observer.current && !window.requestAnimationFrame;
     const enqueue = timelineImageQueue(request, controller.signal, rememberImage, path => eager() || paths.has(path));
-    schedule.current = retryPath => {
+    schedule.current = (retryPath, retryFailures) => {
       // Keep the queue and any other in-flight previews alive on manual retry.
       if (retryPath) {
         const image = latest.current.get(retryPath);
@@ -191,7 +192,10 @@ export function useTimelineImages(
       const urls = cacheRef.current.scope === scope ? cacheRef.current.urls : {};
       const batch: ImageAttachment[] = [];
       for (const path of all ? latest.current.keys() : paths.keys()) {
-        if (urls[path] || attempted.has(path)) continue;
+        // A successful wake can reuse the channel. Keep active reads and cached
+        // previews, but allow visible failures to rejoin the same bounded queue.
+        const retry = retryFailures && urls[path] === '';
+        if (urls[path] || (attempted.has(path) && !retry)) continue;
         if (urls[path] === '' && (unavailable.get(path) || 0) > Date.now()) continue;
         const image = latest.current.get(path);
         if (!image) continue;
@@ -208,5 +212,5 @@ export function useTimelineImages(
   }, [scope, online, epoch, request, rememberImage, unavailable]);
   useEffect(() => { schedule.current(); }, [attachments]);
   return { attachmentUrls: cache.scope === scope ? cache.urls : {},
-    imageFailures: cache.scope === scope ? cache.failures : {}, rememberImage, retryImage, observeImage };
+    imageFailures: cache.scope === scope ? cache.failures : {}, rememberImage, retryImage, retryVisibleImages, observeImage };
 }

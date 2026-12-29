@@ -144,7 +144,7 @@ test('retrying a conversation image leaves its siblings in flight and exposes on
   }
 });
 
-test('image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads', async () => {
+for (const kind of ['assistant', 'progress'] as const) test(`${kind} image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads`, async () => {
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -161,13 +161,14 @@ test('image links preview on demand, preserve original downloads, retry failures
   });
   try {
     await act(async () => root.render(createElement(MessageBubble, {
-      item: { id: 'images', kind: 'assistant', text: '[机甲](/root/a.png) [动漫](/root/b.png)' },
+      item: { id: 'images', kind, text: '预览 [机甲](/root/a.png) 和 [动漫](/root/b.png)，尚未上线。' },
       onDownloadFile: path => { downloads.push(path); },
       onReadVisualization: async () => '',
       onReadPreviewImage: path => new Promise<string>((resolve, reject) => pending.push({ path, resolve, reject })),
     })));
     assert.equal(pending.length, 0);
     await click('a[href="/root/a.png"]');
+    assert.deepEqual(downloads, [], 'opening a preview must not request a download');
     assert.equal(pending[0].path, '/root/a.png');
     assert.equal(document.querySelector('[role="dialog"]')?.parentElement, document.body,
       'the preview must escape the scrolling/animated message bubble');
