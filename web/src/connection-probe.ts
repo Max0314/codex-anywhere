@@ -1,3 +1,5 @@
+import { BridgeResponseError } from './bridge-request-manager';
+
 // Opening TCP or receiving a challenge does not mean the browser has joined
 // the relay. Bound that phase separately from the encrypted PC handshake.
 export function watchBrowserLogin(pending: () => boolean, retry: () => void) {
@@ -40,11 +42,15 @@ export class ConnectionProbe {
     ready: (state: 'alive' | 'resume') => void, retry: () => void) {
     const computer = new AbortController();
     if (!this.start(socket, true, retry, 2000, computer)) return;
-    void read(computer.signal).then(() => {
+    const confirm = () => {
       const state = this.received(socket, Date.now(), computer);
       if (state) ready(state);
-    }, () => {
+    };
+    void read(computer.signal).then(confirm, error => {
       if (computer.signal.aborted) return;
+      // An engine-only PC can reject session.subscribe on a healthy channel.
+      // This verifies reachability only. The normal session read still runs.
+      if (error instanceof BridgeResponseError) return confirm();
       this.cancel();
       retry();
     });

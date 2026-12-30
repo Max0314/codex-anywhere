@@ -49,6 +49,10 @@ type BridgeRequestManagerOptions = {
   createId?: () => string;
 };
 
+// Only a matching response can produce this error. Disconnects, cancellation
+// and local timeouts do not prove that a request reached the computer.
+export class BridgeResponseError extends Error {}
+
 export class BridgeRequestManager {
   private readonly isConnected: () => boolean;
   private readonly send: (frame: RequestFrame, options?: FrameSendOptions) => boolean;
@@ -138,8 +142,8 @@ export class BridgeRequestManager {
     const pending = this.pending.get(message.requestId);
     if (!pending) return true;
     if (message.ok) pending.resolve(message.data);
-    else if (message.failure) pending.reject(Object.assign(new Error(engineFailureText(message.failure)), { failure: message.failure }));
-    else pending.reject(new Error(message.error || t('请求失败', 'Request failed')));
+    else if (message.failure) pending.reject(Object.assign(new BridgeResponseError(engineFailureText(message.failure)), { failure: message.failure }));
+    else pending.reject(new BridgeResponseError(message.error || t('请求失败', 'Request failed')));
     return true;
   }
 

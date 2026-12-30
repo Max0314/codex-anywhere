@@ -3,8 +3,9 @@ import type { TextPreviewDocument } from './app-types';
 import { MessageMarkdown } from './message-markdown';
 import { t } from './i18n';
 
-export function QuestionReplyContent({ replies, onDownloadFile, onReadTextFile }: {
+export function QuestionReplyContent({ replies, onDownloadFile, onReadTextFile, onPreviewImage }: {
   replies: QuestionReply[];
+  onPreviewImage?: (path: string) => void;
   onDownloadFile: (path: string) => void;
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
 }) {
@@ -24,7 +25,7 @@ export function QuestionReplyContent({ replies, onDownloadFile, onReadTextFile }
         <div className="question-reply-full">{reply.question}</div>
       </details>
       <div className="question-reply-answer">
-        <MessageMarkdown text={reply.answer} onDownloadFile={onDownloadFile} onReadTextFile={onReadTextFile} />
+        <MessageMarkdown text={reply.answer} onDownloadFile={onDownloadFile} onReadTextFile={onReadTextFile} onPreviewImage={onPreviewImage} />
       </div>
     </section>)}
   </div>;

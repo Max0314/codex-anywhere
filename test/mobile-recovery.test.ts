@@ -6,7 +6,7 @@ import { ConnectionProbe, computerState, watchBrowserLogin } from '../web/src/co
 import { cachePreview, timelineImageQueue } from '../web/src/timeline-images.js';
 import { HistoryReads, loadHistoryPage, loadOlderHistory } from '../web/src/history-page-loader.js';
 import { historyFingerprint, mergeHistorySnapshot, type TimelineItem } from '../web/src/history-utils.js';
-import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
+import { BridgeRequestManager, type BridgeRequest } from '../web/src/bridge-request-manager.js';
 import type { HistoryPage } from '../web/src/app-types.js';
 
 test('foreground verification supersedes a poll and coalesces later wakes and polls', t => {
@@ -227,6 +227,21 @@ test('long wake verifies only the selected PC, ignores relay traffic and cancels
   await Promise.resolve();
   t.mock.timers.tick(5000);
   assert.deepEqual(calls, ['retry', 'resume']);
+});
+
+test('a negative response from an engine-only PC proves reachability, a failed send does not', async () => {
+  const probe = new ConnectionProbe(), socket = {} as WebSocket;
+  const manager = new BridgeRequestManager({ isConnected: () => true, send: () => true, createId: () => 'wake' });
+  const events: string[] = [];
+  const verify = (read: () => Promise<unknown>) => probe.verifyComputer(socket, read,
+    state => events.push(state), () => events.push('retry'));
+  verify(() => manager.request('session.subscribe', {}));
+  manager.handle({ type: 'response', requestId: 'wake', ok: false, error: 'engine_selection_required' });
+  await Promise.resolve();
+  assert.deepEqual(events, ['resume']);
+  verify(() => Promise.reject(new Error('connection closed')));
+  await Promise.resolve();
+  assert.deepEqual(events, ['resume', 'retry']);
 });
 
 test('replacement, suspension and late packets never reconnect a healthy socket', t => {

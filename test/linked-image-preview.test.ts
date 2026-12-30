@@ -8,7 +8,7 @@ import { MessageBubble } from '../web/src/message-bubble.js';
 import { ImageViewer } from '../web/src/image-save-dialog.js';
 import { MessageMarkdown } from '../web/src/message-markdown.js';
 import { isRasterImageFilePath } from '../web/src/file-utils.js';
-import { readLinkedImagePreview } from '../web/src/file-preview-client.js';
+import { createLinkedImageReader, readLinkedImagePreview } from '../web/src/file-preview-client.js';
 import { useTimelineImages } from '../web/src/timeline-images.js';
 import { previewFailure } from '../web/src/image-preview-error.js';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
@@ -144,7 +144,36 @@ test('retrying a conversation image leaves its siblings in flight and exposes on
   }
 });
 
-for (const kind of ['assistant', 'progress'] as const) test(`${kind} image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads`, async () => {
+test('one gallery shares an active read with the strip without sharing cancellation or another computer’s cache', async () => {
+  const reads: { signal: AbortSignal; finish: () => void }[] = [];
+  const request = ((_action, _payload, options) => new Promise(resolve => reads.push({
+    signal: options!.signal!, finish: () => resolve({ mimeType: 'image/png', data: 'aA==' }),
+  }))) as BridgeRequest;
+  const read = createLinkedImageReader(request);
+  const path = '/root/photo.png';
+  const viewer = new AbortController(), strip = new AbortController();
+  const main = read(path, viewer.signal);
+  const thumb = read(path, strip.signal);
+  assert.equal(reads.length, 1);
+  strip.abort();
+  await assert.rejects(thumb, { name: 'AbortError' });
+  assert.equal(reads[0].signal.aborted, false);
+  reads[0].finish();
+  assert.equal(await main, await read(path));
+  assert.equal(reads.length, 1);
+  const other = createLinkedImageReader(request);
+  const stale = other(path, viewer.signal);
+  viewer.abort();
+  await assert.rejects(stale, { name: 'AbortError' });
+  assert.ok(reads[1].signal.aborted);
+  const fresh = other(path);
+  reads[1].finish();
+  reads[2].finish();
+  assert.match(await fresh, /^data:image\/png/);
+  assert.equal(reads.length, 3);
+});
+
+for (const kind of ['assistant', 'progress', 'reply', 'instructions'] as const) test(`${kind} image links preview on demand, preserve original downloads, retry failures, and ignore closed/stale reads`, async () => {
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const saved = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -160,12 +189,18 @@ for (const kind of ['assistant', 'progress'] as const) test(`${kind} image links
     element.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
   });
   try {
+    const text = '预览 [机甲](/root/a.png) 和 [动漫](/root/b.png)，尚未上线。';
     await act(async () => root.render(createElement(MessageBubble, {
-      item: { id: 'images', kind, text: '预览 [机甲](/root/a.png) 和 [动漫](/root/b.png)，尚未上线。' },
+      item: kind === 'reply' ? { id: 'images', kind: 'user', text,
+        questionReplies: [{ questionItemId: 'q', question: 'Which?', answer: text }] }
+        : kind === 'instructions' ? { id: 'images', kind: 'user',
+          text: `# AGENTS.md instructions\n\n<INSTRUCTIONS>\n${text}\n</INSTRUCTIONS>` }
+        : { id: 'images', kind, text },
       onDownloadFile: path => { downloads.push(path); },
       onReadVisualization: async () => '',
       onReadPreviewImage: path => new Promise<string>((resolve, reject) => pending.push({ path, resolve, reject })),
     })));
+    if (kind === 'instructions') await click('.agent-instructions-toggle');
     assert.equal(pending.length, 0);
     await click('a[href="/root/a.png"]');
     assert.deepEqual(downloads, [], 'opening a preview must not request a download');

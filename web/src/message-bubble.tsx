@@ -47,7 +47,7 @@ export type MessageBubbleProps = {
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
   onReadTurnDiff?: (turnId: string) => Promise<TurnDiffDocument>;
   onReadVisualization: (path: string) => Promise<string>;
-  onReadPreviewImage?: (path: string) => Promise<string>;
+  onReadPreviewImage?: (path: string, signal?: AbortSignal) => Promise<string>;
   onReadWorkbook?: (path: string, signal: AbortSignal) => Promise<SpreadsheetSheet[]>;
 };
 
@@ -617,7 +617,7 @@ function MessageBubbleComponent({
     {localGallery && <ImageViewer key={localGallery.path}
       images={localGallery.images.map(({ path, name, preview }) => ({
         key: path, name, preview,
-        readPreview: onReadPreviewImage ? () => onReadPreviewImage(path) : undefined,
+        readPreview: onReadPreviewImage ? signal => onReadPreviewImage(path, signal) : undefined,
         downloadFile: () => onDownloadFile(path),
       }))}
       initialIndex={localGallery.images.findIndex(image => image.path === localGallery.path)}
@@ -680,9 +680,11 @@ function MessageBubbleComponent({
         <MessageContexts item={item} />
         {item.kind === 'user' && item.questionReplies?.length ? <QuestionReplyContent
           replies={item.questionReplies}
+          onPreviewImage={onReadPreviewImage ? openLocalFile : undefined}
           onReadTextFile={onReadTextFile}
           onDownloadFile={openLocalFile}
         /> : instructions ? <AgentInstructionsCard instructions={instructions}
+          onPreviewImage={onReadPreviewImage ? openLocalFile : undefined}
           onDownloadFile={openLocalFile} onReadTextFile={onReadTextFile} /> : <MessageMarkdown
           text={item.text}
           threadReferences={item.kind === "assistant"} streaming={Boolean(item.transient && !item.completedAt)}

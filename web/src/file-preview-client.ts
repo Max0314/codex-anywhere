@@ -35,19 +35,49 @@ export async function readLinkedImagePreview(request: BridgeRequest, path: strin
   return `data:${image.mimeType};base64,${image.data}`;
 }
 
-export function useFilePreviews(request: BridgeRequest, threadId: string | null,scope=threadId) {
-  const cache=useMemo(()=>new Map<string,{value:string;until:number}>(),[scope,request]);
-  const readPreviewImage = useCallback(async(path: string, signal?: AbortSignal) => {
-    if(signal?.aborted)throw new DOMException('Aborted','AbortError');
-    const item=cache.get(path);
-    if(item&&item.until>Date.now())return item.value;
-    const value=await readLinkedImagePreview(request,path,signal);
-    if(!signal?.aborted&&value.length<=1024*1024){
-      cache.set(path,{value,until:Date.now()+10000});
-      if(cache.size>4)cache.delete(cache.keys().next().value!);
+// The gallery and its thumbnail strip can request the same preview together.
+// Share only within the current device and conversation, never across readers.
+export function createLinkedImageReader(request: BridgeRequest) {
+  const cache = new Map<string, { value: string; until: number }>();
+  const pending = new Map<string, { controller: AbortController; read: Promise<string>; users: number }>();
+  return async (path: string, signal?: AbortSignal) => {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const item = cache.get(path);
+    if (item && item.until > Date.now()) return item.value;
+    let job = pending.get(path);
+    if (!job) {
+      const controller = new AbortController();
+      const read = readLinkedImagePreview(request, path, controller.signal).then(value => {
+        if (!controller.signal.aborted && value.length <= 1024 * 1024) {
+          cache.set(path, { value, until: Date.now() + 10_000 });
+          if (cache.size > 4) cache.delete(cache.keys().next().value!);
+        }
+        return value;
+      }).finally(() => {
+        if (pending.get(path)?.controller === controller) pending.delete(path);
+      });
+      job = { controller, read, users: 0 };
+      pending.set(path, job);
     }
-    return value;
-  }, [request,cache]);
+    const active = job;
+    active.users++;
+    if (!signal) return active.read;
+    return new Promise<string>((resolve, reject) => {
+      const cancel = () => {
+        if (--active.users === 0 && pending.get(path) === active) {
+          pending.delete(path);
+          active.controller.abort();
+        }
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      active.read.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    });
+  };
+}
+
+export function useFilePreviews(request: BridgeRequest, threadId: string | null,scope=threadId) {
+  const readPreviewImage = useMemo(() => createLinkedImageReader(request), [scope, request]);
   const readVisualization = useCallback(async (path: string) => {
     const result = await request<VisualizationDocument>('visualization.read', { path });
     if (!result?.content || !validPreviewText(result.content, result.size, 2 * 1024 * 1024)) {
